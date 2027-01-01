@@ -90,7 +90,7 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} matches? [id item proof]
+(defn ^{:stratum 1} matches? [id item proof]
   (and (map? proof) (not (record? proof)) (not (sorted? proof))
        (= #{:operation :attempt :digest :source :project :target :lease :verifier :evidence :status}
           (set (keys proof)))

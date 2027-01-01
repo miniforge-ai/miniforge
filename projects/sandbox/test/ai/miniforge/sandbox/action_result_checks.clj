@@ -17,6 +17,7 @@
 ;; limitations under the License.
 (ns ai.miniforge.sandbox.action-result-checks
   (:require
+   [ai.miniforge.runtime-signing.interface :as signing]
    [ai.miniforge.sandbox-client.interface.installation :as installation]
    [ai.miniforge.sandbox-client.interface.socket :as socket]
    [ai.miniforge.sandbox-client.interface.operations :as client]
@@ -66,6 +67,49 @@
       (let [changed (assoc local :pins (assoc pins :target "wrong"))]
         (is (not= :verified (:outcome (installation/invoke! changed [:status op]))))))))
 
+(defn- ^{:stratum 0} preserve! [ports journal row item observation]
+  (let [op (:operation-id item)
+        check! (fn [_ seen proof] (if (and (= item seen) (= observation proof)) :allow :deny))
+        configured (assoc ports :confirm-result! check!)
+        reopened (dissoc configured :observe-result!)
+        retain! #(action/retain-result! % journal row op)
+        read! (partial action/retained-result! reopened journal)]
+    (is (nil? (read! item)))
+    (is (nil? (retain! (assoc configured :approve! (constantly :deny)))))
+    (is (nil? (retain! (assoc configured :confirm-result! (constantly :deny)))))
+    (is (nil? (read! item)))
+    (is (= observation (retain! configured)))
+    (is (= observation (retain! configured)))
+    (is (= observation (read! item)))
+    (doseq [bad [(assoc reopened :read! (constantly :deny))
+                 (assoc reopened :confirm-result! (constantly :deny))
+                 (dissoc reopened :confirm-result!)
+                 (assoc-in reopened [:actor :session] (random-uuid))]]
+      (is (nil? (action/retained-result! bad journal item))))
+    (is (nil? (read! (assoc item :digest "altered"))))
+    (is (nil? (action/retained-result! reopened (assoc journal :expected (:expected reopened)) item)))
+    (let [verify? signing/signed?
+          refuse? (fn [key message signature]
+                    (and (not= :sandbox/action-observation-v1 (get-in message [2 0]))
+                         (verify? key message signature)))]
+      (with-redefs [signing/signed? refuse?]
+        (is (nil? (read! item)))))
+    (let [fence (:fence reopened)
+          lose! (fn [_ _ _] (.unlock fence) :allow)
+          visible? (atom true)
+          withdraw! (fn [_ _ _] (reset! visible? false) :allow)
+          hidden (assoc reopened :read! (fn [_ _] (if @visible? :allow :deny)) :confirm-result! withdraw!)]
+      (is (nil? (action/retained-result! hidden journal item)))
+      (is (false? @visible?))
+      (try
+        (is (nil? (action/retained-result! (assoc reopened :confirm-result! lose!) journal item)))
+        (is (not (.isHeldByCurrentThread fence)))
+        (finally (when-not (.isHeldByCurrentThread fence) (.lock fence)))))
+    (is (nil? (retain! (assoc configured :observe-result! (constantly (assoc observation :evidence (random-uuid)))
+                              :confirm-result! (constantly :allow)))))
+    (is (= observation (read! item)))
+    (assoc reopened :observe-result! read!)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} finish! [service live reply call! settings]
@@ -82,7 +126,7 @@
         observation {:operation op :attempt (:correlation item) :source (str (get-in row [:object :id]))
                      :lease lease :target (str (:lease/task-id lease)) :project (when copy? "copy")
                      :digest (:digest item) :evidence (random-uuid) :verifier (random-uuid) :status :passed}
-        ports (assoc config :observe-result! (constantly observation))
+        ports (preserve! (assoc config :observe-result! (constantly observation)) journal row item observation)
         receipt (assoc (select-keys observation [:operation :attempt :source :target :digest :evidence :verifier :status])
                        :action (:action item) :request (:task-id item) :pins (:pins settings)
                        :mapping-revision (:mapping-revision item) :revision (:revision item))
@@ -101,7 +145,7 @@
           status! #(call! [:status op])]
       (try
         (with-redefs [publication/publish! report!]
-          (swap! live update :actions assoc :observe-result! (constantly observation) :disclose! (constantly :deny))
+          (swap! live update :actions assoc :observe-result! (:observe-result! ports) :disclose! (constantly :deny))
           (status!)
           (is (empty? @output))
           (swap! live assoc-in [:actions :disclose!] (constantly :allow))
