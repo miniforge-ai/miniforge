@@ -169,4 +169,40 @@
        (is (= :environment/cancel (:receipt/operation (window/pending buffer))))
        (is (not (within-window? target)))))))
 
+(deftest ^{:stratum 1} confirm-the-current-lease-once-per-call
+  (exercise!
+   (fn [ports target prior {:keys [current]}]
+     (let [{:keys [confirm-active! withdraw!]} (window/arm ports target prior)
+           confirmed {:environment/lease (:lease target) :environment/expires-at (:expires prior)}
+           read! env/active-lease
+           calls (atom 0)
+           check! (or confirm-active! (constantly nil))]
+       (is (fn? confirm-active!))
+       (with-redefs [env/active-lease (fn [& args] (swap! calls inc) (apply read! args))]
+         (is (nil? (check! (update-in target [:lease :lease/generation] inc))))
+         (is (zero? @calls))
+         (is (= confirmed (check! target)))
+         (is (= 1 @calls))
+         (is (= confirmed (check! target)))
+         (is (= 2 @calls))
+         (reset! current nil)
+         (is (nil? (check! target)))
+         (is (= 3 @calls))
+         (is (= :applied (:execution (withdraw! target :revocation))))
+         (is (nil? (check! target)))
+         (is (= 3 @calls)))))))
+
+(deftest ^{:stratum 1} no-confirmation-if-the-window-closes-during-the-read
+  (exercise!
+   (fn [ports target prior {:keys [at]}]
+     (let [{:keys [confirm-active!]} (window/arm ports target prior)
+           read! env/active-lease]
+       (is (fn? confirm-active!))
+       (with-redefs [env/active-lease (fn [& args]
+                                        (let [result (apply read! args)]
+                                          (reset! at (:expires prior))
+                                          result))]
+         (is (nil? ((or confirm-active! (constantly nil)) target))))
+       (is (= @at (:expires prior)))))))
+
 (comment (refuse-altered-bindings))
