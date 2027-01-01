@@ -23,9 +23,13 @@
     (is (= 1 (count calls)))))
 
 (defn- ^{:stratum 0} check-wire [input]
-  (let [[result calls] (fixtures/apply! input (:record input) (fixtures/response input) dispatch/dispatch!)
+  (let [observed (atom nil)
+        callback (fn [operation] (reset! observed (operation)))
+        [result calls] (fixtures/apply! input (:record input) (fixtures/response input) callback)
         expected (get-in input [:proposal :kubernetes/request])
         options (first calls)]
+    (is (= result @observed))
+    (is (= fixtures/created-uid (get-in @observed [:effect/observed :kubernetes/resource :uid])))
     (is (= :succeeded (:effect/outcome result)))
     (is (= 1 (count calls)))
     (is (= :post (:method options)))
