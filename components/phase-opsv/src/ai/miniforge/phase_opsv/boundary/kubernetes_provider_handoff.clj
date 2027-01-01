@@ -31,6 +31,9 @@
 (defn- ^{:stratum 1} prepare-recovery! [native defer! ctx input record dispatch]
   ;; Reconstruction can build a launch function but cannot run it.
   (try+ (native prepare-launch (provider/from-input ctx input) record dispatch)
+        (catch InterruptedException _
+          (.interrupt (Thread/currentThread))
+          (outcome/failure :failed :recovery/preflight-interrupted))
         (catch Error error
           (defer! error)
           (outcome/failure :failed :recovery/preflight-unavailable))))

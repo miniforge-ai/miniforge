@@ -32,6 +32,11 @@ error, record a confirmed refusal and revoke the grant before rethrowing.
 Invoke the launch outside that handler: a throwing start may have sent
 the request and must not be recorded as a refusal.
 
+Final authorization runs on the sender. Transfer fatal failures from both
+preparation and the permit back to the caller, without publishing the error
+or failing the sender. If reconstruction is interrupted, record a refusal
+and restore the interrupt after settlement and grant cleanup.
+
 ## Testing Plan
 
 Exercise late completion, refusal, authority changes and a real durable stop

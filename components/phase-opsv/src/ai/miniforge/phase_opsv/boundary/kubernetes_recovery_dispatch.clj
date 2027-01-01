@@ -20,7 +20,7 @@
 
 (defn ^{:stratum 0} launch-if-current! [runtime ctx record start!]
   (let [send! #(when (context/control-bound? runtime ctx) (start!))]
-    (attempt/recovery! (:control runtime)
+    (authority/launch! attempt/recovery! (:control runtime)
                        (partial authority/prepare-launch! context/current! runtime ctx record send!))))
 
 ;------------------------------------------------------------------------------ Layer 1

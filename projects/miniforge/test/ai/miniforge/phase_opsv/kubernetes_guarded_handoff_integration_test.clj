@@ -47,6 +47,7 @@
         start! (partial launch/start! permit! #(http/start! ::prepared))
         observe-handle! (partial observe! root id caller pending)]
     (is (some? handle))
+    (launch-fault/check-authorization-transfer! handle caller)
     (launch-fault/check-error-transfer! permit! caller)
     (with-redefs [http/start! (partial submit! starts pending)]
       (is (= ::observed (effect/call-with-provider-handoff! #(%) start! (partial launch/observe! observe-handle!))))

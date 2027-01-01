@@ -6,9 +6,23 @@
             [ai.miniforge.execution-grant.interface :as grant]
             [ai.miniforge.phase-opsv.boundary.kubernetes-forward-admission :as admission]
             [ai.miniforge.phase-opsv.boundary.kubernetes-grant-window :as window]
+            [ai.miniforge.resource-cleanup.interface :as cleanup]
             [slingshot.slingshot :refer [try+ throw+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} authorize! [failure check!]
+  ;; Sender replies are public status only. If the caller has left, the
+  ;; sender still owns the error and must propagate it.
+  (try+ (check!)
+        (catch Error fatal
+          (if (compare-and-set! failure nil fatal)
+            (admission/refused)
+            (throw+)))))
+
+(defn- ^{:stratum 0} close! [failure]
+  (when-let [fatal (first (reset-vals! failure ::closed))]
+    (cleanup/propagate! fatal)))
 
 (defn ^{:stratum 0} after-approval! [permit! defer! prepare-and-launch!]
   ;; This permit allows preparation only. Do not hold it during the second
@@ -42,6 +56,10 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} guarded-authorization! [failure prepare!]
+  (anomaly/let-ok [permit! (authorize! failure prepare!)]
+    (partial authorize! failure permit!)))
+
 (defn ^{:stratum 1} prepare-launch! [current-context! runtime ctx record start!]
   (anomaly/let-ok [permit! (prepare! current-context! runtime (:effect/grant-id record) ctx record)]
     (partial with-permit! runtime ctx permit! start!)))
@@ -52,5 +70,17 @@
       (anomaly/let-ok [grant-permit! (prepare! current-context! runtime (:grant/id issued) expected record)]
         (or (with-permit! runtime expected grant-permit! start!) (admission/refused)))
       (catch clojure.lang.ArityException _ (admission/refused)))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} launch! [attempt! control prepare!]
+  ;; Both the initial authority read and the final permit run on the sender.
+  ;; Rethrow on the caller, where the transport still knows whether it started.
+  (let [failure (atom nil)
+        finish! (partial close! failure)
+        result (try+ (attempt! control (partial guarded-authorization! failure prepare!))
+                     (catch Object _ (cleanup/after-failure! (:throwable &throw-context) finish!)))]
+    (finish!)
+    result))
 
 (comment ::one-exact-authority-check-with-code-owned-current-admission)

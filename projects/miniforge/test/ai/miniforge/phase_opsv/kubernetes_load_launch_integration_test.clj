@@ -8,6 +8,7 @@
             [ai.miniforge.execution-grant.interface :as grant]
             [ai.miniforge.phase-opsv.kubernetes-launch-fault-fixtures :as launch-fault]
             [ai.miniforge.phase-opsv.kubernetes-baseline-restoration-execution-fixtures :as compensation]
+            [ai.miniforge.phase-opsv.boundary.kubernetes-effect-authorization :as authorization]
             [ai.miniforge.phase-opsv.boundary.kubernetes-forward-dispatch :as dispatch]
             [ai.miniforge.phase-opsv.boundary.kubernetes-effect-http :as http]
             [ai.miniforge.phase-opsv.boundary.kubernetes-load-provider :as provider]
@@ -77,6 +78,9 @@
 (def ^{:stratum 0 :private true} gate-launch
   [phase/execute-kubernetes-load-start! start/mutations [:request :effect/id] :load/start-submission-refused])
 
+(def ^{:stratum 0 :private true} restoration-launch
+  [phase/execute-kubernetes-baseline-restoration! compensation/mutations [:request :effect/id] :replicas/submission-refused])
+
 (defn- ^{:stratum 0} confirmed! [[execute! mutations path] interruption fixture]
   (let [[suppressed current] (permit/submitted! execute! mutations (get-in fixture path) interruption fixture)]
     (is (= (if interruption [interruption] []) suppressed))
@@ -94,6 +98,7 @@
 (defn- ^{:stratum 0} capture-stage! [stage execute fixture]
   (letfn [(interrupt! [& _] (throw (InterruptedException.)))]
     (with-redefs [provider/prepare-handoff (if (= :admission stage) interrupt! provider/prepare-handoff)
+                  replica/submit! (if (= :reconstruction stage) interrupt! replica/submit!)
                   http/prepare (if (= :prepare stage) interrupt! http/prepare)
                   http/start! (if (= :start stage) interrupt! http/start!)
                   http/observe! (if (= :observe stage) interrupt! http/observe!)]
@@ -182,6 +187,10 @@
 (defn- ^{:stratum 1} fatal-provider! [[execute! mutations path] fault reason fixture]
   (let [fatal (AssertionError.)
         started? (= :after-start fault)
+        states (cond
+                 started? [:proposed :committing :unknown-outcome]
+                 (= #'authorization/prepare-launch! fault) [:proposed :committing :failed]
+                 :else [:proposed :failed])
         run! (partial wire/with-response execute! fixture nil (constantly nil) permit/capture!)
         [[error interrupted?] calls] (if started?
                                        (with-redefs [http/start! (partial permit/fail-after! http/start! fatal)] (run!))
@@ -190,11 +199,14 @@
     (is (identical? fatal error))
     (is (false? interrupted?))
     (is (= (if started? 1 0) (count (mutations calls))))
-    (check-record! (if started? [:proposed :committing :unknown-outcome] [:proposed :failed]) reason fixture record)))
+    (check-record! states reason fixture record)))
 
 (defn- ^{:stratum 1} interrupted! [execute writes [stage states expected] fixture]
   (let [[attempt restored?] (capture-stage! stage execute fixture)
-        reason (when (= :admission stage) :load/preflight-interrupted)]
+        reason (case stage
+                 :admission :load/preflight-interrupted
+                 :reconstruction :recovery/preflight-interrupted
+                 nil)]
     (is restored?)
     (check-record! states reason fixture (attempt-record! writes expected attempt))))
 
@@ -229,9 +241,12 @@
   (start/with-startable (partial fatal-provider! gate-launch #'release/prepare-handoff :load/preflight-unavailable)))
 
 (deftest ^{:stratum 2} restoration-distinguishes-fatal-preflight-from-possible-submission
-  (let [restore [phase/execute-kubernetes-baseline-restoration! compensation/mutations [:request :effect/id]]]
-    (compensation/with-input (partial fatal-provider! restore #'replica/submit! :recovery/preflight-unavailable))
-    (compensation/with-input (partial fatal-provider! restore :after-start nil))))
+  (compensation/with-input (partial fatal-provider! restoration-launch #'replica/submit! :recovery/preflight-unavailable))
+  (compensation/with-input (partial fatal-provider! restoration-launch :after-start nil)))
+
+(deftest ^{:stratum 2} fatal-launch-authorization-fails-before-submission-and-revokes-the-grant
+  (doseq [[with-input operation] [[creation/with-creatable pod-launch] [compensation/with-input restoration-launch]]]
+    (with-input (partial fatal-provider! operation #'authorization/prepare-launch! (peek operation)))))
 
 (deftest ^{:stratum 2} test-returned-revocation-failure-survives-fatal-release-without-provider-data
   (doseq [mode [:return :retry-throw :retry-return :retry-success]
@@ -258,7 +273,7 @@
     (creation/with-creatable (partial interrupted! creation/execute creation/posts fault))))
 
 (deftest ^{:stratum 2} test-recovery-restores-interruption-after-audit-and-revocation
-  (doseq [fault transport-interruptions]
+  (doseq [fault (cons [:reconstruction [:proposed :failed] 0] transport-interruptions)]
     (compensation/with-input (partial interrupted! compensation/execute compensation/mutations fault))))
 
 (comment (clojure.test/run-tests 'ai.miniforge.phase-opsv.kubernetes-load-launch-integration-test))

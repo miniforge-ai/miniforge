@@ -3,7 +3,10 @@
 (ns ai.miniforge.phase-opsv.kubernetes-launch-fault-fixtures
   "Inject faults on either side of the sender handoff."
   (:require [ai.miniforge.execution-grant.run-authority-fixtures :as authority]
+            [ai.miniforge.phase-opsv.boundary.kubernetes-effect-authorization :as authorization]
+            [ai.miniforge.phase-opsv.boundary.kubernetes-forward-dispatch :as dispatch]
             [ai.miniforge.phase-opsv.boundary.kubernetes-launch :as launch]
+            [ai.miniforge.phase-opsv.boundary.kubernetes-recovery-dispatch :as recovery]
             [ai.miniforge.phase-opsv.interface :as phase]
             [ai.miniforge.phase-opsv.kubernetes-forward-execution-fixtures :as forward]
             [ai.miniforge.phase-opsv.kubernetes-permit-release-fixtures :as permit]
@@ -19,6 +22,10 @@
 (defn- ^{:stratum 0} fail-start! [sender fatal]
   (reset! sender (Thread/currentThread))
   (throw+ fatal))
+
+(defn- ^{:stratum 0} fail-authorization! [stage sender fatal & _]
+  (let [fail! (fn [] (reset! sender (Thread/currentThread)) (throw+ fatal))]
+    (if (= :prepare stage) (fail!) fail!)))
 
 (defn- ^{:stratum 0} fail-worker-exit! [permit! submit!]
   (let [reply (permit! (partial permit/fail-after! submit! (java.io.IOException.)))]
@@ -44,6 +51,20 @@
     (is (not (identical? caller @sender)))
     (is (identical? fatal caught))
     (is (empty? (.getSuppressed fatal)))))
+
+(defn ^{:stratum 1} check-authorization-transfer! [control caller]
+  (doseq [admit! [dispatch/launch-if-current! recovery/launch-if-current!]
+          stage [:prepare :permit]]
+    (let [fatal (AssertionError.)
+          sender (atom nil)
+          starts (atom 0)
+          permit! (partial admit! {:control control} {} {})
+          caught (with-redefs [authorization/prepare-launch! (partial fail-authorization! stage sender fatal)]
+                   (try+ (launch/start! permit! #(swap! starts inc)) (catch Error error error)))]
+      (is (some? @sender))
+      (is (not (identical? caller @sender)))
+      (is (identical? fatal caught))
+      (is (zero? @starts)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

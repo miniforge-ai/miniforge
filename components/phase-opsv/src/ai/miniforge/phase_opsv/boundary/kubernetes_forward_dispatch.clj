@@ -16,8 +16,8 @@
 
 (defn ^{:stratum 0} launch-if-current! [runtime ctx record start!]
   (let [send! #(when-not (control/stopped? (:control runtime)) (start!))]
-    (attempt/forward! (:control runtime)
-                      (partial authority/prepare-launch! admission/current-context! runtime ctx record send!))))
+    (authority/launch! attempt/forward! (:control runtime)
+                       (partial authority/prepare-launch! admission/current-context! runtime ctx record send!))))
 
 (defn- ^{:stratum 0} refused [failure]
   {:effect/outcome :failed
