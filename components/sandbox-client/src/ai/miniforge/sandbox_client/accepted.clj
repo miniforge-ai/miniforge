@@ -20,6 +20,7 @@
    A receipt selects a verifier. It cannot establish successful completion."
   (:require
    [ai.miniforge.file-durability.interface :as disk]
+   [ai.miniforge.resource-cleanup.interface :as cleanup]
    [ai.miniforge.runtime-signing.interface :as signing]
    [ai.miniforge.sandbox-client.local-path :as local-path]
    [clojure.string :as str])
@@ -55,11 +56,22 @@
   (let [mode (PosixFilePermissions/asFileAttribute (PosixFilePermissions/fromString "rw-------"))
         tmp (.resolveSibling file (str (.getFileName file) "." (random-uuid) ".tmp"))]
     (Files/createFile tmp (into-array FileAttribute [mode]))
-    (try
-      (when (= (.toFile tmp) (disk/write-temporary-bytes! (.toFile tmp) bytes))
-        (Files/createLink file tmp))
-      (catch FileAlreadyExistsException _ nil)
-      (finally (Files/deleteIfExists tmp)))))
+    (cleanup/finish!
+     (fn []
+       (when (= (.toFile tmp) (disk/write-temporary-bytes! (.toFile tmp) bytes))
+         (try
+           (Files/createLink file tmp)
+           (catch FileAlreadyExistsException _ nil))))
+     #(Files/deleteIfExists tmp))))
+
+(defn- ^{:stratum 0} confirm! [{:keys [^Path file]}]
+  (let [target (.toFile file)]
+    (= target (disk/confirm! target))))
+
+(defn- ^{:stratum 0} ready? [{:keys [^Path path]}]
+  (let [dir (.getParent path)
+        root (.toFile dir)]
+    (and (Files/isWritable dir) (= root (disk/sync-ancestry! root)))))
 
 (defn- ^{:stratum 0} finish-link! [^Path file]
   ;; A process can die between linking the completed file and unlinking
@@ -77,8 +89,9 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} lookup! [settings pins id]
-  (when (and (= pins (:pins settings)) (matches? (binding-for settings id) 1))
-    {:pins pins :operation id :action :sandbox/create}))
+  (let [record (when (= pins (:pins settings)) (binding-for settings id))]
+    (when (and (matches? record 1) (confirm! record))
+      {:pins pins :operation id :action :sandbox/create})))
 
 (defn- ^{:stratum 1} remember! [settings result]
   (let [id (parse-uuid (get-in result [:value "operationId"]))
@@ -88,17 +101,18 @@
         (when (and record (Files/notExists (:file record) (into-array LinkOption [LinkOption/NOFOLLOW_LINKS])))
           (publish! record))
         (when (matches? record 2) (finish-link! (:file record)))
-        (if (and (matches? record 1)
-                 (let [file (.toFile ^Path (:file record))]
-                   (= file (disk/confirm! file))))
+        (if (and (matches? record 1) (confirm! record))
           result pending))
       (catch IOException _ pending))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} invoke! [client! settings command]
-  (let [result (client! (assoc settings :action-receipt! (partial lookup! settings)) command)]
-    (if (and (= :create (first command)) (= :accepted (:outcome result)))
+  (let [create? (= :create (first command))
+        result (if (and create? (not (ready? settings)))
+                 {:outcome :unavailable}
+                 (client! (assoc settings :action-receipt! (partial lookup! settings)) command))]
+    (if (and create? (= :accepted (:outcome result)))
       (remember! settings result)
       result)))
 

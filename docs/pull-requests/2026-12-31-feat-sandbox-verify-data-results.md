@@ -54,8 +54,12 @@ operation to the operator, tenant, target, caller and credential file.
 Keep that root private and stable for the whole command. Reopening
 the receipt selects the create verifier. A complete seven-event
 history is still required. A missing, altered or unreadable receipt
-keeps the operation uncertain. Force the complete temporary file before creating the final link.
-Confirm the published file and directory entries before acknowledgment.
+keeps the operation uncertain. Before submitting a create, require
+a writable installation directory and a successful sync through
+its ancestors. Force the complete temporary file before creating
+the final link. Preserve the original failure if cleanup also fails.
+Confirm the published file and directory entries before acknowledgment
+and again when reading the receipt for verification.
 An identical retry can finish removal of the staging link after a
 crash. Never replace a conflicting record.
 For an older create without a receipt, recover the original acceptance

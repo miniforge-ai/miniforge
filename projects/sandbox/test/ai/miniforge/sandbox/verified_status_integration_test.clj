@@ -221,11 +221,26 @@
          (is (not= "verified" (status!)))
          (let [file (.resolve dir (str "create-" id ".receipt"))
                partial! (fn [tmp _] (spit tmp "incomplete") (throw (java.io.IOException. "lost write")))]
+           (let [fatal (Error. "write failed")
+                 fail! (fn [tmp _]
+                         (Files/delete (.toPath tmp))
+                         (Files/createDirectory (.toPath tmp) (make-array FileAttribute 0))
+                         (spit (java.io.File. tmp "occupied") "fixture")
+                         (throw fatal))]
+             (with-redefs [disk/write-temporary-bytes! fail!]
+               (is (identical? fatal (try (submit!) (catch Error error error))))
+               (is (instance? java.nio.file.DirectoryNotEmptyException (first (.getSuppressed fatal))))))
            (with-redefs [disk/write-temporary-bytes! partial!]
              (is (not= "accepted" (submit!)))
              (is (not (.exists (.toFile file)))))
            (with-redefs [disk/confirm! (constantly nil)]
-             (is (not= "accepted" (submit!))))
+             (is (not= "accepted" (submit!)))
+             (is (not= "verified" (status!))))
+           (let [sent (atom false)]
+             (with-redefs [disk/sync-ancestry! (constantly nil)
+                           socket/exchange! (fn [_ _ _ req] (reset! sent true) (send! req))]
+               (is (not= "accepted" (submit!)))
+               (is (false? @sent))))
            (is (.exists (.toFile file))))
          (is (= "accepted" (submit!)))
          (is (= "verified" (status!)))
