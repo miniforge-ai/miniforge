@@ -188,11 +188,10 @@
 (defn ^{:stratum 2} uses
   "Each place, `{:row :col :end-row :end-col}`, where FORMS' live code uses
    CITED, a symbol: a symbol of its name, and of its namespace or alias when
-   it has one, or the keyword it names. A rich comment block, a namespace's
-   requires, a `declare` and a quote hold no symbol use. A binding is no
-   use, and in the scope of a local of an unqualified CITED's name, as in a
-   definition of that name other than a `defmethod`, only a qualified
-   symbol of it is."
+   it has one, or the keyword it names. A quote, and a form whose head is in
+   `skipped-heads`, hold no symbol use. A binding is no use, and in the
+   scope of a local of an unqualified CITED's name, as in a definition of
+   that name other than a `defmethod`, only a qualified symbol of it is."
   [forms cited]
   (let [local (when-not (or (namespace cited) (bindings/keyword-symbol? cited)) (name cited))]
     (loop [todo (apply list (scope/walks :code forms)) found []]

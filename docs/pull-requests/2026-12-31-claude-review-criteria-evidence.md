@@ -91,7 +91,9 @@ than `defmethod` whose head starts with `def` and whose second element is
 the cited name reads as its definition. A keyword written as a namespaced
 map's key, `:k` in `#:a{:k 1}`, has no place, so it is not a use of `:a/k`.
 The locals of `areduce` and `amap` hide nothing. A file's first `ns` form
-gives its namespace throughout.
+gives its namespace throughout. A qualified `deftest`, as `t/deftest`, and
+the tests in a `with-test` still count. A macro parameter of the cited name
+hides the macro's syntax-quoted call of it.
 
 It also does not catch new code whose only caller is itself called only by
 tests. Nor does it catch tests that stub a call so that the property under
