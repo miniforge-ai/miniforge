@@ -47,7 +47,9 @@ Return the following fields only for a live, authorized request.
 
 Any missing confirmation withholds permission. Both actors need current
 execution access on the stored object. Reconfirm the reservation and
-authority after the controller read. Use the earliest applicable expiry
+authority after the controller read. Only the freshness deadline may change.
+Keep both deadlines so a refresh can shorten the decision but cannot
+extend it. Use the earliest applicable expiry
 for the current admission attempt only.
 
 ## Testing Plan

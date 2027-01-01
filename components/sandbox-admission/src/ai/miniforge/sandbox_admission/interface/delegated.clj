@@ -39,8 +39,8 @@
                                      (not (.isBefore ^Instant at @previous)))
                             at))))))
 
-(defn- ^{:stratum 0} deadline [now expires {:keys [until child approval]}]
-  (let [limit (first (sort [expires until (:expires child) (:expires approval)]))]
+(defn- ^{:stratum 0} deadline [now {:keys [until child approval]} limits]
+  (let [limit (first (sort (conj limits until (:expires child) (:expires approval))))]
     (when (and (instance? Instant now) (.isBefore ^Instant now limit)) {:admission/expires-at limit})))
 
 (defn- ^{:stratum 0} held? [lock]
@@ -112,15 +112,17 @@
           facts (when (instance? Instant before) (current! context))
           target (:target facts)
           active (when (and (intent/plain? facts) (approved? ports context facts before)
-                            (held-claim? guarded context facts) (deadline (sample!) (:until facts) facts) (held? fence))
+                            (held-claim? guarded context facts) (deadline (sample!) facts []) (held? fence))
                    (confirm-active! target))
           expires (:environment/expires-at active)
           fresh (when (and (intent/plain? active) (instance? Instant expires) (= (:lease target) (:environment/lease active))
                            (held? fence) (held-claim? guarded context facts))
                   (current! context))
-          now (when (and fresh (= facts fresh) (intent/plain? fresh) (approved? ports context fresh before)) (sample!))]
+          now (when (and (intent/plain? fresh) (= (dissoc facts :until) (dissoc fresh :until))
+                         (approved? ports context fresh before))
+                (sample!))]
       (when (and (instance? Instant now) (held? fence) (not (.isBefore ^Instant now before)))
-        (deadline now expires facts)))
+        (deadline now facts [expires (:until fresh)])))
     (catch Object _
       (let [cause (cleanup/fatal-cause (:throwable &throw-context))]
         (cond

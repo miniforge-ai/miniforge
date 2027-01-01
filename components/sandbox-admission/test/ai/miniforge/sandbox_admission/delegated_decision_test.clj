@@ -118,6 +118,15 @@
           (is (= @time (:until current)))
           (reset! time now)
           (is (= {:admission/expires-at (:until current)} (check (constantly nil))))
+          (let [later (.plusSeconds now 14)
+                earlier (.plusSeconds now 5)]
+            (is (= {:admission/expires-at (:until current)} (check #(swap! live assoc :until later))))
+            (is (= {:admission/expires-at earlier} (check #(swap! live assoc :until earlier))))
+            (is (nil? (check #(do (reset! time earlier) (swap! live assoc :until later)))))
+            (reset! time now)
+            (is (nil? (check #(swap! live assoc :until now))))
+            (reset! live current)
+            (is (nil? (check #(swap! live assoc :until later :authorized? false)))))
           (finally (.unlock fence)))))))
 
 (deftest ^{:stratum 2} use-the-shortest-live-deadline
