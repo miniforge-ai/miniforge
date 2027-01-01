@@ -1,0 +1,108 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.agent.reviewer.criteria-evidence
+  "Checks the evidence a review cites for each acceptance criterion against
+   the files the change touched. Every citation names one of them: a file
+   the change left alone cannot run the change's new code, and changed
+   behavior of code that already had callers is shown by a test in the
+   change."
+  (:require [ai.miniforge.agent.reviewer.source-forms :as forms]
+            [ai.miniforge.agent.reviewer.source-text :as text]
+            [ai.miniforge.agent.scope-paths :as paths]
+            [clojure.string :as str]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} ^:private required-keys
+  "The entry keys each kind of evidence must give."
+  {:behavior [:file :quote :name]
+   :code     [:file :name]
+   :file     [:file]})
+
+(defn- ^{:stratum 0} given? [value]
+  (not (str/blank? (some-> value str))))
+
+(defn- ^{:stratum 0} test-shown? [content parsed cited]
+  (if parsed (contains? (forms/test-names parsed) cited) (text/word-in? content cited)))
+
+(defn- ^{:stratum 0} live-use? [content parsed spans cited]
+  (if parsed
+    (let [starts (text/line-starts content)]
+      (boolean (some #(text/within? spans (text/offsets starts %)) (forms/uses parsed (symbol cited)))))
+    (boolean (some (fn [[from to]] (text/word-in? (subs content from to) cited)) spans))))
+
+(defn- ^{:stratum 0} criterion-finding [n entries check]
+  (let [problems (map check entries)]
+    (cond
+      (empty? entries)         {:criterion n :problem :criterion/no-evidence}
+      (not-any? nil? problems) {:criterion n :problem (first problems) :entry (first entries)})))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} entry-problem
+  [changed {:keys [met? kind file] :or {kind :behavior} :as entry}]
+  (let [content (get changed file)
+        clj?    (forms/clojure-path? file)
+        parsed  (when (and content clj?) (forms/read-forms content))
+        cited   (some-> (:name entry) str str/trim)
+        spans   (text/spans content (:quote entry))
+        code?   (= :code kind)]
+    (cond
+      (false? met?)                                         :criterion/unmet
+      (not (contains? required-keys kind))                  :evidence/unknown-kind
+      (not-every? (comp given? entry) (required-keys kind)) :evidence/incomplete
+      (nil? content)                                        :evidence/file-not-in-change
+      (= :file kind)                                        nil
+      (and clj? (nil? parsed))                              :evidence/unreadable
+      (and code? (not (paths/test-path? file)))             :evidence/not-a-test
+      code?                                                 (when-not (test-shown? content parsed cited) :evidence/test-not-in-file)
+      (paths/test-path? file)                               :evidence/test-caller
+      (empty? spans)                                        :evidence/quote-not-in-file
+      (not (live-use? content parsed spans cited))          :evidence/no-live-use)))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} findings
+  "One finding, `{:criterion n :problem kw}`, for each of CRITERION-COUNT
+   acceptance criteria that no entry of ENTRIES shows met, numbered from 1
+   as the review's list numbers them; a cited criterion's finding carries
+   its first entry as `:entry`. CHANGED maps each path the change touched
+   to its text, and an entry's `:file` must be one of them. A criterion is
+   met when any one of its entries shows it, as when a review split into
+   sessions cites it more than once.
+
+   An entry's `:kind` says what shows its criterion met:
+   - `:behavior`, the default: `:quote`, code of `:file` outside tests that
+     uses `:name`, a var or keyword, other than to define it. A Clojure
+     file is read as forms, so the quote must match live code: not a
+     comment, a string, a `#_` form or a rich comment block. Any other
+     file is matched as text, where `:name` need only be a whole word of
+     the quote.
+   - `:code`: `:name`, a `deftest` in `:file`, a test file.
+   - `:file`: `:file` itself."
+  [criterion-count entries changed]
+  (let [cited (group-by :criterion entries)
+        check (partial entry-problem changed)]
+    (vec (keep #(criterion-finding % (get cited %) check) (range 1 (inc criterion-count))))))
+
+;; Rich comment
+(comment
+  (findings 1 [{:criterion 1 :met? true :file "src/a.clj" :quote "(b/run x)" :name "run"}]
+            {"src/a.clj" "(defn go [x] (b/run x))"})   ; => []
+  (findings 1 [{:criterion 1 :met? true :file "src/a.clj" :quote "(b/run x)" :name "run"}]
+            {"src/a.clj" ";; (b/run x)"}))  ; => [{:criterion 1 :problem :evidence/no-live-use ...}]
