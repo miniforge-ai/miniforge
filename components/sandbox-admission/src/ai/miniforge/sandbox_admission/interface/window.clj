@@ -84,7 +84,11 @@
    Withdrawal must still capture receipts above the limit.
    Supply an idempotent preview stop for
    this generation. Check within-window? under that fence on every use,
-   alongside current authorization. On expiry, revocation, release or
+   alongside current authorization. For a binding check use confirm-active!
+   with the same target under the same fence. It performs the same fresh
+   check and returns the exact lease with its effective access deadline
+   or nil. Never cache that observation or use it to extend the lease.
+   On expiry, revocation, release or
    authority loss call withdraw! even when checks fail. Retain its audit
    debt separately. Start closed on restart and reconcile before rearming."
   [ports target prior]

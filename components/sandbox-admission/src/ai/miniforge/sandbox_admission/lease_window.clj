@@ -57,14 +57,17 @@
   (when (= :outcome/applied (:call/outcome (env/cancel! controller acting (:lease target))))
     :applied))
 
-(defn- ^{:stratum 0} gates [{:keys [within-window? withdraw!]} target live?]
+(defn- ^{:stratum 0} gates [{:keys [within-window? withdraw!]} target deadline live?]
   (let [closed? (atom false)
         allowed? (fn [observed]
                    (and (not @closed?) (within-window? observed)
                         (or (live?) (do (reset! closed? true) false))
                         (within-window? observed) (not @closed?)))]
     (when (allowed? target)
-      {:within-window? allowed? :withdraw! withdraw!})))
+      {:within-window? allowed? :withdraw! withdraw!
+       :confirm-active! (fn [observed]
+                          (when (and (allowed? observed) (not (.isInterrupted (Thread/currentThread))))
+                            {:environment/lease (:lease target) :environment/expires-at deadline}))})))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -84,4 +87,4 @@
         lease (:lease target)]
     (when (and window (= (:acting/tenant-id acting) (:lease/tenant-id lease))
                (= (:environment target) (:lease/task-id lease)))
-      (gates window target #(live? lease (:expires prior))))))
+      (gates window target (:expires prior) #(live? lease (:expires prior))))))
