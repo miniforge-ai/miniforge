@@ -373,6 +373,11 @@
    :requires ([build])
    :task (build/cli)}
 
+  build:sandbox-client
+  {:doc  "Build and smoke-test the independent mfs Babashka client jar"
+   :requires ([sandbox-package])
+   :task (sandbox-package/build!)}
+
   build:kernel
   {:doc  "Build MiniForge Core CLI as distributable uberjar"
    :requires ([build])
