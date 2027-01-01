@@ -30,9 +30,15 @@
    [ai.miniforge.sandbox-http.worker :as worker]
    [ai.miniforge.sandbox-lifecycle.interface.cancellation :as cancel]
    [slingshot.slingshot :refer [try+]])
-  (:import (java.util.concurrent.locks ReentrantLock)))
+  (:import (java.nio.file LinkOption Path)
+           (java.util.concurrent.locks ReentrantLock)))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} disjoint? [{:keys [^Path credentials ^Path transport-directory]}]
+  (when (and (instance? Path credentials) (instance? Path transport-directory))
+    (let [links (make-array LinkOption 0) a (.toRealPath credentials links) b (.toRealPath transport-directory links)]
+      (not (or (.startsWith a b) (.startsWith b a))))))
 
 (defn- ^{:stratum 0} clear? [config id]
   (= :clear (cancel/state! config id)))
@@ -80,7 +86,7 @@
   (try+
     (let [{:keys [fence ports runtime current! review! authorized?]} (when (response/plain? config) config)
           ready? (and (uuid? id) (uuid? (:cluster config)) (instance? ReentrantLock fence) (not (.isHeldByCurrentThread ^ReentrantLock fence))
-                      (not= (:transport-directory config) (:credentials config))
+                      (disjoint? config)
                       (response/plain? runtime) (not (contains? runtime :provider))
                       (every? fn? [current! review! authorized? (:clock ports)]))
           pair (when ready?

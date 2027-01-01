@@ -73,9 +73,11 @@ a dedicated context with HTTPS, explicit CA data and static credentials.
 Guarded acquisition rejects file tokens, plugins and disabled TLS checks.
 Verify the cluster UUID independently. Install a static identity and
 a dedicated mode 0700 POSIX runtime directory with protected ancestry.
-Pass it as `:transport-directory`. Keep it separate from permanent
-credentials and local to a single host and PID namespace. Each worker
-reaps abandoned configurations before use.
+Pass the directory as `:transport-directory`. Neither directory may
+contain the other. Keep the runtime directory local to a single host
+and PID namespace. Each worker reaps abandoned configurations before
+use. After staging the namespace command, check approval again before
+starting the runner.
 Each guarded call ignores kuberc preferences and removes its temporary
 copy of the approved configuration when the call ends.
 Provide the original acting context and a trusted review lookup.

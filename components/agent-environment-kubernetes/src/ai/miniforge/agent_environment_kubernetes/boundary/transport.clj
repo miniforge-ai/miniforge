@@ -42,17 +42,20 @@
            (or (present? token) (present? username)))
          (not-any? #(contains? user %) [:tokenFile :exec :auth-provider :client-certificate :client-key]))))
 
-(defn- ^{:stratum 0} invoke! [runner body directory settings args stdin]
-  (staging/invoke! directory body
-                   #(runner (assoc settings :kubernetes/kubeconfig (str %) :kubernetes/disable-kuberc? true) args stdin)))
+(defn- ^{:stratum 0} invoke! [runner body directory allowed? settings args stdin]
+  (let [submit? (and (= "create" (first args)) (= "Namespace" (get (json/parse-string stdin) "kind")))]
+    (staging/invoke! directory body
+                     (fn [file]
+                       (let [fixed (assoc settings :kubernetes/kubeconfig (str file) :kubernetes/disable-kuberc? true)]
+                         (if (and submit? (not (true? (allowed?)))) ::refused (runner fixed args stdin)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} freeze [{:keys [runner settings] :as runtime} directory]
+(defn ^{:stratum 1} freeze [{:keys [runner settings] :as runtime} directory allowed?]
   (let [args ["config" "view" "--minify" "--flatten" "--raw" "-o" "json"]
         config (when (staging/prepare! directory)
                  (cluster/parsed (runner (assoc settings :kubernetes/disable-kuberc? true) args nil)))]
     (when (fixed? config (:kubernetes/context settings))
-      (assoc runtime :runner (partial invoke! runner (.getBytes ^String (json/generate-string config) "UTF-8") directory)))))
+      (assoc runtime :runner (partial invoke! runner (.getBytes ^String (json/generate-string config) "UTF-8") directory allowed?)))))
 
 (comment (fixed? {} "local"))

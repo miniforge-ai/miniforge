@@ -26,6 +26,7 @@
    container; a cancel also deletes the check pods."
   (:require
    [ai.miniforge.agent-environment-kubernetes.boundary.kubectl :as kubectl]
+   [ai.miniforge.agent-environment-kubernetes.boundary.transport :as transport]
    [ai.miniforge.agent-environment-kubernetes.check-pod :as check-pod]
    [ai.miniforge.agent-environment-kubernetes.checks :as checks]
    [ai.miniforge.agent-environment-kubernetes.cluster :as cluster]
@@ -321,15 +322,16 @@
         cluster-uid (:cluster/uid (cluster/namespace-identity run (:target/namespace target)))
         refused? (and (::acquisition provider)
                       (not (and cluster-uid (submission-allowed? provider cluster-uid))))
-        created (when (and cluster-uid (not refused?))
-                  (cluster/create! run (manifests/namespace-manifest target request profile)))
+        result (when (and cluster-uid (not refused?))
+                 (cluster/create! run (manifests/namespace-manifest target request profile)))
+        created (when-not (= ::transport/refused result) result)
         uid (some-> created cluster/parsed :metadata :uid)
         placed (when uid (assoc target :target/uid uid :target/cluster-uid cluster-uid
                                 :target/placement-id (:environment/placement-id request)))
         environment-uid (when uid (handle/environment-uid cluster-uid uid))
         pending (when placed (workload/start! settings run isolation placed request clock))
         first-step (step/named :step/namespace (namespace-outcome created uid))]
-    (if (or refused? (and (::acquisition provider) (cluster/unsent? created)))
+    (if (or refused? (= ::transport/refused result) (and (::acquisition provider) (cluster/unsent? created)))
       (doto (delay protocol/not-submitted) force)
       (delay
         (let [pod (when pending @pending)]

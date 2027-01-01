@@ -87,7 +87,7 @@
   (when (and (instance? ai.miniforge.agent_environment_kubernetes.provider.KubernetesProvider runtime)
              (not (contains? runtime ::provider/acquisition))
              (uuid? cluster) (fn? allowed?))
-    (some-> (transport/freeze runtime directory) (assoc ::provider/acquisition {:cluster (str cluster) :allowed? allowed?}))))
+    (some-> (transport/freeze runtime directory allowed?) (assoc ::provider/acquisition {:cluster (str cluster) :allowed? allowed?}))))
 
 (defn ^{:stratum 0} expected-profile
   "Return the namespace profile hash this trusted provider would write at

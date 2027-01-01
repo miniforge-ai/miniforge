@@ -19,6 +19,7 @@
   (:require
    [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.agent-environment.interface.protocol :as provider]
+   [ai.miniforge.agent-environment-kubernetes.boundary.staging :as staging]
    [ai.miniforge.agent-environment-kubernetes.interface :as kube]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.ledger-store.interface.protocol :as store]
@@ -104,13 +105,13 @@
       (is (true? (:kubernetes/disable-kuberc? settings)))
       (let [file (io/file (:kubernetes/kubeconfig settings))
             server (:kubernetes/server settings)
-            replacement? (or (= :wrong scenario) (and (= :lost scenario) (= "https://second.invalid" server))
+            replacement? (or (= :wrong scenario) (and (= :lost scenario) (= "https://second.invalid" @endpoint))
                              (and (= :retarget scenario) (= 2 @probes) (not= "-o" (second args))))
             uid (if replacement? (random-uuid) cluster)]
         (when (and (= :success scenario) (not (some #{"--flatten"} args)))
           (is (= (json/parse-string (render @endpoint)) (json/parse-string (slurp file)))))
         (case [cmd resource]
-          ["config" "view"] (ok (if (some #{"--flatten"} args) (render @endpoint) @endpoint))
+          ["config" "view"] (ok (if (some #{"--flatten"} args) (render @endpoint) (get-in (json/parse-string (slurp file)) ["clusters" 0 "cluster" "server"])))
           ["get" "--raw"] (do (swap! calls conj [:probe server])
                               (when (= 2 (swap! probes inc))
                                 (case scenario
@@ -252,15 +253,26 @@
         calls (atom [])
         enabled (atom true)
         run (script cluster scenario calls enabled transport)
+        stage! staging/invoke!
+        now (atom w/epoch)
+        staged! (fn [dir bytes invoke!]
+                  (stage! dir bytes (fn [file]
+                                      (when (and (= :expired scenario) (= :identity (first (peek @calls)))
+                                                 (= 2 (count (filter #(= :probe (first %)) @calls))))
+                                        (reset! now (:expires-at cfg)))
+                                      (invoke! file))))
         build kube/create-provider]
     (is (map? (handoff/under-fence! (:fence cfg) #(approval/confirm! cfg basis true))))
-    (with-redefs [kube/create-provider #(build % run)]
+    (with-redefs [kube/create-provider #(build % run) staging/invoke! staged!]
       (when (= :success scenario)
-        (is (= :blocked (launch/acquire! (assoc launch :transport-directory (:credentials launch)) id))))
-      (let [result (launch/acquire! (assoc launch :authorized? (fn [_] @enabled)) id)]
+        (let [parent (:credentials launch)
+              nested (Files/createTempDirectory parent "nested-" (make-array FileAttribute 0))]
+          (doseq [[a b] [[parent parent] [parent nested] [nested parent]]]
+            (is (= :blocked (launch/acquire! (assoc launch :credentials a :transport-directory b) id))))))
+      (let [result (launch/acquire! (assoc-in (assoc launch :authorized? (fn [_] @enabled)) [:ports :clock] #(deref now)) id)]
         (case scenario
-          (:withdraw :retarget :unsafe) (do (is (= :failed result))
-                                            (is (= "failed" (:state ((:snapshot! cfg) id)))))
+          (:withdraw :retarget :unsafe :expired) (do (is (= :failed result))
+                                                     (is (= "failed" (:state ((:snapshot! cfg) id)))))
           :wrong (is (= :blocked result))
           :success (do (is (= :acquired result))
                        (is (= "seeding" (:state ((:snapshot! cfg) id)))))
@@ -279,7 +291,7 @@
                 (is (= (json/parse-string (transport "https://first.invalid")) (some-> body json/parse-string)))
                 (is (and file (not (.exists file))))
                 (is (= [:identity (second (first creates))] (last (take-while #(not= :create (first %)) @calls)))))
-              (is (= [:identity "https://second.invalid"] (last @calls)))))
+              (is (= [:identity "https://first.invalid"] (last @calls)))))
         :else (is (empty? creates))))))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -290,7 +302,7 @@
     (with-redefs [fx/context (assoc-in fx/context [:targets :plan :plan-digest] digest)
                   fx/command (assoc-in fx/command [:mutation :body "arguments" "planDigest"] digest)]
       (doseq [scenario [:replace :cancel :ready]] (w/exercise! (partial exercise! input scenario)))
-      (doseq [scenario [:wrong :withdraw :retarget :pin :lost :success :unsafe]]
+      (doseq [scenario [:wrong :withdraw :retarget :pin :lost :unsafe :expired :success]]
         (w/exercise! (partial guarded! input scenario))))))
 
 (comment (test-one-permit-through-the-signed-approval-and-provider))
