@@ -21,12 +21,16 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} admit [runtime record dispatch valid-arguments? invalid-key]
-  (anomaly/let-ok [_bounded (reporting/admit [(:input runtime) record])]
-    (if (valid-arguments? [runtime record dispatch])
-      (settings/load-settings (get-in runtime [:input :ownership/runtime :provider]) native/Settings
-                              [:kubernetes/node-pool-label :kubernetes/max-resources])
-      (invalid invalid-key))))
+(defn ^{:stratum 1} admit
+  ([runtime record dispatch valid-arguments? invalid-key]
+   (admit runtime record dispatch valid-arguments? invalid-key settings/safe-defaults))
+  ([runtime record dispatch valid-arguments? invalid-key read-defaults!]
+   (anomaly/let-ok [_bounded (reporting/admit [(:input runtime) record])]
+     (if (valid-arguments? [runtime record dispatch])
+       (anomaly/let-ok [defaults (read-defaults!)]
+         (settings/load-settings (get-in runtime [:input :ownership/runtime :provider]) native/Settings
+                                 [:kubernetes/node-pool-label :kubernetes/max-resources] defaults))
+       (invalid invalid-key)))))
 
 (comment
   (reconstruct! {} {} (fn [_ _] {}) :load/start-request-refused))
