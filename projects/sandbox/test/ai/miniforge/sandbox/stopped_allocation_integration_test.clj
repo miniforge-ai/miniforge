@@ -99,6 +99,18 @@
           replace! (fn [query] (reset! changed true) (read! query))]
       (is (nil? (stopped/reconcile! (assoc settings :inventory! lost!) id :inspect)))
       (is (nil? (stopped/reconcile! (assoc settings :placement! lookup! :inventory! replace!) id :inspect))))
+    (let [fail! (fn [failure]
+                  (let [lost! (fn [_] (.unlock fence) (throw failure))]
+                    (stopped/reconcile! (assoc settings :inventory! lost!) id :inspect)))
+          error (Error. "inventory")
+          interrupted (InterruptedException. "inventory")]
+      (is (thrown? Error (fail! error)))
+      (is (= ["java.lang.IllegalMonitorStateException"] (mapv #(-> % class .getName) (.getSuppressed error))))
+      (let [result (fail! interrupted)
+            flagged? (Thread/interrupted)]
+        (is (nil? result))
+        (is flagged?))
+      (is (= ["java.lang.IllegalMonitorStateException"] (mapv #(-> % class .getName) (.getSuppressed interrupted)))))
     (is (= 6 (count @queries)))
     (let [result (stopped/reconcile! settings id :inspect)
           reopened (stopped/reconcile! (into {} settings) id :inspect)]

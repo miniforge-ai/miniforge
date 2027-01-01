@@ -18,6 +18,7 @@
 (ns ai.miniforge.sandbox-http.handoff
   "Confirm a local create at each authority check."
   (:require
+   [ai.miniforge.resource-cleanup.interface :as cleanup]
    [ai.miniforge.sandbox-admission.interface :as admission]
    [ai.miniforge.sandbox-http.response :as response]
    [ai.miniforge.sandbox-lifecycle.interface.cancellation :as cancel]
@@ -28,8 +29,10 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn ^{:stratum 0} under-fence! [^ReentrantLock fence run!]
-  (.lockInterruptibly fence)
-  (try (run!) (finally (.unlock fence))))
+  (let [result (volatile! nil)]
+    (.lockInterruptibly fence)
+    (cleanup/finish! #(vreset! result (run!)) #(.unlock fence))
+    @result))
 
 (defn- ^{:stratum 0} eligible? [target plan]
   (and (response/plain? plan) (= target (:target plan)) (= :allow (:policy plan))
