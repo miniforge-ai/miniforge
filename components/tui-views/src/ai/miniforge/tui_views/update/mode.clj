@@ -51,10 +51,8 @@
   [model]
   (let [m (assoc model :mode :normal :command-buf "" :search-results [])]
     (if (seq (:search-matches m))
-      ;; Detail view: jump to first match
-      (let [first-match (get (:search-matches m) 0)]
-        (assoc m :search-match-idx 0
-               :scroll-offset (:line-idx first-match 0)))
+      (let [cursor (if (= :evidence (:view m)) :selected-idx :scroll-offset)]
+        (assoc m :search-match-idx 0 cursor (:line-idx (first (:search-matches m)) 0)))
       m)))
 
 (defn ^{:stratum 0} command-append [model ch]

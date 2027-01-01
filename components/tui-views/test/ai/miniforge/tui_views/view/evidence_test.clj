@@ -3,8 +3,11 @@
 (ns ai.miniforge.tui-views.view.evidence-test
   (:require [ai.miniforge.tui-views.messages :as msg]
             [ai.miniforge.tui-views.update.mode :as mode]
+            [ai.miniforge.tui-views.update.navigation :as nav]
+            [ai.miniforge.tui-views.view.interpret :as interpret]
             [ai.miniforge.tui-views.view.project :as project]
             [ai.miniforge.tui-views.views.evidence :as viewer]
+            [clojure.string :as str]
             [clojure.test :refer [deftest is]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -20,6 +23,20 @@
 (defn- ^{:stratum 0} search [model text]
   (:search-matches (mode/compute-search-results
                     (assoc model :view :evidence :command-buf (str "/" text)))))
+
+(deftest ^{:stratum 0} aggregate-search-follows-visible-matches-test
+  (let [model {:view :evidence :mode :search :command-buf "/opsv" :selected-idx 0
+               :workflows (mapv #(hash-map :id (random-uuid) :name %) ["other" "opsv-one" "opsv-two"])}
+        confirmed (-> model mode/compute-search-results mode/confirm-search)
+        advanced (nav/next-search-match confirmed)
+        screen (interpret/get-screen-spec :evidence)]
+    (doseq [[state idx label] [[confirmed 2 "opsv-one"]
+                               [advanced 4 "opsv-two"]
+                               [(nav/prev-search-match advanced) 2 "opsv-one"]]]
+      (let [rows (interpret/render-screen state {} [70 8] screen)
+            highlighted (apply str (map :char (filter :bold? (mapcat identity (drop 2 rows)))))]
+        (is (= idx (:selected-idx state)))
+        (is (str/includes? highlighted label))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
