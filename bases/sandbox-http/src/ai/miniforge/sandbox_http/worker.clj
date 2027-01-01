@@ -52,6 +52,8 @@
         at (when (= :clear initial) ((:clock ports)))
         status (if at (cancel/state! config id) initial)]
     (cond
+      (and (= :requested status) (= :failed outcome))
+      (if (= :cancelled (cancel/settle-unsent! config facts receipt ((:clock ports)))) :cancelled :unconfirmed)
       (= :requested status) :containment-required
       (not (and at (= :clear status))) :unconfirmed
       (= {:ledger/revision 4} (settlement/record! journal facts (:request facts) receipt at)) outcome
