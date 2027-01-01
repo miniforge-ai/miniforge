@@ -27,19 +27,19 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn ^{:stratum 0} route
-  "The page `method` and `uri` name, with its path parameters."
+  "The page `method` and `uri` name, with its required operation and path parameters."
   [method uri]
   (let [[_ kind id verb & more] (str/split uri #"/" -1)
         target [method kind (some? id) (some? verb)]]
     (when (and (nil? more) (or (nil? id) (m/validate schema/Reference id)))
       (condp = target
-        [:get "" false false] [pages/listing {}]
-        [:get "catalog" false false] [pages/catalog {}]
-        [:post "plans" false false] [pages/plan! {}]
-        [:post "environments" false false] [pages/create! {}]
-        [:get "environments" true false] [pages/detail {:id id}]
-        [:get "operations" true false] [pages/operation {:id id}]
-        [:post "operations" true true] (when (= "cancel" verb) [pages/cancel! {:id id}])
-        [:get "environments" true true] (when (actions/verbs verb) [pages/confirm {:id id :verb verb}])
-        [:post "environments" true true] (when (actions/verbs verb) [pages/act! {:id id :verb verb}])
+        [:get "" false false] [pages/listing "list" {}]
+        [:get "catalog" false false] [pages/catalog "catalog" {}]
+        [:post "plans" false false] [pages/plan! "plan" {}]
+        [:post "environments" false false] [pages/create! "create" {}]
+        [:get "environments" true false] [pages/detail "inspect" {:id id}]
+        [:get "operations" true false] [pages/operation "status" {:id id}]
+        [:post "operations" true true] (when (= "cancel" verb) [pages/cancel! "cancel" {:id id}])
+        [:get "environments" true true] (when (actions/verbs verb) [pages/confirm verb {:id id :verb verb}])
+        [:post "environments" true true] (when (actions/verbs verb) [pages/act! verb {:id id :verb verb}])
         nil))))

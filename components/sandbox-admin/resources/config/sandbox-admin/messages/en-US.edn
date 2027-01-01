@@ -81,11 +81,14 @@
 
   :refresh/lost "Connection lost. This page may be out of date."
   :retry/help "An earlier send of this request may have been accepted. Sending it again uses the same request key, so it cannot take effect twice."
+  :problem/withdrawn "Operation unavailable"
+  :problem-help/withdrawn "This target no longer offers the operation. Keep this page open. When the operation returns, the button below will resend your original request."
+  :retry/check "Check availability and retry"
   :retry/send "Send again" :problem/operation "Open the operation this request recorded"
 
   :problem/signed-out "Sign in required" :problem-help/signed-out "There is no signed-in session, or it has ended. Sign in from another tab, then continue here."
   :problem/session-changed "Sign-in changed" :problem-help/session-changed "You have signed in again since this page was opened, so nothing was sent. Check the account above first."
-  :problem/other-caller "Made from another account" :problem-help/other-caller "This request belongs to another account, so it was not sent. To send it, sign in with that account from another tab, then reload this page."
+  :problem/other-caller "Account or target changed" :problem-help/other-caller "This request belongs to another account or target, so it was not sent. Return to the original target and account before retrying."
   :problem/forbidden "Not allowed" :problem-help/forbidden "Your current access does not include this."
   :problem/not-found "Not found" :problem-help/not-found "It does not exist, or your access does not include it."
   :problem/conflict "Changed since you reviewed it" :problem-help/conflict "Nothing was changed. Open it again and review its current state."

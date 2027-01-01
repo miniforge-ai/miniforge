@@ -65,13 +65,13 @@
                [:p (parts/announced (str environmentId "/check") (str (t :services/verification) " " (text/label :verification verification)))
                 (t :services/verification) " " (parts/tag :verification verification (text/stale? now observedAt))]))
 
-(defn- ^{:stratum 0} activity [{:keys [operations]}]
+(defn- ^{:stratum 0} activity [status? {:keys [operations]}]
   (parts/panel (t :activity/title)
                (if (seq operations)
                  [:ul.rows
                   (for [{:keys [operationId action state changedAt]} operations]
                     [:li (parts/announced (str "operation/" operationId) (text/label :verb action) (text/label :operation state))
-                     [:span [:a {:href (str "/operations/" operationId)} (text/label :verb action)]
+                     [:span (if status? [:a {:href (str "/operations/" operationId)} (text/label :verb action)] (text/label :verb action))
                       [:small [:time {:datetime changedAt} changedAt]]]
                      (parts/tag :operation state)])]
                  [:p.muted (t :activity/none)])))
@@ -97,9 +97,9 @@
   (when-not (settled-cleanup cleanup)
     (parts/notice :warn [:strong (text/label :cleanup cleanup)] " " (t :cleanup-help/debt))))
 
-(defn- ^{:stratum 1} row [now {:keys [environmentId name project definition owner state access cleanup expiresAt observedAt]}]
+(defn- ^{:stratum 1} row [now inspect? {:keys [environmentId name project definition owner state access cleanup expiresAt observedAt]}]
   [:tr (parts/announced environmentId name (text/label :state state) (text/label :access access) (text/label :cleanup cleanup))
-   [:th {:scope "row"} [:a {:href (str "/environments/" environmentId)} name]
+   [:th {:scope "row"} (if inspect? [:a {:href (str "/environments/" environmentId)} name] name)
     [:small (:name project) " · " definition]]
    [:td.environments__owner {:data-label (t :column/owner)} (:name owner)]
    [:td {:data-label (t :column/lifetime)} (text/until now expiresAt)]
@@ -109,14 +109,14 @@
     (when-not (settled-cleanup cleanup) (parts/tag :cleanup cleanup (text/stale? now observedAt)))
     [:small (text/age now observedAt)]]])
 
-(defn- ^{:stratum 1} previews [now {:keys [environmentId previews actions observedAt]}]
+(defn- ^{:stratum 1} previews [now offered {:keys [environmentId previews actions observedAt]}]
   (when (or (seq previews) (actions "preview"))
     (parts/panel (t :preview/title)
                  (if (seq previews)
                    [:ul.rows
                     (for [{:keys [previewId status url expiresAt]} previews]
                       [:li (parts/announced (str "preview/" previewId) previewId (text/label :access status))
-                       [:span (if (and (= "active" status) (not (text/past? now expiresAt)) (web-url url))
+                       [:span (if (and (offered "preview") (= "active" status) (not (text/past? now expiresAt)) (web-url url))
                                 [:a {:href url :rel "noopener noreferrer" :target "_blank"} (t :preview/open {:id previewId})]
                                 previewId)
                         [:small (text/until now expiresAt)]]
@@ -140,12 +140,12 @@
 (defn ^{:stratum 2} listing [{:keys [now scope idle-refresh]} {:keys [environments nextCursor]}]
   (parts/page
    {:scope scope :title (t :nav/environments) :current :environments :refresh idle-refresh}
-   [:p [:a.button {:href "/catalog" :data-primary true} (t :verb/create)]]
+   (when (every? (:operations scope) ["catalog" "plan" "create"]) [:p [:a.button {:href "/catalog" :data-primary true} (t :verb/create)]])
    (cond
      (seq environments)
      [:table.environments
       [:thead [:tr (map column [:column/environment :column/owner :column/lifetime :column/status])]]
-      [:tbody (map (partial row now) environments)]]
+      [:tbody (map (partial row now (contains? (:operations scope) "inspect")) environments)]]
 
      (nil? nextCursor)
      (parts/panel (t :empty/environments) [:p (t :empty/environments-help)]))
@@ -173,5 +173,5 @@
                              :column/expires [:time {:datetime expiresAt} expiresAt]
                              :column/id [:code (:environmentId env)]))
    (evidence now env)
-   (previews now env)
-   (activity env)))
+   (previews now (:operations scope) env)
+   (activity (contains? (:operations scope) "status") env)))

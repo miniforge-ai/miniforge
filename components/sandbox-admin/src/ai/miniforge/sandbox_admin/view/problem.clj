@@ -31,9 +31,9 @@
   (parts/page
    {:scope scope :title (t kind) :problem (name kind)}
    (parts/notice :bad (t (keyword "problem-help" (name kind))))
-   (when recorded [:p [:a {:href (str "/operations/" recorded)} (t :problem/operation)]])
+   (when (and recorded (contains? (:operations scope) "status")) [:p [:a {:href (str "/operations/" recorded)} (t :problem/operation)]])
    (if retry
      (list [:p (t :retry/help)]
            (parts/form {:action (:action retry) :csrf csrf :hidden (:fields retry)}
-                       [:button {:data-primary true} (t :retry/send)]))
-     (when scope [:p [:a {:href "/"} (t :nav/environments)]]))))
+                       [:button {:data-primary true} (t (if (= :problem/withdrawn kind) :retry/check :retry/send))]))
+     (when (contains? (:operations scope) "list") [:p [:a {:href "/"} (t :nav/environments)]]))))
