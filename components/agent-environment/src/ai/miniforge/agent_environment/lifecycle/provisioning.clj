@@ -116,11 +116,13 @@
 (defn- ^{:stratum 0} pending-recovery! [c acting request generation env steps]
   (let [recorded (when env (controller/retain-created! c request generation env))
         reason (or (support/ledger-reason recorded) :anomalies.agent-environment/provisioning-failed)
-        emitted (controller/record! c (receipt/request-subject acting request)
-                                    :environment/acquire :outcome/uncertain steps reason)]
+        emitted (controller/record! c (support/subject-of acting request env)
+                                    :environment/acquire :outcome/uncertain steps reason)
+        data (assoc (select-keys env [:environment/uid :environment/workload-uid])
+                    :receipt/ids [(:receipt/id emitted)])]
     (if (anomaly/anomaly? recorded)
-      (assoc-in recorded [:anomaly/data :receipt/ids] [(:receipt/id emitted)])
-      (refusal/reason-anomaly reason {:receipt/ids [(:receipt/id emitted)]}))))
+      (update recorded :anomaly/data merge data)
+      (refusal/reason-anomaly reason data))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

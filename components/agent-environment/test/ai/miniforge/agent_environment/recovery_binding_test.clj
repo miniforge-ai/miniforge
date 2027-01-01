@@ -158,10 +158,30 @@
           :released (faults/abandon! world req)
           :unavailable (swap! faults assoc :writes 0))
         (is (anomaly/anomaly? @pending))
-        (is (seq (get-in @pending [:anomaly/data :receipt/ids])))
+        (let [receipt (last (faults/receipts-of world :environment/acquire))
+              data (:anomaly/data @pending)]
+          (is (= ["cluster/namespace" 1] (mapv receipt [:receipt/environment-uid :receipt/lease-generation])))
+          (is (= [(:receipt/id receipt)] (:receipt/ids data)))
+          (is (= ["cluster/namespace" "pod"] (mapv data [:environment/uid :environment/workload-uid])))
+          (is (not (contains? data :environment/lease))))
         (let [entry (ledger/entry inner (lease/request-key req))]
           (is (= (if (= scenario :released) :state/released :state/provisioning) (:entry/state entry)))
           (is (nil? (get-in entry [:entry/claim :claim/created])))
           (is (nil? (lease/current-lease entry))))))))
+
+(deftest ^{:stratum 1} retain-late-workload-evidence-without-reopening
+  (doseq [state [:state/cancelled :state/releasing :state/released]]
+    (let [{:keys [a c inner] :as world} (faults/outage-world)
+          req (fx/request world a)
+          launch (assoc c :controller/provider (provider pin identity))
+          uid "cluster/namespace"
+          env {:environment/request req :environment/uid uid :environment/namespace (lease/namespace-name req)
+               :environment/lease (lease/lease-for req uid 1)}]
+      (is (= :new (:decision/kind (controller/claim! launch req (faults/grant-id world) true))))
+      (let [pending (provisioning/provision launch a req 1 true)
+            settled (:ledger/after (controller/settle-provision! launch req 1 state env))]
+        (is (anomaly/anomaly? @pending))
+        (is (= (cond-> settled (not= state :state/released) (assoc-in [:entry/environment :environment/workload-uid] "pod"))
+               (ledger/entry inner (lease/request-key req))))))))
 
 (comment (invalid-binding-never-reserves))

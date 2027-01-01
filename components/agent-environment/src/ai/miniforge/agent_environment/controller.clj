@@ -111,9 +111,8 @@
                  (cond
                    (or (not= request (:entry/request entry))
                        (not= generation (:entry/generation entry))) entry
-                   (= :state/provisioned (:entry/state entry)) (lease/retain-workload-uid entry created)
-                   (and (= :state/provisioning (:entry/state entry))
-                        (= (:controller/id c) (get-in entry [:entry/claim :claim/controller-id]))
+                   (not= :state/provisioning (:entry/state entry)) (lease/retain-workload-uid entry created)
+                   (and (= (:controller/id c) (get-in entry [:entry/claim :claim/controller-id]))
                         (nil? (get-in entry [:entry/claim :claim/created])))
                    (assoc-in entry [:entry/claim :claim/created]
                              (cond-> {:target/uid (:environment/uid created)}
