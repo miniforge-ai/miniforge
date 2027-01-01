@@ -62,6 +62,18 @@
                (= {:ledger/revision 1} (store/write-entry! db key nil signature)))
       {:ledger/revision 1 :ledger/entry signature})))
 
+(defn- ^{:stratum 0} statement [{:keys [context ports approval-store]} key approval]
+  [(:expected approval-store) key 1 (:expected ports) (:session context) (:caller context)
+   (get-in context [:snapshot :controllers (:principal approval)]) approval])
+
+(defn- ^{:stratum 0} original? [{:keys [context tenant] :as config} approval]
+  (let [fields [:target :policy-revision :policy-hash :expires-at]]
+    (and (response/plain? approval) (= :allow (:policy approval))
+         (= tenant (get-in approval [:admission :scope :environment/tenant-id]))
+         (= (:principal approval) (get-in context [:principal :principal/id]))
+         (= (:policy-revision approval) (get-in context [:snapshot :mapping-revision]))
+         (= (select-keys config fields) (select-keys approval fields)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} permitted? [{:keys [ports fence authorized?]} {:keys [admitted-at expires-at] :as approval}]
@@ -92,9 +104,8 @@
           db (when ready (pinned approval-store))
           approval (when (ledger/durable? db) (current! config basis))
           key [:sandbox/orders-approval-v1 tenant (:operation-id basis)]
-          statement [(:expected approval-store) key 1 (:expected ports) (:session context) (:caller context)
-                     (get-in context [:snapshot :controllers (:principal approval)]) approval]]
-      (when (and (permitted? config approval) (verified? db key approval-store statement record?)
+          signed (statement config key approval)]
+      (when (and (permitted? config approval) (verified? db key approval-store signed record?)
                  (= approval (current! config basis)) (permitted? config approval))
         approval))
     (catch Object _
@@ -102,5 +113,17 @@
         (cond
           (instance? Error fatal) (throw fatal)
           (instance? InterruptedException fatal) (.interrupt (Thread/currentThread)))))))
+
+(defn ^{:stratum 2} recheck!
+  "Use inside the worker after confirm! independently verified the
+   admission. Reconfirm the same protected statement and fresh permission
+   without taking a second admission permit. The issuer still checks the
+   original intent under its own permit before claiming and launching."
+  [{:keys [tenant approval-store fence] :as config} approval]
+  (let [key [:sandbox/orders-approval-v1 tenant (get-in approval [:admission :operation-id])]
+        db (when (and (held? fence) (original? config approval)) (pinned approval-store))]
+    (and (ledger/durable? db) (permitted? config approval)
+         (verified? db key approval-store (statement config key approval) false)
+         (permitted? config approval))))
 
 (comment (confirm! {} nil false))

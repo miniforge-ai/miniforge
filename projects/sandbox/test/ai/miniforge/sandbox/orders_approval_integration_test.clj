@@ -74,6 +74,9 @@
                               [[:tenant] (random-uuid)] [[:target] (random-uuid)]
                               [[:policy-revision] 2] [[:authorized?] (constantly :indeterminate)]]]
           (is (nil? (approval/confirm! (assoc-in again path value) basis true))))
+        (doseq [[field value] [[:policy-hash (apply str (repeat 64 "c"))] [:target (random-uuid)]
+                               [:expires-at (.plusSeconds end 1)] [:policy-revision 2]]]
+          (is (not (approval/recheck! (assoc cfg field value) expected))))
         (is (= row (store/read-entry (:ledger db) key)))
         (is (= expected (verify (assoc-in cfg [:approval-store :ledger]
                                           (:ledger (w/storage (:directory ports) "approvals"))))))
