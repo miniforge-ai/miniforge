@@ -10,8 +10,9 @@
 
 The review of a spec's whole change now cites evidence for each of the
 spec's acceptance criteria. The checker from #3788 reads each citation
-against the files the change touched. An approval whose citations do not
-hold is asked for once more. If the second answer fails too, the approval
+against the file it cites. For a file the change touched, that is the
+change's copy; for one it left alone, it is the repository's. An approval
+whose citations do not hold is asked for once more. If the second answer fails too, the approval
 becomes a request for changes, with one blocking issue per criterion.
 
 ## Motivation
@@ -48,8 +49,20 @@ citations and acts on the checker's findings.
   rejection that lists only warnings and nits is a conditional approval,
   so a retry that answers that way, with evidence that holds, stands. If
   the retry's evidence still fails, the decision becomes
-  `:changes-requested`, and each finding joins the blocking issues. A retry
-  with no valid decision is dropped, and the first review stands.
+  `:changes-requested`, and each finding joins the review's issues as a
+  blocking one. Those issues are the repair feedback the implementer gets,
+  so a blocked approval is sent back for repair rather than ending the
+  review. A retry with no valid decision is dropped, and the first review
+  stands.
+- **Criteria met before the change.** A spec can be partly done already:
+  the logging works, and only its docs need changing. The evidence for
+  such a criterion is in a file the change left alone. The gate reads such
+  a file from the run's worktree, through `file-artifacts/rehydrate-files`.
+  That function refuses paths that leave the worktree. A `:behavior`
+  citation in such a file may not name a var that a changed file defines.
+  The criterion is then about the change's version of that var, so its
+  evidence has to be in the change, such as a test. #3788 refused every file the change left alone, which blocked a
+  partly done spec even when each criterion held.
 - **Gate blockers.** When a deterministic gate blocks, the change is
   rejected whatever its evidence, so neither the check nor the retry runs.
 - **Telemetry.** The retry logs `:reviewer/criteria-evidence-retry` with
@@ -62,15 +75,17 @@ citations and acts on the checker's findings.
 |------|--------|
 | `components/phase-software-factory/src/ai/miniforge/phase_software_factory/task_criteria.clj` | `spec-criteria?` tells the spec's criteria from a DAG task's |
 | `components/phase-software-factory/src/ai/miniforge/phase_software_factory/review_task.clj` | `build-review-task` flags the reviewer's task with `:task/criteria-evidence?` |
-| `components/agent/resources/prompts/reviewer.edn` | A flagged review numbers its criteria and gets an evidence section. New `:prompt/evidence-retry-template` |
+| `components/agent/resources/prompts/reviewer.edn` | A flagged review numbers its criteria and gets an evidence section, which lets a criterion met before the change cite a file the change left alone. New `:prompt/evidence-retry-template` |
 | `components/agent/src/ai/miniforge/agent/reviewer/prompts.clj` | `cite_evidence` template flag, set by `evidence-gate/asks-evidence?`. `evidence-retry-prompt`, sharing a private builder with `enumeration-retry-prompt` |
-| `components/agent/src/ai/miniforge/agent/reviewer/evidence_gate.clj` | New. `asks-evidence?` says which reviews cite evidence; `findings` turns the checker's findings into blocking issues; `cited-evidence` reads a review's evidence list |
-| `components/agent/resources/config/agent/messages/en-US.edn` | The finding text and one reason per checker problem |
+| `components/agent/src/ai/miniforge/agent/reviewer/evidence_gate.clj` | New. `asks-evidence?` says which reviews cite evidence; `findings` turns the checker's findings into text, reading a cited file the change left alone from the worktree; `blocking-issues` makes that text review issues; `cited-evidence` reads a review's evidence list |
+| `components/agent/src/ai/miniforge/agent/reviewer/criteria_evidence.clj` | `findings` takes the change's texts and the repository's texts of the cited files it left alone. A `:behavior` citation in a file the change left alone may not name a var a changed file defines |
+| `components/agent/resources/config/agent/messages/en-US.edn` | The finding text and one reason per checker problem. A cited file missing from both the change and the repository has its own reason, as does a var the change defines cited from a file it left alone |
 | `components/agent/src/ai/miniforge/agent/reviewer/combine.clj` | A split review keeps every session's evidence |
 | `components/agent/src/ai/miniforge/agent/reviewer/llm_response.clj` | `approval-decisions` is public. New `supported-decision`, the decision a review's own findings support |
-| `components/agent/src/ai/miniforge/agent/reviewer.clj` | Checks the evidence, runs the retry, and blocks an approval whose evidence still fails. The retry function takes its prompt, so both retries share it. Both the first review and a retry get the warnings-only reading |
-| `components/agent/test/ai/miniforge/agent/reviewer/evidence_gate_test.clj` | New. Which reviews are asked for evidence, which the gate checks, the text of its findings, and catalog text for every checker problem |
-| `components/agent/test/ai/miniforge/agent/reviewer_test.clj` | An evidenced approval stands. A failed one is asked for again, and blocks if it fails twice. A retry that rejects on a blocker decides; one that rejects with only warnings and evidence that holds is a conditional approval. Split sessions keep their evidence |
+| `components/agent/src/ai/miniforge/agent/reviewer.clj` | Checks the evidence against the run's worktree, runs the retry, and blocks an approval whose evidence still fails, adding the findings to the review's issues. The retry function takes its prompt, so both retries share it. Both the first review and a retry get the warnings-only reading |
+| `components/agent/test/ai/miniforge/agent/reviewer/evidence_gate_test.clj` | New. Which reviews are asked for evidence, which the gate checks, the text of its findings, and catalog text for every checker problem. A criterion met by a file in a temporary worktree holds; a path out of the worktree is not read |
+| `components/agent/test/ai/miniforge/agent/reviewer/criteria_evidence_test.clj` and `criteria_evidence_test_support.clj` | A use in a file the change left alone holds, unless it names a var a changed file defines; a cited file with no text is not found |
+| `components/agent/test/ai/miniforge/agent/reviewer_test.clj` | An evidenced approval stands. A failed one is asked for again, and blocks if it fails twice, with each finding once in the review's issues. An approval citing a file the change left alone stands when the run's worktree has it. A retry that rejects on a blocker decides; one that rejects with only warnings and evidence that holds is a conditional approval. Split sessions keep their evidence |
 | `components/agent/test/ai/miniforge/agent/reviewer/prompts_test.clj` | The evidence section, its absence for a change that touched no file, and the retry prompt |
 | `components/phase-software-factory/test/ai/miniforge/phase_software_factory/task_criteria_test.clj` | Only the spec-level review is asked for evidence |
 | `components/agent/test/ai/miniforge/agent/usage_unavailable_marker_test.clj` | Calls the retry function with its new arguments, and drops a malformed review as the enumeration retry does |
@@ -89,6 +104,12 @@ answer. This follows #3252: warnings never block.
 The gate takes the checker's limits from #3788. It cannot catch new code
 whose only caller is itself called only by tests. Nor can it catch tests
 that stub a call so the behavior under test never runs.
+
+The checker matches names, not resolved vars. A changed file's definition
+guards only vars: a keyword the change adds, cited from a file the change
+left alone, is not caught. A var of the same name in another namespace
+counts as the changed one, so such a citation is refused even when it is
+sound.
 
 The reviewer cites evidence, so a reviewer can still cite a real caller
 for a criterion that caller does not meet. The gate checks that each
@@ -114,4 +135,11 @@ what the criterion says.
   changes. With `prompts.clj` at commit 3, a change that touched no file
   gets the evidence section. When `asks-evidence?` ignores changed files,
   two gate tests fail.
+- Commit 5: the gate, checker, reviewer, prompt, response-parsing and
+  usage-marker tests pass, 109 tests with 558 assertions and 0 failures.
+- Each fix in commit 5 fails a test when undone. When the findings stay
+  out of the review's issues, the two-failed-approvals test fails. When
+  the gate reads cited files from the change alone, the worktree tests in
+  the gate and reviewer tests fail. Without the changed-var guard, the
+  checker's unchanged-file test fails.
 - clj-kondo, cljfmt and stratum-lint report nothing on the changed files.

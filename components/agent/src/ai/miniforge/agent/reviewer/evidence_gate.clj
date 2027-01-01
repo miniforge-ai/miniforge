@@ -18,8 +18,10 @@
 (ns ai.miniforge.agent.reviewer.evidence-gate
   "The evidence gate on the review of a spec's whole change: an approval
    stands only when the evidence it cites shows each of the spec's
-   acceptance criteria met in the files the change touched."
+   acceptance criteria met, in a file the change touched or, for a
+   criterion met before the change, a file it left alone."
   (:require [ai.miniforge.agent.acceptance-criteria :as criteria]
+            [ai.miniforge.agent.file-artifacts :as file-artifacts]
             [ai.miniforge.agent.messages :as msg]
             [ai.miniforge.agent.reviewer.criteria-evidence :as evidence]
             [ai.miniforge.agent.reviewer.llm-response :as llm-response]))
@@ -32,10 +34,11 @@
    :criterion/unmet             :reviewer.evidence/unmet
    :evidence/unknown-kind       :reviewer.evidence/unknown-kind
    :evidence/incomplete         :reviewer.evidence/incomplete
-   :evidence/file-not-in-change :reviewer.evidence/file-not-in-change
+   :evidence/file-not-found     :reviewer.evidence/file-not-found
    :evidence/unreadable         :reviewer.evidence/unreadable
    :evidence/not-a-test         :reviewer.evidence/not-a-test
    :evidence/test-not-in-file   :reviewer.evidence/test-not-in-file
+   :evidence/changed-definition :reviewer.evidence/changed-definition
    :evidence/test-caller        :reviewer.evidence/test-caller
    :evidence/quote-not-in-file  :reviewer.evidence/quote-not-in-file
    :evidence/no-live-use        :reviewer.evidence/no-live-use})
@@ -52,7 +55,17 @@
                    (when (and (string? path) (string? content)) [path content])))
         (:code/files artifact)))
 
+(defn ^{:stratum 0} blocking-issues
+  "The review issues the gate's FINDINGS become: blocking ones, which the
+   review's issues carry to the implementer as repair feedback."
+  [findings]
+  (mapv (partial hash-map :severity :blocking :description) findings))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} unchanged-texts [workdir changed review]
+  (let [left-alone (->> (cited-evidence review) (keep :file) (filter string?) distinct (remove changed))]
+    (into {} (map (juxt :path :content)) (file-artifacts/rehydrate-files workdir left-alone))))
 
 (defn- ^{:stratum 1} finding-text [items {:keys [criterion problem] :as finding}]
   (let [cited (:entry finding)]
@@ -77,15 +90,19 @@
 
 (defn ^{:stratum 2} findings
   "One blocking issue for each acceptance criterion that REVIEW, with
-   DECISION an approval, does not show met by the files ARTIFACT changed,
-   numbered as the review prompt numbers them. Nil when the review was not
-   asked for evidence (`asks-evidence?`) or the decision is not an approval."
-  [input artifact review decision]
-  (let [items (some-> (criteria/items (:task/acceptance-criteria input)) vec)]
+   DECISION an approval, does not show met, numbered as the review prompt
+   numbers them. A cited file is read from ARTIFACT when the change touched
+   it, else from WORKDIR, the worktree it was made in. Nil when the review
+   was not asked for evidence (`asks-evidence?`) or the decision is not an
+   approval."
+  [input artifact review decision workdir]
+  (let [items   (some-> (criteria/items (:task/acceptance-criteria input)) vec)
+        changed (changed-texts artifact)]
     (when (and (asks-evidence? input artifact)
                (contains? llm-response/approval-decisions decision))
       (seq (map (partial finding-text items)
-                (evidence/findings (count items) (cited-evidence review) (changed-texts artifact)))))))
+                (evidence/findings (count items) (cited-evidence review)
+                                   changed (unchanged-texts workdir changed review)))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
@@ -94,5 +111,5 @@
             {:review/criteria-evidence
              [{:criterion 1 :met? true :kind :behavior :file "src/a.clj"
                :quote "(log/append! :x)" :name "append!"}]}
-            :approved)   ; => nil
+            :approved nil)   ; => nil
   :leave-this-here)

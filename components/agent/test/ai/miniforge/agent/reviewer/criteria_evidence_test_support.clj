@@ -40,6 +40,12 @@
 
 (def ^{:stratum 0} live-call "(run-checks ctx :strict)")
 
+(def ^{:stratum 0} old-fn "old-fn")
+
+(def ^{:stratum 0} old-call "(old-fn ctx)")
+
+(def ^{:stratum 0} changed-var-call "(core/run-checks ctx)")
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} changed
@@ -53,3 +59,6 @@
    script-path "def run_checks(ctx):\n    return check_all(ctx)\n"
    tests-dir-path "def check_client():\n    run_checks(client)\n"
    broken-path "(defn f ["})
+
+(def ^{:stratum 1} unchanged
+  {unchanged-path (str "(ns ai.y.main)\n\n(defn main [ctx]\n  " old-call "\n  " changed-var-call ")\n")})

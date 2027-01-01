@@ -18,6 +18,7 @@
 (ns ai.miniforge.agent.reviewer-test
   "Tests for the reviewer agent."
   (:require
+   [babashka.fs :as fs]
    [clojure.edn :as edn]
    [clojure.string :as str]
    [clojure.test :refer [deftest testing is]]
@@ -358,6 +359,10 @@
   "The one source file the spec-level reviews below review."
   "src/ledger.clj")
 
+(def ^{:stratum 0} ^:private audit-path
+  "A source file the spec-level change below left alone."
+  "src/audit.clj")
+
 (def ^{:stratum 0} ^:private unevidenced-approval
   "A spec-level approval that cites no evidence."
   (pr-str {:review/decision :approved :review/issues []}))
@@ -558,11 +563,12 @@
                :max-ms max-total-ms}}))
 
 (defn- ^{:stratum 1} invoke-reviewer-with-outputs
-  "Invoke a gate-less reviewer on `input` (default `sample-artifact`) whose
-   LLM returns `outputs` in order, one per call. Returns the agent result
-   and the number of LLM calls made."
+  "Invoke a gate-less reviewer in `context` (default `{}`) on `input`
+   (default `sample-artifact`) whose LLM returns `outputs` in order, one
+   per call. Returns the agent result and the number of LLM calls made."
   ([outputs] (invoke-reviewer-with-outputs sample-artifact outputs))
-  ([input outputs]
+  ([input outputs] (invoke-reviewer-with-outputs {} input outputs))
+  ([context input outputs]
    (let [remaining (atom outputs)
          calls (atom 0)]
      (with-redefs [model/resolve-llm-client-for-role (fn [_role client] client)
@@ -575,7 +581,7 @@
                    llm/get-content :content]
        {:result (core/invoke (reviewer/create-reviewer {:llm-backend ::mock-backend
                                                         :gates []})
-                             {} input)
+                             context input)
         :llm-calls @calls}))))
 
 ;------------------------------------------------------------------------------ Core functionality tests
@@ -1336,7 +1342,26 @@
           review (:output result)]
       (is (= 2 llm-calls) "the first call and one evidence retry")
       (is (= :changes-requested (:review/decision review)))
-      (is (some #(str/includes? % "Acceptance criterion 1") (:review/blocking-issues review))))))
+      (is (some #(str/includes? % "Acceptance criterion 1") (:review/blocking-issues review)))
+      (is (= (:review/blocking-issues review) (mapv :description (:review/issues review)))
+          "each finding once, in the review's issues: the implementer's repair feedback"))))
+
+(deftest ^{:stratum 2} test-spec-review-reads-a-file-the-change-left-alone-from-its-worktree
+  (let [repo     (fs/create-temp-dir {:prefix "reviewer-evidence-"})
+        approval (pr-str (assoc-in (edn/read-string evidenced-approval) [:review/criteria-evidence 0 :file] audit-path))]
+    (try
+      (fs/create-dirs (fs/parent (fs/path repo audit-path)))
+      (spit (str (fs/path repo audit-path)) (get-in spec-review-input [:task/artifact :code/files 0 :content]))
+      (testing "given an approval citing that file, in the run's worktree → the approval, with no retry"
+        (let [{:keys [result llm-calls]} (invoke-reviewer-with-outputs
+                                          {:execution/worktree-path (str repo)} spec-review-input [approval])]
+          (is (= 1 llm-calls))
+          (is (= :approved (get-in result [:output :review/decision])))))
+      (testing "given the same approvals with no worktree to read it from → changes requested"
+        (let [{:keys [result llm-calls]} (invoke-reviewer-with-outputs spec-review-input [approval approval])]
+          (is (= 2 llm-calls) "the first call and one evidence retry")
+          (is (= :changes-requested (get-in result [:output :review/decision])))))
+      (finally (fs/delete-tree repo)))))
 
 (deftest ^{:stratum 2} test-spec-review-retry-decides-over-a-warnings-only-reading
   (testing "given a warnings-only rejection citing no evidence, then a rejection

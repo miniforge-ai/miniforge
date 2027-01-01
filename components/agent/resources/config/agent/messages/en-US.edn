@@ -103,8 +103,11 @@
   :reviewer.evidence/incomplete
   "its evidence leaves out a key its kind needs (:file for every kind, :quote and :name for :behavior, :name for :code)"
 
-  :reviewer.evidence/file-not-in-change
-  "the cited file {file} is not one the change touched"
+  :reviewer.evidence/file-not-found
+  "the cited file {file} is in neither the change nor the repository"
+
+  :reviewer.evidence/changed-definition
+  "{name} is defined in a file the change touched, so its use in {file}, a file the change left alone, does not show the change; cite a use in a changed file, or a test in the change"
 
   :reviewer.evidence/unreadable
   "the cited file {file} does not read as Clojure"

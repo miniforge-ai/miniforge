@@ -366,7 +366,8 @@
                       (evidence-gate/findings
                        input artifact llm-review
                        (llm-response/supported-decision
-                        warnings-only? initial-llm-decision initial-llm-issues)))
+                        warnings-only? initial-llm-decision initial-llm-issues)
+                       (:execution/worktree-path context)))
 
                     ;; ENUMERATION VALIDATOR: a rejection without enumerated
                     ;; :blocking findings is malformed — the implementer
@@ -454,7 +455,10 @@
                     evidence-findings (when (empty? gate-blocking)
                                         (evidence-gate/findings
                                          input artifact (or recovered-review llm-review)
-                                         llm-supported-decision))
+                                         llm-supported-decision (:execution/worktree-path context)))
+                    ;; The findings join the review's issues, which are the
+                    ;; repair feedback the implementer is given.
+                    review-issues (into (vec llm-issues) (evidence-gate/blocking-issues evidence-findings))
                     supported-decision (if evidence-findings
                                          :changes-requested
                                          llm-supported-decision)
@@ -464,9 +468,7 @@
                                      (gates/merge-gate-overrides supported-decision (:decision gate-result) config)
                                      (:decision gate-result))
 
-                    all-blocking (-> (vec gate-blocking)
-                                     (into (issues/llm-issues->blocking-strings llm-issues))
-                                     (into evidence-findings))
+                    all-blocking (into (vec gate-blocking) (issues/llm-issues->blocking-strings review-issues))
                     all-warnings (into (vec (:warnings gate-result))
                                        (issues/llm-issues->warning-strings llm-issues))
 
@@ -480,7 +482,7 @@
                     review (cond-> (artifact/build-review-artifact
                                     gate-feedbacks final-decision all-blocking all-warnings
                                     artifact-id counts
-                                    :issues llm-issues
+                                    :issues review-issues
                                     :strengths llm-strengths
                                     :summary summary
                                     :out-of-scope-observations llm-out-of-scope)

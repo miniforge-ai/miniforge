@@ -388,7 +388,9 @@ An approval must show each one met, with an entry for it in
  {:criterion 3 :met? true :kind :file :file \"docs/x.md\"}]
 ```
 
-Cite only files under Code to Review. Choose the kind by what the criterion
+Cite a file under Code to Review. A criterion the code met before this
+change may instead cite a file the change left alone, as the repository
+has it; read it with `context_read`. Choose the kind by what the criterion
 asks for:
 - `:behavior`, for what the system does: `:quote` is code of `:file`,
   outside tests, that uses `:name`, the var or keyword that does it, other
@@ -401,8 +403,8 @@ asks for:
   A criterion that neither the code nor the test results can show is cited
   this way too, by the changed file that carries it.
 
-A test that calls the new code is not a use of it. If no file under Code to
-Review shows a criterion met, give it `:met? false` and report it as a
+A test that calls the new code is not a use of it. If no file shows a
+criterion met, give it `:met? false` and report it as a
 `:blocking` issue. Each entry is checked against the files, and an approval
 whose evidence does not hold is not accepted.
 {% endif %}
@@ -482,8 +484,8 @@ No prose narration outside the block."
 
  ;; Evidence-retry turn — used when the review of a spec's whole change
  ;; approves, but the evidence it cites in :review/criteria-evidence does not
- ;; show each acceptance criterion met in the files the change touched. Its
- ;; turn limit is the enumeration retry's.
+ ;; show each acceptance criterion met. Its turn limit is the enumeration
+ ;; retry's.
  :prompt/evidence-retry-template
  "Your last review approved the change, but the evidence it cites in
 :review/criteria-evidence does not show each acceptance criterion met:

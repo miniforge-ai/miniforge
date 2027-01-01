@@ -17,6 +17,7 @@
 ;; limitations under the License.
 (ns ai.miniforge.agent.reviewer.evidence-gate-test
   (:require
+   [babashka.fs :as fs]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.agent.messages :as msg]
@@ -32,6 +33,14 @@
   "The reviewer's task in the review of a spec's whole change."
   {:task/criteria-evidence? true
    :task/acceptance-criteria ["Entries are logged" "The docs say so"]})
+
+(def ^{:stratum 0} ^:private docs-path
+  "The document the docs-only change below edits."
+  "docs/store.md")
+
+(def ^{:stratum 0} ^:private outside-path
+  "A cited path that leads out of the worktree."
+  "../outside.clj")
 
 (deftest ^{:stratum 0} every-reason-has-catalog-text-test
   (doseq [k (vals @#'evidence-gate/reason-keys)]
@@ -49,6 +58,14 @@
   {:criterion 1 :met? true :kind :behavior :file source-path
    :quote "(log/append! log entry)" :name "append!"})
 
+(def ^{:stratum 1} ^:private documented
+  "Evidence that the second criterion is met."
+  {:criterion 2 :met? true :kind :file :file docs-path})
+
+(def ^{:stratum 1} ^:private docs-change
+  "A change to the docs alone: the logging they describe was already there."
+  {:code/files [{:path docs-path :action :modify :content "Entries are logged.\n"}]})
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} cited-evidence-test
@@ -59,18 +76,35 @@
 (deftest ^{:stratum 2} approval-must-show-each-criterion-met-test
   (testing "given evidence for every criterion → no finding"
     (is (nil? (evidence-gate/findings (assoc spec-input :task/acceptance-criteria ["Entries are logged"])
-                                      artifact {:review/criteria-evidence [logged]} :approved))))
+                                      artifact {:review/criteria-evidence [logged]} :approved nil))))
   (testing "given a criterion no entry cites → one finding, naming it and why"
     (let [[finding & more] (evidence-gate/findings spec-input artifact {:review/criteria-evidence [logged]}
-                                                   :conditionally-approved)]
+                                                   :conditionally-approved nil)]
       (is (nil? more))
       (is (str/includes? finding "Acceptance criterion 2"))
       (is (str/includes? finding "The docs say so"))
       (is (str/includes? finding "cites no evidence"))))
-  (testing "given a citation of a file the change did not touch → a finding naming the file"
+  (testing "given a citation of a file in neither the change nor a worktree → a finding naming the file"
     (let [review {:review/criteria-evidence [(assoc logged :file "README.md")]}]
-      (is (str/includes? (first (evidence-gate/findings spec-input artifact review :approved))
-                         "the cited file README.md is not one the change touched")))))
+      (is (str/includes? (first (evidence-gate/findings spec-input artifact review :approved nil))
+                         "the cited file README.md is in neither the change nor the repository")))))
+
+(deftest ^{:stratum 2} criterion-met-before-the-change-test
+  (let [root       (fs/create-temp-dir {:prefix "evidence-gate-"})
+        repo       (str (fs/path root "repo"))
+        met-before {:review/criteria-evidence [logged documented]}
+        escaping   {:review/criteria-evidence [(assoc logged :file outside-path) documented]}]
+    (try
+      (fs/create-dirs (fs/parent (fs/path repo source-path)))
+      (doseq [path [(fs/path repo source-path) (fs/path root (fs/file-name outside-path))]]
+        (spit (str path) (:content (first (:code/files artifact)))))
+      (testing "given a criterion met by a file the change left alone, as the worktree has it → no finding"
+        (is (nil? (evidence-gate/findings spec-input docs-change met-before :approved repo))))
+      (testing "given a cited path that leads out of the worktree → it is not read"
+        (let [[finding & more] (evidence-gate/findings spec-input docs-change escaping :approved repo)]
+          (is (nil? more))
+          (is (str/includes? finding outside-path))))
+      (finally (fs/delete-tree root)))))
 
 (deftest ^{:stratum 2} asks-evidence-only-of-a-spec-change-test
   (testing "given the spec's criteria and a changed file → evidence is asked for"
@@ -83,9 +117,9 @@
 (deftest ^{:stratum 2} gate-checks-only-an-approval-of-a-spec-change-test
   (let [review {:review/criteria-evidence []}]
     (testing "given a rejection → nothing to check"
-      (is (nil? (evidence-gate/findings spec-input artifact review :changes-requested))))
+      (is (nil? (evidence-gate/findings spec-input artifact review :changes-requested nil))))
     (testing "given a DAG task's review, or no criteria → nothing to check"
-      (is (nil? (evidence-gate/findings (dissoc spec-input :task/criteria-evidence?) artifact review :approved)))
-      (is (nil? (evidence-gate/findings (dissoc spec-input :task/acceptance-criteria) artifact review :approved))))
+      (is (nil? (evidence-gate/findings (dissoc spec-input :task/criteria-evidence?) artifact review :approved nil)))
+      (is (nil? (evidence-gate/findings (dissoc spec-input :task/acceptance-criteria) artifact review :approved nil))))
     (testing "given a change that touched no file, as for a spec already done → nothing to check"
-      (is (nil? (evidence-gate/findings spec-input {:code/files []} review :approved))))))
+      (is (nil? (evidence-gate/findings spec-input {:code/files []} review :approved nil))))))
