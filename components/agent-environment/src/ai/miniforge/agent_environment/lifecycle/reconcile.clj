@@ -34,33 +34,28 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(defn- ^{:stratum 0} observed-environment
+  "Only our generation or an earlier one is eligible for cleanup.
+   Only the exact creation can carry the retained workload identity."
+  [stale target seen]
+  (let [uid (:observed/uid seen)
+        generation (:observed/generation seen)
+        at (assoc target :target/generation generation)]
+    (when (and uid (lease/contract-generation? generation) (<= generation (:entry/generation stale)))
+      (cond-> (support/environment (:entry/request stale) at uid)
+        (and (:target/workload-uid target) (= uid (:target/uid target)) (= generation (:target/generation target)))
+        (assoc :environment/workload-uid (:target/workload-uid target))))))
+
 (defn- ^{:stratum 0} adoptable
   "The environment `seen` shows for a stale reservation, when it can be
    adopted: ready, under the reservation's own generation. A partial
    environment is never adopted as provisioned."
-  [stale target seen]
+  [stale environment seen]
   (when (and (= :state/provisioning (:entry/state stale))
              (:observed/uid seen)
              (:observed/ready? seen)
              (= (:entry/generation stale) (:observed/generation seen)))
-    (cond-> (support/environment (:entry/request stale) target (:observed/uid seen))
-      (:target/workload-uid target) (assoc :environment/workload-uid (:target/workload-uid target)))))
-
-(defn- ^{:stratum 0} doomed
-  "The environment a reconcile deletes before the key is reused: the stale
-   entry's own, or an object the provider shows under this or an earlier
-   generation of the key. Nil when there is nothing of the key's to delete;
-   an object with no generation, or one this contract never writes, is
-   never the key's."
-  [stale target seen]
-  (let [own (:entry/environment stale)
-        seen-generation (:observed/generation seen)
-        earlier? (and (:observed/uid seen) (lease/contract-generation? seen-generation) (<= seen-generation (:entry/generation stale)))
-        at (assoc target :target/generation seen-generation)]
-    (cond
-      own own
-      earlier? (support/environment (:entry/request stale) at (:observed/uid seen))
-      :else nil)))
+    environment))
 
 (defn- ^{:stratum 0} reconcile-call
   "The call result for a reconcile's ledger change: no step when another
@@ -106,8 +101,9 @@
         replaced? (and (get-in stale [:entry/claim :claim/created]) (:observed/uid seen)
                        (or (not= (:target/uid target) (:observed/uid seen))
                            (not= (:target/generation target) (:observed/generation seen))))
-        adopted (when-not (anomaly/anomaly? seen) (adoptable stale target seen))
-        leftover (if verified? existing (when-not (or (anomaly/anomaly? seen) adopted) (doomed stale target seen)))
+        environment (when-not (or replaced? (anomaly/anomaly? seen)) (observed-environment stale target seen))
+        adopted (adoptable stale environment seen)
+        leftover (if verified? existing (when-not (or (anomaly/anomaly? seen) replaced? adopted) (or existing environment)))
         subject (support/subject-of acting request (or adopted leftover))]
     (cond
       (anomaly/anomaly? seen) (controller/finish! c subject :environment/reconcile seen)

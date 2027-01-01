@@ -33,7 +33,7 @@
 
 (def ^{:private true :stratum 0} pin (apply str (repeat 64 "a")))
 
-(defn- ^{:stratum 0} provider [binding observe!]
+(defn- ^{:stratum 0} provider [binding observe! & [delete!]]
   (reify
     protocol/RecoveryBinding
     (recovery-binding [_] binding)
@@ -47,7 +47,7 @@
     (probe [_ _] [])
     (observe [_ target] (observe! target))
     (provision! [_ _ _] (throw (AssertionError. "unexpected provision")))
-    (deprovision! [_ _] (throw (AssertionError. "unexpected delete")))
+    (deprovision! [_ target] (if delete! (delete! target) (throw (AssertionError. "unexpected delete"))))
     (cancel! [_ _] (throw (AssertionError. "unexpected cancel")))
     (exec! [_ _ _] (throw (AssertionError. "unexpected command")))
     (read-file [_ _ _] (throw (AssertionError. "unexpected read")))
@@ -183,5 +183,27 @@
         (is (anomaly/anomaly? @pending))
         (is (= (cond-> settled (not= state :state/released) (assoc-in [:entry/environment :environment/workload-uid] "pod"))
                (ledger/entry inner (lease/request-key req))))))))
+
+(deftest ^{:stratum 1} retain-created-identity-across-cleanup-retries
+  (doseq [placement [nil (apply str (repeat 64 "b"))]]
+    (let [{:keys [a c inner] :as world} (faults/outage-world)
+          req (cond-> (fx/request world a) placement (assoc :environment/placement-id placement))
+          entry #(ledger/entry inner (lease/request-key req))
+          calls (atom [])
+          observe! (fn [target]
+                     (swap! calls conj target)
+                     {:observed/uid "cluster/namespace" :observed/generation 1 :observed/ready? false})
+          delete! (fn [target] (swap! calls conj target) {:deprovision/steps []})
+          service (provider pin observe! delete!)
+          launch (assoc c :controller/provider service)
+          restart #(faults/controller-over world inner {:provider service :clock % :authorize-recovery? (constantly true)})]
+      (is (= :new (:decision/kind (controller/claim! launch req (faults/grant-id world) true))))
+      (is (anomaly/anomaly? @(provisioning/provision launch a req 1 true)))
+      (doseq [clock [faults/later faults/much-later]]
+        (is (= :state/cleanup-uncertain (get-in (env/reconcile-stale! (restart clock) a) [:sweep/settled 0 :stale/state])))
+        (is (= "pod" (get-in (entry) [:entry/environment :environment/workload-uid])))
+        (is (= 3 (count @calls)))
+        (is (every? #(= ["cluster/namespace" "pod" 1] (mapv % [:target/uid :target/workload-uid :target/generation])) @calls))
+        (reset! calls [])))))
 
 (comment (invalid-binding-never-reserves))

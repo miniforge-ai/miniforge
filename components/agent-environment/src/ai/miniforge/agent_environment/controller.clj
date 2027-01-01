@@ -100,6 +100,8 @@
       (:environment/placement-id request)
       (assoc :target/placement-id (:environment/placement-id request)
              :target/workload-uid (:environment/workload-uid environment))
+      (and (:entry/recovery-binding entry) (:environment/workload-uid environment))
+      (assoc :target/workload-uid (:environment/workload-uid environment))
       (= :state/provisioning (:entry/state entry))
       (merge (select-keys (get-in entry [:entry/claim :claim/created]) [:target/uid :target/workload-uid])))))
 
