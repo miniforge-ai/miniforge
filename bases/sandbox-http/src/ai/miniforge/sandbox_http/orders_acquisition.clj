@@ -75,10 +75,11 @@
     (when (and approved (clear? config id))
       {:settings (assoc cfg :current? current?) :basis basis :original approved})))
 
-(defn- ^{:stratum 1} available? [config id {:keys [resolve! basis]}]
+(defn- ^{:stratum 1} available? [{:keys [ports session-until!] :as config} id {:keys [resolve! basis session]}]
   (let [end (when (clear? config id) (:expires-at (resolve! basis)))
-        now (when (and end (clear? config id)) ((get-in config [:ports :clock])))]
-    (and (instance? java.time.Instant now) (.isBefore ^java.time.Instant now end))))
+        until (when end (session-until! session))
+        now (when (and (instance? java.time.Instant until) (clear? config id)) ((:clock ports)))]
+    (and (instance? java.time.Instant now) (.isBefore ^java.time.Instant now end) (.isBefore ^java.time.Instant now until))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -86,14 +87,15 @@
   "Trusted worker only. Reconcile prior dispatch first. Call outside the lock with a provider-free
    runtime, approved kube-system UUID in :cluster, approved policy, credential installation,
    dedicated private runtime Path in :transport-directory,
-   current! session lookup and read-only review! returning verified input and provider settings. Handle containment and access separately."
+   current! session lookup, session-until! for the verified session deadline and a read-only review!.
+   Require exclusive-endpoint? to confirm the approved cluster alone authenticates under that transport."
   [config id]
   (try+
-    (let [{:keys [fence ports runtime current! review! authorized?]} (when (response/plain? config) config)
+    (let [{:keys [fence ports runtime current! review! authorized? session-until! exclusive-endpoint?]} (when (response/plain? config) config)
           ready? (and (uuid? id) (uuid? (:cluster config)) (instance? ReentrantLock fence) (not (.isHeldByCurrentThread ^ReentrantLock fence))
                       (disjoint? config)
                       (response/plain? runtime) (not (contains? runtime :provider))
-                      (every? fn? [current! review! authorized? (:clock ports)]))
+                      (every? fn? [current! review! authorized? session-until! exclusive-endpoint? (:clock ports)]))
           pair (when ready?
                  (handoff/under-fence!
                   fence
@@ -101,10 +103,10 @@
                     (when-let [{:keys [settings basis original]} (prepare! config id)]
                       (let [runtime-config (assoc settings :clock (:clock ports) :principal (:principal original)
                                                   :approved! (partial reviewed! settings original))]
-                        (some-> (runtime/prepare! runtime-config basis) (assoc :basis basis)))))))
+                        (some-> (runtime/prepare! runtime-config basis) (assoc :basis basis :session (:session (:context settings)))))))))
           provider (when pair
                      (kube/guard-acquisition (:provider pair) (:cluster config)
-                                             #(available? config id pair) (:transport-directory config) (:transport-hash config)))
+                                             #(available? config id pair) (:transport-directory config) (:transport-hash config) exclusive-endpoint?))
           bound (when provider
                   (acquisition/attach (assoc config :resolve! (:resolve! pair)) (assoc runtime :provider provider)))]
       (if (and bound (handoff/under-fence! fence #(available? config id pair))

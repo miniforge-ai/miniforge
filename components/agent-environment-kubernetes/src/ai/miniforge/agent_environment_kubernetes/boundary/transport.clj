@@ -43,21 +43,23 @@
            (or (present? token) (present? username)))
          (not-any? #(contains? user %) [:tokenFile :exec :auth-provider :client-certificate :client-key]))))
 
-(defn- ^{:stratum 0} invoke! [runner body directory allowed? settings args stdin]
+(defn- ^{:stratum 0} invoke! [runner body directory allowed? exclusive? settings args stdin]
   (let [submit? (and (= "create" (first args)) (= "Namespace" (get (json/parse-string stdin) "kind")))]
     (staging/invoke! directory body
                      (fn [file]
                        (let [fixed (assoc settings :kubernetes/kubeconfig (str file) :kubernetes/disable-kuberc? true)]
-                         (if (and submit? (not (true? (allowed?)))) ::refused (runner fixed args stdin)))))))
+                         (if (and (true? (exclusive?)) (or (not submit?) (true? (allowed?))))
+                           (runner fixed args stdin)
+                           ::refused))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} freeze [{:keys [runner settings] :as runtime} directory allowed? expected]
+(defn ^{:stratum 1} freeze [{:keys [runner settings] :as runtime} directory allowed? expected exclusive?]
   (let [args ["config" "view" "--minify" "--flatten" "--raw" "-o" "json"]
-        reply (when (staging/prepare! directory) (runner (assoc settings :kubernetes/disable-kuberc? true) args nil))
+        reply (when (and (true? (exclusive?)) (staging/prepare! directory)) (runner (assoc settings :kubernetes/disable-kuberc? true) args nil))
         raw (:kubectl/out reply)
         config (when (and (string? raw) (= expected (hash/content-hash raw))) (cluster/parsed reply))]
     (when (fixed? config (:kubernetes/context settings))
-      (assoc runtime :runner (partial invoke! runner (.getBytes ^String raw "UTF-8") directory allowed?)))))
+      (assoc runtime :runner (partial invoke! runner (.getBytes ^String raw "UTF-8") directory allowed? exclusive?)))))
 
 (comment (fixed? {} "local"))

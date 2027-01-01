@@ -45,6 +45,7 @@
    [ai.miniforge.agent-environment-kubernetes.workload-input :as input]
    [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
+   [ai.miniforge.content-hash.interface :as hash]
    [ai.miniforge.anomaly.interface :as anomaly])
   (:import
    [java.time Instant]))
@@ -367,6 +368,12 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defrecord ^{:stratum 2} KubernetesProvider [settings runner clock]
+  protocol/RecoveryBinding
+  (recovery-binding [this]
+    (if-let [{:keys [cluster transport-hash]} (::acquisition this)]
+      (hash/content-hash [:kubernetes/cluster-uid (parse-uuid cluster) transport-hash])
+      :recovery/unbound))
+
   protocol/WorkloadInput
   (exec-on-workload! [this target command until]
     (input/execute! {:clock clock :open! #(runner-for this % :operation)

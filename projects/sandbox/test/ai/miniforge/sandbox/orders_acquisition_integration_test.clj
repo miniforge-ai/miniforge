@@ -141,15 +141,19 @@
     [expected basis (assoc (dissoc expected :context) :review! (constantly review) :installation installation
                            :transport-directory (Files/createTempDirectory (.getParent credentials) "transports-" (make-array FileAttribute 0))
                            :credentials credentials :current! (constantly fx/context)
+                           :session-until! #(when (= % (:session fx/context)) (.plusSeconds w/epoch 90))
+                           :exclusive-endpoint? (constantly true)
                            :runtime (dissoc (checks/controller target (str root "/leases") (atom [])) :provider))]))
 
 (deftest ^{:stratum 0} test-expiry-during-final-cancellation-read
-  (let [now (atom w/epoch) end (.plusSeconds w/epoch 1) resolved? (atom false)
-        resolve! (fn [_] (reset! resolved? true) {:expires-at end})
-        read! (fn [& _] (when @resolved? (reset! now end)) :clear)]
-    (with-redefs [cancel/state! read!]
-      (is (not (#'launch/available? {:ports {:clock #(deref now)}} (random-uuid) {:resolve! resolve!})))
-      (is (= end @now)))))
+  (doseq [[placement session] [[1 2] [2 1]]]
+    (let [now (atom w/epoch) end (.plusSeconds w/epoch placement) resolved? (atom false)
+          config {:ports {:clock #(deref now)} :session-until! (constantly (.plusSeconds w/epoch session))}
+          resolve! (fn [_] (reset! resolved? true) {:expires-at end})
+          read! (fn [& _] (when @resolved? (reset! now (.plusSeconds w/epoch 1))) :clear)]
+      (with-redefs [cancel/state! read!]
+        (is (not (#'launch/available? config (random-uuid) {:resolve! resolve!})))
+        (is (= (.plusSeconds w/epoch 1) @now))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -162,7 +166,7 @@
            guard (fn [value directory]
                    (let [raw (json/generate-string value)
                          run (fn [_ _ _] {:kubectl/exit 0 :kubectl/out raw :kubectl/err ""})]
-                     (kube/guard-acquisition (kube/create-provider (:settings (review)) run) (random-uuid) (constantly true) directory (hash/content-hash raw))))]
+                     (kube/guard-acquisition (kube/create-provider (:settings (review)) run) (random-uuid) (constantly true) directory (hash/content-hash raw) (constantly true))))]
        (is (some? (guard config directory)))
        (is (nil? (guard config (.resolve directory "missing"))))
        (doseq [user [{:username "operator"} {:client-certificate-data "QQ==" :client-key-data "Qg=="}]]
@@ -207,12 +211,14 @@
         fresh! (fn [_] (assoc fx/context :checker (fn [& args] (apply (:checker fx/context) args))))
         guarded (assoc launch :current! fresh! :authorized? (fn [_] @checked) :review! (fn [_] @review-now))]
     (with-redefs [kube/create-provider build
-                  kube/guard-acquisition (fn [provider _ _ _ _] provider)]
+                  kube/guard-acquisition (fn [provider _ _ _ _ _] provider)]
       (is (= :blocked (run! launch)))
       (doseq [partial [(dissoc cfg :cluster) (dissoc cfg :transport-hash) (assoc cfg :cluster nil)]]
         (is (nil? (handoff/under-fence! fence #(approval/confirm! partial basis true)))))
       (is (map? (handoff/under-fence! fence #(approval/confirm! cfg basis true))))
       (doseq [bad [(assoc launch :transport-hash fx/digest) (dissoc launch :cluster) (assoc launch :cluster (random-uuid))
+                   (dissoc launch :session-until!) (dissoc launch :exclusive-endpoint?) (dissoc launch :ports)
+                   (assoc launch :session-until! (constantly nil)) (assoc launch :session-until! (constantly w/epoch))
                    (dissoc launch :capacity) (assoc launch :current! (constantly nil))
                    (assoc launch :authorized? (constantly false)) (assoc launch :expires-at w/epoch)
                    (assoc-in launch [:runtime :acting :acting/principal-id] (random-uuid))
@@ -248,27 +254,31 @@
         calls (atom [])
         enabled (atom true)
         run (script cluster scenario calls enabled transport)
+        exclusive? (atom true)
+        trust! (fn [uid digest] (and (= uid cluster) (= digest pin-hash) @exclusive?))
         stage! staging/invoke!
         now (atom w/epoch)
         staged! (fn [dir bytes invoke!]
                   (stage! dir bytes (fn [file]
-                                      (when (and (= :expired scenario) (= :identity (first (peek @calls)))
+                                      (when (and (#{:expired :backend} scenario) (= :identity (first (peek @calls)))
                                                  (= 2 (count (filter #(= :probe (first %)) @calls))))
-                                        (reset! now (:expires-at cfg)))
+                                        (if (= :expired scenario) (reset! now (:expires-at cfg)) (reset! exclusive? false)))
                                       (invoke! file))))
         build kube/create-provider]
     (is (map? (handoff/under-fence! (:fence cfg) #(approval/confirm! cfg basis true))))
     (with-redefs [kube/create-provider #(build % run) staging/invoke! staged!]
       (when (= :success scenario)
+        (is (= :blocked (launch/acquire! (assoc launch :exclusive-endpoint? (constantly false)) id)))
+        (is (empty? @calls))
         (let [parent (:credentials launch)
               absent (.resolveSibling parent (str (random-uuid)))
               nested (Files/createTempDirectory parent "nested-" (make-array FileAttribute 0))]
           (doseq [[a b] [[parent parent] [parent nested] [nested parent] [parent absent] [absent parent]]]
             (is (= :blocked (launch/acquire! (assoc launch :credentials a :transport-directory b) id))))))
-      (let [result (launch/acquire! (assoc-in (assoc launch :authorized? (fn [_] @enabled)) [:ports :clock] #(deref now)) id)]
+      (let [result (launch/acquire! (assoc-in (assoc launch :authorized? (fn [_] @enabled) :exclusive-endpoint? trust!) [:ports :clock] #(deref now)) id)]
         (case scenario
-          (:withdraw :retarget :unsafe :expired) (do (is (= :failed result))
-                                                     (is (= "failed" (:state ((:snapshot! cfg) id)))))
+          (:withdraw :retarget :unsafe :expired :backend) (do (is (= :failed result))
+                                                              (is (= "failed" (:state ((:snapshot! cfg) id)))))
           (:wrong :changed) (is (= :blocked result))
           :success (do (is (= :acquired result))
                        (is (= "seeding" (:state ((:snapshot! cfg) id)))))
@@ -297,8 +307,9 @@
    (fn [directory]
      (let [cluster (random-uuid)
            run (script cluster :wrong (atom []) (atom true) transport)
-           runtime (kube/guard-acquisition (kube/create-provider (:settings (review)) run) cluster (constantly true) directory approved)
+           runtime (kube/guard-acquisition (kube/create-provider (:settings (review)) run) cluster (constantly true) directory approved (constantly true))
            seen (provider/observe runtime {:target/namespace "orders" :target/generation 1 :target/uid nil})]
+       (is (= (hash/content-hash [:kubernetes/cluster-uid cluster approved]) (provider/recovery-binding runtime)))
        (is (= :anomalies.agent-environment-kubernetes/cluster-mismatch (anomaly/subtype seen)))))))
 
 (deftest ^{:stratum 2} test-one-permit-through-the-signed-approval-and-provider
@@ -307,7 +318,7 @@
     (with-redefs [fx/context (assoc-in fx/context [:targets :plan :plan-digest] digest)
                   fx/command (assoc-in fx/command [:mutation :body "arguments" "planDigest"] digest)]
       (doseq [scenario [:replace :cancel :ready]] (w/exercise! (partial exercise! input scenario approved)))
-      (doseq [scenario [:changed :wrong :withdraw :retarget :pin :lost :unsafe :expired :success]]
+      (doseq [scenario [:changed :wrong :withdraw :retarget :pin :lost :unsafe :expired :backend :success]]
         (w/exercise! (partial guarded! input scenario approved))))))
 
 (comment (test-one-permit-through-the-signed-approval-and-provider))

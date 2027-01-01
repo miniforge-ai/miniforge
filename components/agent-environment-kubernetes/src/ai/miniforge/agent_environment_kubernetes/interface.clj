@@ -81,12 +81,15 @@
 (defn ^{:stratum 0} guard-acquisition
   "Pin the approved kube-system UID and final permission check for one acquisition under the authority lock.
    Use a protected absolute runtime Path dedicated to this host and PID namespace. Supply the approved
-   content-hash of the exact UTF-8 config view --minify --flatten --raw -o json output with kuberc disabled."
-  [runtime cluster allowed? directory expected]
+   content-hash of the exact UTF-8 config view --minify --flatten --raw -o json output with kuberc disabled.
+   Require (exclusive? cluster expected) to confirm the installation authenticates only this cluster
+   throughout each operation. Recovery must deny submission and use separate controller authority."
+  [runtime cluster allowed? directory expected exclusive?]
   (when (and (instance? ai.miniforge.agent_environment_kubernetes.provider.KubernetesProvider runtime)
              (not (contains? runtime ::provider/acquisition))
-             (uuid? cluster) (fn? allowed?))
-    (some-> (transport/freeze runtime directory allowed? expected) (assoc ::provider/acquisition {:cluster (str cluster) :allowed? allowed?}))))
+             (uuid? cluster) (fn? allowed?) (fn? exclusive?))
+    (some-> (transport/freeze runtime directory allowed? expected (partial exclusive? cluster expected))
+            (assoc ::provider/acquisition {:cluster (str cluster) :allowed? allowed? :transport-hash expected}))))
 
 (defn ^{:stratum 0} expected-profile
   "Return the namespace profile hash this trusted provider would write at

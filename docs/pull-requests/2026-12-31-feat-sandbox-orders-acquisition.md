@@ -85,7 +85,18 @@ contain the other. Keep the runtime directory local to a single host
 and PID namespace. Each worker reaps abandoned configurations before
 use. After staging the namespace command, check approval again before
 starting the runner.
-Use an explicit proxy in the reviewed configuration if needed.
+Bind `:session-until!` to `(partial registry/session-until! ports)` for
+the local session registry. Look up the original session's absolute
+expiry by its verified ID. The clock sample after the last cancellation
+read must precede both session and placement expiry.
+
+Require `:exclusive-endpoint?` to verify the cluster UUID and approved
+transport digest against trusted installation records before loading
+the transport and on each staged call. Only accept an endpoint whose
+TLS identity belongs exclusively to that cluster throughout the call.
+Reject shared trust, delegated routing or proxies that could authenticate
+another cluster. Reading the namespace UID cannot enforce this property
+across separate connections.
 Guarded calls ignore inherited proxy variables and kuberc preferences.
 Each call removes its temporary copy of the approved configuration.
 Provide the original acting context and a trusted review lookup.
@@ -94,6 +105,14 @@ approved installation each time. Reconcile a prior effect before
 considering dispatch. Legacy approvals without a cluster UID require
 a separate reviewed admission. A blocked request cannot prove the
 absence of an earlier submission.
+
+The reservation stores a digest of the signed cluster and transport
+before submission. After a crash, reopen the same approved installation
+with `guard-acquisition` and a submission check that always returns false.
+Supply a separate `:authorize-recovery?` to `create-stored-controller`
+and hold the recovery authority lock through reconciliation. Confirm
+the binding, request, grant and generation even if launch permission
+expired or the UID is missing. Keep mismatched reservations pending.
 
 Handle a late acquisition under separate containment and cleanup
 authority. Require independent seed verification and an access

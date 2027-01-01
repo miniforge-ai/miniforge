@@ -62,10 +62,10 @@
                (= {:ledger/revision 1} (store/write-entry! db key nil signature)))
       {:ledger/revision 1 :ledger/entry signature})))
 
-(defn- ^{:stratum 0} statement [{:keys [context ports approval-store cluster transport-hash]} key approval]
+(defn- ^{:stratum 0} statement [{:keys [context ports approval-store cluster transport-hash] :as config} key approval]
   (cond-> [(:expected approval-store) key 1 (:expected ports) (:session context) (:caller context)
            (get-in context [:snapshot :controllers (:principal approval)]) approval]
-    (some? cluster) (conj [:kubernetes/cluster-uid cluster transport-hash])))
+    (or (contains? config :cluster) (contains? config :transport-hash)) (conj [:kubernetes/cluster-uid cluster transport-hash])))
 
 (defn- ^{:stratum 0} original? [{:keys [context tenant] :as config} approval]
   (let [fields [:target :policy-revision :policy-hash :expires-at]]
