@@ -90,9 +90,11 @@
 
 (defn- ^{:stratum 0} launch-fault! [execute! stage refusal fixture pending fatal starts]
   (let [commit! effect/commit-current!
+        fail! (fn [& _] (throw fatal))
         first! (partial permit/fail-after! dispatch/invoke! fatal)]
     (with-redefs [dispatch/invoke! (if (= :first stage) first! dispatch/invoke!)
-                  dispatch/launch-if-current! (if (= :before stage) (fn [& _] (throw fatal)) dispatch/launch-if-current!)
+                  http/prepare (if (= :prepare stage) fail! http/prepare)
+                  dispatch/launch-if-current! (if (= :before stage) fail! dispatch/launch-if-current!)
                   http/start! (partial permit/start-at! stage starts http/start!)
                   effect/commit-current! (if refusal (partial permit/refuse-settlement! refusal commit!) commit!)]
       (permit/release-fault! execute! fixture pending fatal nil))))
@@ -110,7 +112,7 @@
         errors (.getSuppressed fatal)]
     (is (identical? fatal error))
     (is (false? interrupted?))
-    (is (= (if (#{:before :first} stage) 0 1) @starts))
+    (is (= (if (#{:first :prepare :before} stage) 0 1) @starts))
     (is (= (if submitted? 1 0) (count (mutations calls))))
     (is (= submitted? (.isCancelled pending)))
     (check-record! states (when (= :failed (peek states)) reason) fixture record)
@@ -186,7 +188,7 @@
 (deftest ^{:stratum 2} test-permit-errors-preserve-only-confirmed-settlement
   (doseq [refusal [nil :return :throw]]
     (trial/with-executable (partial settlement! replica-launch :first refusal))
-    (doseq [stage [:first :before :nil-start :submitted]]
+    (doseq [stage [:first :prepare :before :nil-start :submitted]]
       (creation/with-creatable (partial settlement! pod-launch stage refusal)))))
 
 (deftest ^{:stratum 2} test-returned-revocation-failure-survives-fatal-release-without-provider-data

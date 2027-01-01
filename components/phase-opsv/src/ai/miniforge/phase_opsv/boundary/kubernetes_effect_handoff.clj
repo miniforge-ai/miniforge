@@ -55,8 +55,8 @@
     (when-let [prepared (http/prepare settings record)]
       (with-permit! stage (partial start-once! stage prepared) permit!))
     (catch Error error
-      ;; No start or a nil start proves refusal. An exception inside start! does not.
-      (if (= ::not-submitted @stage) (do (defer! error) nil) (throw+)))
+      ;; Preparation failed or start! returned nil. A throwing start! remains uncertain.
+      (if (#{::admitting ::not-submitted} @stage) (do (defer! error) nil) (throw+)))
     (catch InterruptedException e
       (.interrupt (Thread/currentThread))
       (when (#{::starting ::submitted} @stage) (throw+ e)))
@@ -72,4 +72,4 @@
         result (effect/call-with-provider-handoff! (protect dispatch) start! (protect observe!) diagnostics)]
     (if (instance? Error @stage) (throw+ @stage) result)))
 
-(comment ::fatal-errors-survive-provider-accounting)
+(comment ::fatal-errors-before-transport-survive-provider-accounting)
