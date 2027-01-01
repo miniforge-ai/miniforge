@@ -54,6 +54,12 @@ provider limit of 509 bytes.
 
 ## Deployment Plan
 
+Keep one shared authority counter across the pair. Pin its positive
+revision before checking permissions. Advance the counter under the
+service locks before any permission change on either side, including
+withdrawal and restoration within a callback. A changed revision
+invalidates the pair for this attempt. Never reset or reuse a revision.
+
 Keep the adapter internal. Bind the service locks, authority callbacks
 and independent inventory before dispatch. Keep access closed until
 operation verification and a fresh access decision. For rollback stop

@@ -32,10 +32,10 @@
          (current?)
          (= (:storage-id side) ((:storage! service) binding (:pod spec))))))
 
-(defn ^{:stratum 0} current? [{:keys [source destination operation]}]
+(defn ^{:stratum 0} current? [{:keys [source destination operation] :as pair}]
   (let [origin (:service source)
         target (:service destination)
-        held? #(and (access/held? (:fence origin)) (access/held? (:fence target)))]
+        held? #(and (access/held? (:fence origin)) (access/held? (:fence target)) (access/unchanged? pair))]
     (and (held?) (access/running? origin {:operation operation})
          (held?) (access/running? origin (get-in source [:spec :binding :ticket]))
          (held?) (access/running? target (get-in destination [:spec :binding :ticket]))
@@ -46,7 +46,7 @@
 (defn- ^{:stratum 1} guarded [pair {:keys [service]} peer]
   (let [allowed? (fn [action binding pod]
                    (and (current? pair) (true? ((:allowed? service) action binding pod)) (current? pair)))]
-    (assoc service :peer-fence (get-in peer [:service :fence]) :allowed? allowed?)))
+    (assoc service :authority pair :peer-fence (get-in peer [:service :fence]) :allowed? allowed?)))
 
 ;------------------------------------------------------------------------------ Layer 2
 

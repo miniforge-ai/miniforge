@@ -22,6 +22,7 @@
    [ai.miniforge.sandbox-admission.interface :as admission]
    [ai.miniforge.sandbox-lifecycle.interface.cancellation :as cancel])
   (:import (java.time Instant)
+           (java.util.concurrent.atomic AtomicLong)
            (java.util.concurrent.locks ReentrantLock)))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -29,6 +30,10 @@
 (defn ^{:stratum 0} held? [fence]
   (and (instance? ReentrantLock fence) (.isHeldByCurrentThread ^ReentrantLock fence)
        (not (.isInterrupted (Thread/currentThread)))))
+
+(defn ^{:stratum 0} unchanged? [{:keys [authority-revision revision]}]
+  (and (instance? AtomicLong authority-revision) (pos-int? revision)
+       (= revision (.get ^AtomicLong authority-revision))))
 
 (defn ^{:stratum 0} running? [service ticket]
   (= :clear (cancel/state! service (:operation ticket))))
@@ -41,7 +46,8 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} permitted? [{:keys [ports fence allowed?] :as service} {:keys [binding pod timeout-ms]} action]
-  (let [locked? #(and (held? fence) (or (not (contains? service :peer-fence)) (held? (:peer-fence service))))
+  (let [locked? #(and (held? fence) (or (not (contains? service :peer-fence))
+                                        (and (held? (:peer-fence service)) (unchanged? (:authority service)))))
         ticket (:ticket binding)
         live (when (and (locked?) (running? service ticket) (locked?)) (candidate! service ticket))]
     (when (and live (locked?) (= (:operation ticket) (:operation-id live))

@@ -42,7 +42,7 @@
     (when (and (response/plain? service) (response/plain? request)
                (= (:plan (:spec source)) (:plan spec))
                (not= (:pod (:spec source)) (:pod spec)))
-      (let [bound (assoc service :peer-fence (get-in source [:service :fence])
+      (let [bound (assoc service :authority pair :peer-fence (get-in source [:service :fence])
                          :allowed? (partial access/permitted? pair request))]
         (driver/invoke! bound spec action (partial exchange! pair request action))))))
 
@@ -53,7 +53,11 @@
    observed storage identities independently. Require source read and
    destination create for this exact request. Supply the distinct clone
    :operation in the source journal. Bind authorized? to the operation
-   UUID, action and request. Reconcile before access."
+   UUID, action and request. Pin a positive :revision from the shared
+   :authority-revision AtomicLong before either check. Under the service
+   fences, advance it before every permission change on either side,
+   including changes inside callbacks. Never reuse a revision.
+   Reconcile before access."
   [pair request]
   (invoke! pair request :seed))
 

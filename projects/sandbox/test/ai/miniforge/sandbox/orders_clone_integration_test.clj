@@ -114,6 +114,29 @@
       (is (false? @allowed))
       (is (empty? (store/entries ledger))))))
 
+(defn- ^{:stratum 0} withdraw-source! [pair request]
+  (let [revision (java.util.concurrent.atomic.AtomicLong. 1)
+        visible (atom true)
+        reads (atom 0)
+        source! (fn [& _] (swap! reads inc) @visible)
+        target! (fn [& _]
+                  (when (and (pos? @reads) @visible)
+                    (.incrementAndGet revision)
+                    (reset! visible false))
+                  true)
+        subject (-> pair
+                    (assoc :authority-revision revision)
+                    (assoc-in [:source :service :allowed?] source!)
+                    (assoc-in [:destination :service :allowed?] target!))]
+    (is (not (access/allocations? subject :seed)))
+    (is (false? @visible))
+    (.incrementAndGet revision)
+    (reset! visible true)
+    (reset! reads 0)
+    (is (nil? (clone/deliver! subject request)))
+    (is (zero? @reads))
+    (is (empty? (store/entries (get-in subject [:destination :service :store :ledger]))))))
+
 (defn- ^{:stratum 0} stop-data! [pair request]
   (let [deliver! data/deliver!
         armed (atom false)
@@ -141,6 +164,8 @@
         (is (false? @called))
         (finally (when (.isHeldByCurrentThread fence) (.unlock fence)))))
     (is (nil? (clone/deliver! (dissoc pair :operation) request)))
+    (doseq [bad [(dissoc pair :authority-revision) (dissoc pair :revision) (assoc pair :revision 2)]]
+      (is (nil? (clone/deliver! bad request))))
     (is (nil? (clone/deliver! (assoc pair :operation (random-uuid)) request)))
     (is (nil? (deliver! (assoc request :revision 2))))
     (is (nil? (deliver! (assoc request :project "elsewhere"))))
@@ -162,7 +187,7 @@
                                           (contains? #{:create-destination :read-source :seed :read} action)))
         from (constantly (get-in request [:source :storage-id]))
         to (constantly (get-in request [:destination :storage-id]))
-        pair {:operation op
+        pair {:operation op :authority-revision (java.util.concurrent.atomic.AtomicLong. 1) :revision 1
               :source {:service (assoc service :storage! from) :spec spec}
               :destination {:service (assoc destination :storage! to) :spec other} :authorized? permitted?}]
     (reset! (:acknowledge? source) true)
@@ -174,6 +199,7 @@
     (stop-source! pair request)
     (stop-between! pair request)
     (stop-data! pair request)
+    (withdraw-source! pair request)
     (withdraw-destination! pair request)
     (withdraw-data! pair request (if (= boundary :source) :source :destination))
     (is (empty? @(:calls state)))
