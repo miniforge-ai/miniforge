@@ -121,11 +121,10 @@
 (defn- ^{:stratum 1} check-transport-failure! [stage failure scenario]
   (let [starts (atom 0)
         fatal? (instance? Error failure)
-        run! (if fatal? capture-fatal! (fn [invoke!] (invoke!)))
         fail! (fn [_] (swap! starts inc) (throw+ failure))
         response (java.util.concurrent.CompletableFuture/failedFuture failure)]
     (with-redefs [http/start! (if (= :start stage) fail! http/start!)]
-      (let [[result sent] (trial/with-pending-response scenario response run!)
+      (let [[result sent] (trial/with-pending-response scenario response (if fatal? capture-fatal! #(%)))
             record (retained-record scenario)
             audit (mapv :opsv/effect-state (forward/dispositions scenario))
             grant (trial/current-grant scenario)
@@ -146,6 +145,7 @@
 
 (defn- ^{:stratum 1} check-fatal-admission! [stage {:keys [host/runtime] :as scenario}]
   (let [failure (AssertionError.)
+        states (cond-> [:proposed :committing] (= :preparation stage) (conj :failed))
         armed? (atom false)
         arm! #(if (= :audit stage) (throw+ failure) (reset! armed? true))
         [caught calls] (with-redefs [audit/record! (partial after-disposition! :committing audit/record! arm!)
@@ -156,7 +156,8 @@
                          (trial/with-pending-response scenario nil capture-fatal!))]
     (is (identical? failure caught))
     (is (empty? (trial/mutations calls)))
-    (is (= :committing (:effect/state (retained-record scenario))))
+    (is (= (peek states) (:effect/state (retained-record scenario))))
+    (is (= states (mapv :opsv/effect-state (forward/dispositions scenario))))
     (is (zero? (:in-flight (actuation/mutation-status (:fence runtime)))))
     (is (some? (:grant/revoked-at (trial/current-grant scenario))))))
 

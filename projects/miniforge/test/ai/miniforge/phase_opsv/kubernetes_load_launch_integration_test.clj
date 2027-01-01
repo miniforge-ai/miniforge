@@ -40,10 +40,6 @@
         (is (empty? (creation/posts calls)))
         (is (= :failed (get-in result [:anomaly/data :effect/transaction :effect/state])))))))
 
-(defn- ^{:stratum 0} start! [expired? starts submit! prepared]
-  (swap! starts inc)
-  (submit! (cond-> prepared expired? (assoc ::http/until (System/nanoTime)))))
-
 (defn- ^{:stratum 0} unreadable [prepare! submit! runtime record dispatch]
   (with-redefs [config/load-config-resource (fn [& _] (throw (java.io.IOException.)))]
     (is (= :invalid-input (:anomaly/type (submit! nil runtime record dispatch))))
@@ -95,7 +91,7 @@
     (with-redefs [dispatch/invoke! (if (= :first stage) first! dispatch/invoke!)
                   http/prepare (if (= :prepare stage) fail! http/prepare)
                   dispatch/launch-if-current! (if (= :before stage) fail! dispatch/launch-if-current!)
-                  http/start! (partial permit/start-at! stage starts http/start!)
+                  http/start! (partial permit/start-at! (= :nil-start stage) starts http/start!)
                   effect/commit-current! (if refusal (partial permit/refuse-settlement! refusal commit!) commit!)]
       (permit/release-fault! execute! fixture pending fatal nil))))
 
@@ -148,7 +144,7 @@
         pending (java.util.concurrent.CompletableFuture.)
         outcome (if expired? :failed :unknown-outcome)
         fail! (partial permit/fail-after! dispatch/launch-if-current! (java.io.IOException.))]
-    (with-redefs [dispatch/launch-if-current! fail! http/start! (partial start! expired? starts http/start!)]
+    (with-redefs [dispatch/launch-if-current! fail! http/start! (partial permit/start-at! expired? starts http/start!)]
       (let [attempt (creation/execute-response fixture pending (constantly nil))]
         (is (= 1 @starts))
         (is (= (not expired?) (.isCancelled pending)))
@@ -192,10 +188,9 @@
       (creation/with-creatable (partial settlement! pod-launch stage refusal)))))
 
 (deftest ^{:stratum 2} test-returned-revocation-failure-survives-fatal-release-without-provider-data
-  (doseq [mode [:return :retry-throw :retry-return :retry-success] audit [nil :return]]
-    (creation/with-creatable (partial failed-revocation! mode audit)))
-  (doseq [mode [:return :retry-throw]]
-    (creation/with-creatable (partial failed-revocation! mode :interrupt))))
+  (doseq [mode [:return :retry-throw :retry-return :retry-success]
+          audit (if (#{:return :retry-throw} mode) [nil :return :interrupt] [nil :return])]
+    (creation/with-creatable (partial failed-revocation! mode audit))))
 
 (deftest ^{:stratum 2} test-permit-exit-disposes-only-submitted-posts-without-replay
   (doseq [expired? [true false]]

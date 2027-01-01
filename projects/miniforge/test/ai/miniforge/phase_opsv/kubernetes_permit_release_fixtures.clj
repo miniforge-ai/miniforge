@@ -6,6 +6,7 @@
             [ai.miniforge.effect-transaction.interface :as effect]
             [ai.miniforge.execution-grant.interface :as grant]
             [ai.miniforge.phase-opsv.boundary.kubernetes-effect-audit :as audit]
+            [ai.miniforge.phase-opsv.boundary.kubernetes-effect-http :as http]
             [ai.miniforge.phase-opsv.boundary.kubernetes-forward-dispatch :as dispatch]
             [ai.miniforge.phase-opsv.kubernetes-forward-execution-fixtures :as forward]
             [ai.miniforge.phase-opsv.kubernetes-forward-execution-wire-fixtures :as wire]
@@ -22,9 +23,9 @@
     (is (anomaly/anomaly? result))
     (if (= :throw mode) (throw (java.io.IOException.)) result)))
 
-(defn ^{:stratum 0} start-at! [stage starts submit! prepared]
+(defn ^{:stratum 0} start-at! [expired? starts submit! prepared]
   (swap! starts inc)
-  (when (= :submitted stage) (submit! prepared)))
+  (submit! (cond-> prepared expired? (assoc ::http/until (System/nanoTime)))))
 
 (defn ^{:stratum 0} fail-after! [permit! failure & args]
   (apply permit! args)
