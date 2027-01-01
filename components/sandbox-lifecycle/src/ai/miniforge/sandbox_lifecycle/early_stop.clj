@@ -49,7 +49,7 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} finish! [{:keys [db custody tenant] :as ports} record id action position outcome]
+(defn ^{:stratum 1} finish! [{:keys [db custody tenant] :as ports} record id action position outcome]
   (let [scope {"version" "1.0" "tenantId" (str tenant) "operationId" (str id)}
         row (audit/load! db custody scope)
         {:keys [state projection]} (:ledger/entry row)
