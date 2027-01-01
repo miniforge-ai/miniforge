@@ -33,7 +33,7 @@
 
 (defn- ^{:stratum 0} invoke! [directory expected & args]
   (let [env (dissoc (into {} (System/getenv)) "BABASHKA_CLASSPATH" "BABASHKA_PRELOADS" "BABASHKA_EDN" "CLASSPATH")
-        {:keys [exit out]} (apply proc/sh {:dir (str directory) :env env} args)]
+        {:keys [exit out]} (apply proc/sh {:dir (str directory) :env env :err :inherit} args)]
     (when-not (= expected exit)
       (throw (ex-info "Sandbox client build command failed" {:command (first args) :exit exit})))
     (str/trim out)))
@@ -69,18 +69,23 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} build! []
-  (let [version (str/trim (slurp "bases/sandbox-cli/resources/ai/miniforge/sandbox_cli/version.txt"))
-        filename (or (artifact version) (throw (ex-info "Invalid Sandbox client version" {})))
-        dist (fs/absolutize "dist")]
-    (fs/create-dirs dist)
-    (fs/with-temp-dir [dir {:dir dist :prefix ".sandbox-"}]
-      (let [config (str (fs/path dir "bb.edn"))
-            jar (fs/path dir filename)]
-        (spit config "{}")
-        (bundle! config jar)
-        (verify! dir config jar version)
-        (fs/move jar (fs/path dist filename) {:replace-existing true :atomic-move true})
-        (println (str "dist/" filename))))))
+(defn ^{:stratum 2} build!
+  ([] (build! false))
+  ([enrolled?]
+   (let [version (str/trim (slurp "bases/sandbox-cli/resources/ai/miniforge/sandbox_cli/version.txt"))
+         filename (or (artifact version) (throw (ex-info "Invalid Sandbox client version" {})))
+         dist (fs/absolutize "dist")]
+     (fs/create-dirs dist)
+     (fs/with-temp-dir [dir {:dir dist :prefix ".sandbox-"}]
+       (let [config (str (fs/path dir "bb.edn"))
+             jar (fs/path dir filename)]
+         (spit config "{}")
+         (bundle! config jar)
+         (verify! dir config jar version)
+         (when enrolled?
+           (invoke! "projects/sandbox" 0 (proc/clojure-command) "-Srepro" "-M:integration" "-m"
+                    "ai.miniforge.sandbox.local-command-integration-test" (str jar)))
+         (fs/move jar (fs/path dist filename) {:replace-existing true :atomic-move true})
+         (println (str "dist/" filename)))))))
 
 (comment (artifact "0.1.0-dev"))

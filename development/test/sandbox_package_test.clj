@@ -17,6 +17,8 @@
 ;; limitations under the License.
 (ns sandbox-package-test
   (:require
+   [ai.miniforge.bb-proc.interface :as proc]
+   [clojure.edn :as edn]
    [clojure.test :refer [deftest is]]
    [sandbox-package :as package]))
 
@@ -37,3 +39,11 @@
       (is (not (package/client-only? (disj client entry)))))
     (doseq [path ["cli" "workflow" "sandbox_http" "sandbox_admission" "agent_environment" "agent_environment_kubernetes" "unknown"]]
       (is (not (package/client-only? (conj client (str "ai/miniforge/" path "/interface.clj"))))))))
+
+(deftest ^{:stratum 0} observable-build
+  (let [options (atom nil)
+        test-task (get-in (edn/read-string (slurp "bb.edn")) [:tasks 'test:sandbox-client])]
+    (is (= '(sandbox-package/build! true) (:task test-task)))
+    (with-redefs [proc/sh (fn [opts & _] (reset! options opts) {:exit 1 :out "" :err "diagnostic"})]
+      (is (thrown? clojure.lang.ExceptionInfo (package/build!)))
+      (is (= :inherit (:err @options))))))

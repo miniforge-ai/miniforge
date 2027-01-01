@@ -33,9 +33,19 @@ Build the jar and run the version and doctor checks from an empty
 directory. Expect exit 3 for an unconfigured client. Test again on an
 isolated target with an explicitly enrolled operator.
 
+On a supported Unix host run `bb test:sandbox-client` for the opt-in
+integration check. It builds the jar and launches its doctor from an
+isolated home with a disposable enrollment. It requires exit zero
+and the expected shared-kernel profile from a local Unix socket.
+Child build diagnostics go to standard error.
+
 ## Deployment Plan
 
-For a local trial, copy the jar from `dist` into a protected directory.
+The local trial needs a Unix-domain socket and a filesystem with POSIX
+permissions and Unix link counts. Native Windows is unsupported.
+Save the current deployed jar in a separate protected backup location
+before rebuilding or deploying. A same-version build replaces its output.
+Copy the new jar from `dist` into a protected directory.
 Use a trusted Babashka runtime and an adjacent empty `bb.edn` containing
 `{}`. Supply absolute paths and keep the argument separator.
 

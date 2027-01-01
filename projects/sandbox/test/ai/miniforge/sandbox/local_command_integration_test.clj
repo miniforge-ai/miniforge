@@ -22,6 +22,7 @@
    [ai.miniforge.sandbox-http.capabilities :as capabilities]
    [ai.miniforge.sandbox-http.connection :as connection]
    [ai.miniforge.sandbox-http.listener :as listener]
+   [ai.miniforge.subprocess.interface :as proc]
    [cheshire.core :as json]
    [clojure.string :as str]
    [clojure.test :refer [deftest is]])
@@ -80,9 +81,7 @@
 (defn- ^{:stratum 0} execute! [dir verb]
   (command/execute! dir [verb] (ByteArrayInputStream. (byte-array 0))))
 
-;------------------------------------------------------------------------------ Layer 1
-
-(defn- ^{:stratum 1} exchange! [dir secret verb]
+(defn- ^{:stratum 0} with-service! [dir check!]
   (let [{:keys [endpoint] :as local} (installation/read! dir)
         timer (doto (ScheduledThreadPoolExecutor. 1) (.setRemoveOnCancelPolicy true))
         offer (assoc (select-keys local [:owner :path :target]) :routes {} :profiles [(:profile local)] :current? (constantly true))
@@ -90,18 +89,37 @@
                 :settings! #(capabilities/settings offer) :fence (ReentrantLock.)}
         serve! (fn [server]
                  (let [task (future (connection/serve-one! config (.accept server)))
-                       {:keys [exit stdout]} (execute! dir verb)
+                       success? (check!)]
+                   (and success? (true? (deref task 5000 :stalled)))))]
+    (try
+      (true? (listener/run-bound! endpoint 2 serve!))
+      (finally (.shutdownNow timer)))))
+
+(def ^{:private true :stratum 0} expected
+  {"apiVersion" "1.0" "sandboxEventVersion" "1.0"
+   "isolationProfile" "shared-kernel" "operations" []})
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} exchange! [dir secret verb]
+  (let [check! (fn []
+                 (let [{:keys [exit stdout]} (execute! dir verb)
                        result (get (json/parse-string stdout) "result")]
                    (is (zero? exit))
                    (is (not (str/includes? stdout secret)))
                    (if (= "doctor" verb)
-                     (is (= {"apiVersion" "1.0" "sandboxEventVersion" "1.0"
-                             "isolationProfile" "shared-kernel" "operations" []} result))
+                     (is (= expected result))
                      (is (= "local" (get-in result ["target" "id"]))))
-                   (true? (deref task 5000 :stalled))))]
-    (try
-      (is (true? (listener/run-bound! endpoint 2 serve!)))
-      (finally (.shutdownNow timer)))))
+                   true))]
+    (is (with-service! dir check!))))
+
+(defn- ^{:stratum 1} doctor! [jar home]
+  (let [cmd ["bb" (str "-Duser.home=" home) "--config" "bb.edn" "--jar" jar "--" "doctor"]
+        opts {:env {"PATH" (System/getenv "PATH") "HOME" (str home) "TMPDIR" (str home)}
+              :dir home :timeout-ms 10000 :max-bytes 8192}
+        {:keys [outcome exit out]} (proc/run-bounded cmd opts)]
+    (and (= :exited outcome) (= 0 exit)
+         (= {"outcome" "read" "result" expected} (json/parse-string out)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -127,5 +145,24 @@
       (exchange! dir secret "doctor")
       (finally
         (doseq [file [key config dir]] (Files/deleteIfExists file))))))
+
+(defn ^{:stratum 2} -main [jar]
+  (let [attrs (make-array FileAttribute 0)
+        home (.toRealPath (Files/createTempDirectory "mfs" attrs) (make-array LinkOption 0))
+        dir (.resolve home ".miniforge-sandbox")
+        config (.resolve dir "local.edn")
+        key (.resolve dir "operator.key")
+        empty-config (.resolve home "bb.edn")]
+    (try
+      (Files/createDirectory dir (into-array FileAttribute
+                                             [(PosixFilePermissions/asFileAttribute (PosixFilePermissions/fromString "rwx------"))]))
+      (private-file! config (pr-str (sample)))
+      (private-file! key (apply str (repeat 64 "a")))
+      (private-file! empty-config "{}")
+      (when-not (with-service! dir #(doctor! jar home))
+        (throw (ex-info "Packaged Sandbox doctor failed" {})))
+      (finally
+        (shutdown-agents)
+        (doseq [file [key config dir empty-config home]] (Files/deleteIfExists file))))))
 
 (comment (test-local-command))
