@@ -110,6 +110,9 @@
         inner  (scope/scoped local mode [fields])]
     (mapcat #(if (scope/method-spec? %) (scope/fn-walks local inner (cons 'fn (rest %))) (scope/walks inner [%])) parts)))
 
+(defn- ^{:stratum 0} method-bodies [parts]
+  (mapcat #(if (scope/method-spec? %) (rest %) [%]) parts))
+
 (defn- ^{:stratum 0} same-name? [sym cited]
   (and (= (name sym) (name cited))
        (= (bindings/keyword-symbol? sym) (bindings/keyword-symbol? cited))
@@ -171,6 +174,8 @@
     (not (seq? form))                                          (when (coll? form) (scope/walks mode form))
     (= :data mode)                                             (scope/walks :data form)
     (and (map? mode) (core-form? skipped-heads form))          (scope/walks (assoc mode :quoted? true) (rest form))
+    (and (map? mode) (core-form? type-heads form) (definition form)) (scope/walks mode (method-bodies (drop 2 form)))
+    (and (map? mode) (core-form? type-heads form))             (scope/walks mode (method-bodies (rest form)))
     (and (map? mode) (core-form? definition-heads form) (symbol? (second form))) (scope/walks mode (drop 2 form))
     (map? mode)                                                (prefixes/template-walks mode form)
     (core-form? #{"syntax-quote"} form)                        (scope/walks {:outer mode :depth 1} (rest form))
@@ -211,11 +216,11 @@
    it has one, or the keyword it names. A quote, and a form whose head is in
    `skipped-heads`, hold no symbol use. A syntax-quote's template is code no
    local hides a name in, though a quote or skipped form in it holds no
-   symbol use and a definition in it does not use its name; each unquote
-   that leaves the template is code where the syntax-quote sits. A binding is
-   no use, and in the scope of a local of an unqualified CITED's name, as in
-   a definition of that name other than a `defmethod`, only a qualified
-   symbol of it is."
+   symbol use and a definition or a type's method in it does not use its
+   name; each unquote that leaves the template is code where the
+   syntax-quote sits. A binding is no use, and in the scope of a local of an
+   unqualified CITED's name, as in a definition of that name other than a
+   `defmethod`, only a qualified symbol of it is."
   [forms cited]
   (let [local (when-not (or (namespace cited) (bindings/keyword-symbol? cited)) (name cited))]
     (loop [todo (apply list (scope/walks :code forms)) found []]
