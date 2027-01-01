@@ -229,10 +229,23 @@
          (every? backend-timeout-issue? blocking-issues))))
 
 (defn ^{:stratum 1} only-well-formed
-  "An enumeration retry's normalized result, its `:parsed-content` nil
+  "A retry's normalized result, its `:parsed-content` nil
    unless the retry is well-formed (enumerates blockers OR corrects to a
    non-rejection decision). The rest is kept either way: the retry spent
    tokens whether or not its review is usable."
   [normalized]
   (update normalized :parsed-content
           #(when (and % (well-formed-recovery? %)) %)))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} supported-decision
+  "The decision a review's own findings support: a conditional approval
+   when WARNINGS-ONLY? (a rejection that lists only warnings), changes
+   requested for an approval that lists a :blocking issue in LLM-ISSUES,
+   otherwise LLM-DECISION."
+  [warnings-only? llm-decision llm-issues]
+  (cond
+    warnings-only? :conditionally-approved
+    (blocking-approval? llm-decision llm-issues) :changes-requested
+    :else llm-decision))

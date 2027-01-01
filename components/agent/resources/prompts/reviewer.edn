@@ -478,4 +478,28 @@ repeat it:
 {{prior-content}}
 
 Output ONLY the corrected ReviewArtifact map inside a ```clojure code block.
+No prose narration outside the block."
+
+ ;; Evidence-retry turn — used when the review of a spec's whole change
+ ;; approves, but the evidence it cites in :review/criteria-evidence does not
+ ;; show each acceptance criterion met in the files the change touched. Its
+ ;; turn limit is the enumeration retry's.
+ :prompt/evidence-retry-template
+ "Your last review approved the change, but the evidence it cites in
+:review/criteria-evidence does not show each acceptance criterion met:
+
+{% for finding in findings %}- {{finding}}
+{% endfor %}
+Re-review NOW and produce a SINGLE comprehensive ReviewArtifact map that either:
+- Keeps the approval and cites, in :review/criteria-evidence, evidence that
+  holds for EVERY acceptance criterion, as Evidence for Each Criterion above
+  asks; or
+- Returns :changes-requested with a :blocking issue in :review/issues for each
+  criterion the change does not meet.
+
+Your previous review output, for reference only:
+
+{{prior-content}}
+
+Output ONLY the corrected ReviewArtifact map inside a ```clojure code block.
 No prose narration outside the block."}

@@ -324,6 +324,14 @@
             :task/acceptance-criteria ["The CLI compiles a remote document"]}
      dependents (assoc :task/dependent-tasks dependents))))
 
+(deftest ^{:stratum 0} evidence-retry-prompt-names-each-finding-test
+  (let [finding "Acceptance criterion 1 is not shown met: the review cites no evidence for it"
+        prompt  (reviewer-prompts/evidence-retry-prompt
+                 "the review prompt" "{:review/decision :approved}" [finding])]
+    (is (str/starts-with? prompt "the review prompt"))
+    (is (str/includes? prompt (str "- " finding "\n")))
+    (is (str/includes? prompt "{:review/decision :approved}"))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} build-review-prompt-asks-the-spec-review-for-evidence-test

@@ -28,6 +28,7 @@
    [ai.miniforge.agent.reviewer.addendum :as addendum]
    [ai.miniforge.agent.reviewer.artifact :as artifact]
    [ai.miniforge.agent.reviewer.combine :as combine]
+   [ai.miniforge.agent.reviewer.evidence-gate :as evidence-gate]
    [ai.miniforge.agent.reviewer.gates :as gates]
    [ai.miniforge.agent.reviewer.issues :as issues]
    [ai.miniforge.agent.reviewer.llm-response :as llm-response]
@@ -90,22 +91,21 @@
     (merge normalized (session/answer-record sessions))))
 
 (defn- ^{:stratum 0} merge-retry-record
-  "The review's result with the enumeration retry's spend merged in. When
-   the retry ran, its session's §7.7.2 answers join the review's."
-  [normalized spent enumeration-retry]
+  "The review's result with the retry's spend merged in. When the retry
+   ran, its session's §7.7.2 answers join the review's."
+  [normalized spent retry]
   (cond-> (merge normalized spent)
-    enumeration-retry (merge (session/answer-record [normalized enumeration-retry]))))
+    retry (merge (session/answer-record [normalized retry]))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} recover-review-enumeration-across-sessions
-  "Ask once more for a review that lists its blockers. The retry runs as the
+(defn- ^{:stratum 1} recover-review-across-sessions
+  "Ask once more for a review, with RETRY-PROMPT. The retry runs as the
    review did, in a read-only session per system with the same tools, but on
    its own progress monitor: the review's monitor may have little of its
    time left. The result has a review only when the retry is well-formed."
-  [context llm-client systems on-chunk user-prompt prior-content budget-usd]
-  (let [retry-prompt (reviewer-prompts/enumeration-retry-prompt user-prompt prior-content)
-        monitor      (reviewer-prompts/create-reviewer-progress-monitor)
+  [context llm-client systems on-chunk retry-prompt budget-usd]
+  (let [monitor      (reviewer-prompts/create-reviewer-progress-monitor)
         max-turns    (get @reviewer-prompts/reviewer-prompt-data
                           :prompt/enumeration-retry-max-turns
                           reviewer-prompts/default-enumeration-retry-max-turns)]
@@ -239,7 +239,7 @@
                   ;; the cache without modifying anything. with-readonly-session
                   ;; skips artifact promotion/WARN (the reviewer has no work
                   ;; product) and returns the LLM result directly. The
-                  ;; enumeration-retry below runs the same way, over the same
+                  ;; retries below run the same way, over the same
                   ;; split systems so every compiled policy chunk is applied.
                   normalized (if context-overflow?
                                {:llm-error {:message overflow-message
@@ -336,6 +336,20 @@
                                      :blocking     (into (vec (:blocking-issues gate-result))
                                                          (:review/blocking-issues llm-review))})
 
+                    ;; EVIDENCE GATE: the review of a spec's whole change
+                    ;; cites evidence for each acceptance criterion. An
+                    ;; approval whose evidence does not hold is asked for
+                    ;; again once, in the enumeration retry's slot (that
+                    ;; retry follows a rejection, this one an approval). Gate
+                    ;; blockers reject the change whatever its evidence.
+                    gate-blocking (:blocking-issues gate-result)
+                    initial-evidence-findings
+                    (when (empty? gate-blocking)
+                      (evidence-gate/findings
+                       input artifact llm-review
+                       (llm-response/supported-decision
+                        warnings-only? initial-llm-decision initial-llm-issues)))
+
                     ;; ENUMERATION VALIDATOR: a rejection without enumerated
                     ;; :blocking findings is malformed — the implementer
                     ;; cannot act on it, and silent "rejected but listed
@@ -344,23 +358,34 @@
                     ;; enumeration-retry prompt; use the recovered review iff
                     ;; it now lists blockers OR corrects to a non-rejection.
                     ;; Otherwise the initial rejection stands as-is.
-                    enumeration-retry (when (and (not warnings-only?)
-                                                 (llm-response/enumeration-retry?
-                                                  initial-llm-decision initial-llm-issues
-                                                  (:blocking-issues gate-result)))
-                                        (log/info logger :reviewer
-                                                  :reviewer/enumeration-retry
-                                                  {:data {:initial-decision    initial-llm-decision
-                                                          :initial-issue-count (count initial-llm-issues)
-                                                          :gate-blocking-count (count (:blocking-issues gate-result))}})
-                                        (recover-review-enumeration-across-sessions
-                                         context llm-client session-systems on-chunk
-                                         user-prompt content budget-usd))
-                    recovered-review (:parsed-content enumeration-retry)
+                    retry (cond
+                            (and (not warnings-only?)
+                                 (llm-response/enumeration-retry?
+                                  initial-llm-decision initial-llm-issues gate-blocking))
+                            (do (log/info logger :reviewer
+                                          :reviewer/enumeration-retry
+                                          {:data {:initial-decision    initial-llm-decision
+                                                  :initial-issue-count (count initial-llm-issues)
+                                                  :gate-blocking-count (count gate-blocking)}})
+                                (recover-review-across-sessions
+                                 context llm-client session-systems on-chunk
+                                 (reviewer-prompts/enumeration-retry-prompt user-prompt content)
+                                 budget-usd))
+
+                            initial-evidence-findings
+                            (do (log/info logger :reviewer
+                                          :reviewer/criteria-evidence-retry
+                                          {:data {:finding-count (count initial-evidence-findings)}})
+                                (recover-review-across-sessions
+                                 context llm-client session-systems on-chunk
+                                 (reviewer-prompts/evidence-retry-prompt
+                                  user-prompt content initial-evidence-findings)
+                                 budget-usd)))
+                    recovered-review (:parsed-content retry)
                     ;; The retry spent tokens whether or not its review is
                     ;; used, so every exit below reports both calls.
-                    {:keys [tokens cost-usd] :as spent} (usage/total [normalized enumeration-retry])
-                    normalized (merge-retry-record normalized spent enumeration-retry)
+                    {:keys [tokens cost-usd] :as spent} (usage/total [normalized retry])
+                    normalized (merge-retry-record normalized spent retry)
                     ;; When recovery succeeds, the first call's parse failure
                     ;; no longer represents the agent's verdict — clearing
                     ;; this keeps the recovered review off the parse-failure
@@ -399,19 +424,27 @@
                                         recovered-issues-filtered-out)
                                        initial-llm-out-of-scope)
 
-                    supported-decision (cond
-                                         warnings-only? :conditionally-approved
-                                         (llm-response/blocking-approval? llm-decision llm-issues)
+                    ;; A retried review stands on its own decision: the
+                    ;; warnings-only reading is the initial review's.
+                    llm-supported-decision (llm-response/supported-decision
+                                            (and warnings-only? (nil? recovered-review))
+                                            llm-decision llm-issues)
+                    evidence-findings (when (empty? gate-blocking)
+                                        (evidence-gate/findings
+                                         input artifact (or recovered-review llm-review)
+                                         llm-supported-decision))
+                    supported-decision (if evidence-findings
                                          :changes-requested
-                                         :else llm-decision)
+                                         llm-supported-decision)
 
                     ;; Merge decisions: gates can override LLM
                     final-decision (if supported-decision
                                      (gates/merge-gate-overrides supported-decision (:decision gate-result) config)
                                      (:decision gate-result))
 
-                    all-blocking (into (vec (:blocking-issues gate-result))
-                                       (issues/llm-issues->blocking-strings llm-issues))
+                    all-blocking (-> (vec gate-blocking)
+                                     (into (issues/llm-issues->blocking-strings llm-issues))
+                                     (into evidence-findings))
                     all-warnings (into (vec (:warnings gate-result))
                                        (issues/llm-issues->warning-strings llm-issues))
 
@@ -481,6 +514,7 @@
                                          :failing-gate-ids failing-gate-ids
                                          :gate-overrode-llm? gate-overrode-llm?
                                          :llm-issues (count llm-issues)
+                                         :criteria-evidence-findings (count evidence-findings)
                                          :duration-ms duration}})
                        (when gate-overrode-llm?
                          (log/warn logger :reviewer :reviewer/gate-overrode-llm

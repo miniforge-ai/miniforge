@@ -353,6 +353,23 @@
      :task/files-in-scope planned
      :task/artifact       {:code/files files}}))
 
+(def ^{:stratum 0} ^:private ledger-path
+  "The one source file the spec-level reviews below review."
+  "src/ledger.clj")
+
+(def ^{:stratum 0} ^:private unevidenced-approval
+  "A spec-level approval that cites no evidence."
+  (pr-str {:review/decision :approved :review/issues []}))
+
+(def ^{:stratum 0} ^:private warnings-only-rejection
+  "A spec-level rejection whose only issue is a warning, citing no evidence."
+  (pr-str {:review/decision :changes-requested
+           :review/issues [{:severity :warning :description "no retention check"}]}))
+
+(def ^{:stratum 0} ^:private ledger-blocker
+  "The blocker a spec-level rejection names in `ledger-path`."
+  "entries are not logged")
+
 ;; Tool-disallow-list — the reviewer is forced onto the MCP context cache and
 ;; blocked from all mutation (Fable #4 context side, reviewer rewire).
 (deftest ^{:stratum 0} reviewer-disallowed-tools-contents-test
@@ -414,6 +431,31 @@
                           :review/criteria-evidence))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} ^:private spec-review-input
+  "Review input as `build-review-task` builds it for the review of a spec's
+   whole change: the spec's criterion, with evidence asked for, and a change
+   to one source file."
+  {:task/title               "T"
+   :task/scope               ["src"]
+   :task/acceptance-criteria ["Entries are logged"]
+   :task/criteria-evidence?  true
+   :task/artifact            {:code/files [{:path ledger-path :action :modify
+                                            :content "(ns ledger)\n\n(defn save [log entry]\n  (log/append! log entry))\n"}]}})
+
+(def ^{:stratum 1} ^:private evidenced-approval
+  "A spec-level approval citing evidence that holds for its one criterion."
+  (pr-str {:review/decision :approved
+           :review/issues []
+           :review/criteria-evidence [{:criterion 1 :met? true :kind :behavior
+                                       :file ledger-path
+                                       :quote "(log/append! log entry)"
+                                       :name "append!"}]}))
+
+(def ^{:stratum 1} ^:private ledger-rejection
+  "A spec-level rejection naming `ledger-blocker` as a blocking issue."
+  (pr-str {:review/decision :changes-requested
+           :review/issues [{:severity :blocking :file ledger-path :description ledger-blocker}]}))
 
 (defn- ^{:stratum 1} scripted-chat
   "A stand-in for `llm/chat` that records each call's options in `calls`
@@ -1272,6 +1314,34 @@
     (let [{:keys [result llm-calls]} (invoke-reviewer-with-outputs ["{}" "{}"])]
       (is (= 2 llm-calls) "the first call and one enumeration retry")
       (is (= :changes-requested (get-in result [:output :review/decision]))))))
+
+(deftest ^{:stratum 2} test-spec-review-approval-stands-on-evidence-that-holds
+  (testing "given an approval citing evidence that holds → the approval, with no retry"
+    (let [{:keys [result llm-calls]} (invoke-reviewer-with-outputs
+                                      spec-review-input [evidenced-approval])]
+      (is (= 1 llm-calls))
+      (is (= :approved (get-in result [:output :review/decision])))))
+  (testing "given an approval citing no evidence, then one citing evidence that holds → the second approval"
+    (let [{:keys [result llm-calls]} (invoke-reviewer-with-outputs
+                                      spec-review-input [unevidenced-approval evidenced-approval])]
+      (is (= 2 llm-calls) "the first call and one evidence retry")
+      (is (= :approved (get-in result [:output :review/decision])))))
+  (testing "given two approvals citing no evidence → changes requested, naming the criterion"
+    (let [{:keys [result llm-calls]} (invoke-reviewer-with-outputs
+                                      spec-review-input [unevidenced-approval unevidenced-approval])
+          review (:output result)]
+      (is (= 2 llm-calls) "the first call and one evidence retry")
+      (is (= :changes-requested (:review/decision review)))
+      (is (some #(str/includes? % "Acceptance criterion 1") (:review/blocking-issues review))))))
+
+(deftest ^{:stratum 2} test-spec-review-retry-decides-over-a-warnings-only-reading
+  (testing "given a warnings-only rejection citing no evidence, then a rejection
+            naming a blocker → changes requested with that blocker"
+    (let [{:keys [result llm-calls]} (invoke-reviewer-with-outputs
+                                      spec-review-input [warnings-only-rejection ledger-rejection])]
+      (is (= 2 llm-calls) "the first call and one evidence retry")
+      (is (= :changes-requested (get-in result [:output :review/decision])))
+      (is (= [ledger-blocker] (get-in result [:output :review/blocking-issues]))))))
 
 ;; parse-review-response tests (incl. malformed-issue, nil-line, all-nil-
 ;; optional) moved to reviewer/llm_response_test.clj (PR-F).
