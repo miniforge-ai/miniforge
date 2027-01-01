@@ -28,7 +28,7 @@
 
 (defn- ^{:stratum 0} check-timeout [{:keys [runtime] :as fixture}]
   (let [pending (CompletableFuture.)
-        [result calls] (fixtures/execute-response fixture pending recovery/timeout-dispatch!)
+        [result calls] (recovery/execute-timed-observation! fixtures/execute-response fixture pending)
         [retried retry-calls] (fixtures/execute fixture)]
     (is (= :unknown-outcome (:effect/state result)))
     (is (= result (effect/read-record (:effects-directory runtime) (:effect/id (:recovery/record fixture)))))
@@ -48,6 +48,10 @@
         [result calls] (stop/execute-response fixture pending dispatch/dispatch!)]
     (is (= :unknown-outcome (:effect/state result)))
     (is (= 1 (count (stop/mutations calls))))))
+
+(deftest ^{:stratum 0} test-cleanup-preparation-failure-never-submits
+  (fixtures/with-proposed (partial recovery/check-refusal! fixtures/execute fixtures/mutations
+                                   :load/cleanup-submission-refused)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
