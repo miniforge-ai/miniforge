@@ -35,6 +35,7 @@
    [ai.miniforge.sandbox-http.orders-runtime :as runtime]
    [ai.miniforge.sandbox-http.worker :as worker]
    [ai.miniforge.sandbox-lifecycle.interface.cancellation :as cancel]
+   [ai.miniforge.sandbox.baseline-fixtures :as baseline]
    [ai.miniforge.sandbox.controller-checks :as checks]
    [ai.miniforge.sandbox.orders-application :as orders]
    [ai.miniforge.sandbox.service-fixtures :as fx]
@@ -54,15 +55,6 @@
                         :kubernetes/kubectl "/private/bin/kubectl" :kubernetes/kubeconfig "/private/config")
         capabilities (provider/capabilities (kube/create-provider settings))]
     {:settings settings :input (assoc-in (orders/installation) [:target :capabilities] capabilities)}))
-
-(defn- ^{:stratum 0} stop! [config id]
-  (let [actor {:tenant fx/tenant :session (:session fx/context) :principal fx/actor :caller "operator"
-               :clock (constantly w/epoch) :read! (constantly :allow)
-               :control! (constantly {:decision (random-uuid) :policy-revision 1
-                                      :project (get-in fx/context [:targets :project :id])})}
-        request {:path (str "/v1/operations/" id "/cancel") :key "stop-before-dispatch"
-                 :body {"version" "1.0" "arguments" {"operationRevision" 1}}}]
-    (is (uuid? (handoff/under-fence! (:fence config) #(cancel/request! config actor request))))))
 
 (defn- ^{:stratum 0} transport [endpoint]
   (json/generate-string
@@ -218,7 +210,7 @@
         probe! (fn [_]
                  (swap! calls inc)
                  (case @control
-                   :cancel (stop! cfg id)
+                   :cancel (handoff/under-fence! fence #(baseline/stop! cfg id 1))
                    :withdraw (reset! checked false)
                    :different (swap! review-now assoc-in [:settings :kubernetes/context] "different")
                    :replace (let [key [:sandbox/orders-approval-v1 (:tenant cfg) id]
@@ -280,20 +272,24 @@
         enabled (atom true)
         run (script cluster scenario calls enabled transport)
         exclusive? (atom true)
+        staged-fault? (#{:expired :backend :late :io :trust-error :session-error} scenario)
         staged? (atom false)
         session! (fn [session]
                    (when (and @staged? (= :late scenario)) (reset! exclusive? false))
+                   (when (and @staged? (= :session-error scenario)) (throw (java.io.IOException.)))
                    ((:session-until! launch) session))
         now (atom w/epoch)
-        reads #(count (filter (fn [[op]] (= :read-pod op)) @calls))
+        allowed? (fn [_] (if (and @staged? (= :io scenario)) (throw (java.io.IOException.)) @enabled))
+        count-op (fn [op] (count (filter #(= op (first %)) @calls)))
         trust! (fn [uid digest]
-                 (when (and (#{:expired :backend :late} scenario) (= :identity (first (peek @calls)))
-                            (= 2 (count (filter #(= :probe (first %)) @calls)))
+                 (when (and staged-fault? (= :identity (first (peek @calls)))
+                            (= 2 (count-op :probe))
                             (with-open [files (Files/newDirectoryStream (:transport-directory launch))]
                               (boolean (seq files))))
                    (reset! staged? true)
                    (case scenario
-                     :late nil
+                     (:late :io :session-error) nil
+                     :trust-error (throw (java.io.IOException.))
                      :expired (reset! now (:expires-at cfg))
                      :backend (reset! exclusive? false)))
                  (and (= uid cluster) (= digest pin-hash) @exclusive?))
@@ -313,9 +309,9 @@
                                                     (runner settings args stdin)))]
                                        (is (nil? (probe! (assoc-in granted [:provider :runner] lost)))))
                                      (is (some? (probe! granted)))))
-                                 (let [before (reads)
+                                 (let [before (count-op :read-pod)
                                        result ((:observe! bound) handle)]
-                                   (when (= :success scenario) (is (= (inc before) (reads))))
+                                   (when (= :success scenario) (is (= (inc before) (count-op :read-pod))))
                                    result))]
                     (assoc bound :observe! check!)))
         build kube/create-provider]
@@ -335,25 +331,23 @@
           (Files/delete nested)
           (is (not (runtime/separate-directories? (assoc launch :transport-directory (.resolve parent ".")))))
           (is (runtime/separate-directories? launch))))
-      (let [result (launch/acquire! (assoc-in (assoc launch :authorized? (fn [_] @enabled) :exclusive-endpoint? trust! :session-until! session!) [:ports :clock] #(deref now)) id)]
-        (case scenario
-          (:withdraw :retarget :unsafe :expired :backend :late) (do (is (= :failed result))
-                                                                    (is (= "failed" (:state ((:snapshot! cfg) id)))))
-          (:wrong :changed) (is (= :blocked result))
-          :success (do (is (= :acquired result))
-                       (is (= "seeding" (:state ((:snapshot! cfg) id)))))
-          (is (= :unconfirmed result)))))
-    (let [creates (filter #(= :create (first %)) @calls)
-          probes (filter #(= :probe (first %)) @calls)]
-      (is (= (if (#{:wrong :changed} scenario) 0 2) (count probes)))
+      (let [result (launch/acquire! (assoc-in (assoc launch :authorized? allowed? :exclusive-endpoint? trust! :session-until! session!) [:ports :clock] #(deref now)) id)]
+        (cond
+          (or staged-fault? (#{:withdraw :retarget :unsafe} scenario))
+          (is (= [:failed "failed"] [result (:state ((:snapshot! cfg) id))]))
+          (#{:wrong :changed} scenario) (is (= :blocked result))
+          (= :success scenario) (is (= [:acquired "seeding"] [result (:state ((:snapshot! cfg) id))]))
+          :else (is (= :unconfirmed result)))))
+    (let [creates (filter #(= :create (first %)) @calls)]
+      (is (= (if (#{:wrong :changed} scenario) 0 2) (count-op :probe)))
       (is (= (not= scenario :withdraw) @enabled))
-      (is (= (boolean (#{:expired :backend :late} scenario)) @staged?))
+      (is (= (boolean staged-fault?) @staged?))
       (cond
-        (= :success scenario) (do (is (= ["Namespace" "RoleBinding" "Pod"] (mapv second creates)))
-                                  (is (<= 3 (reads))))
-        (= :unreadable scenario) (do (is (= ["Namespace" "RoleBinding" "Pod"] (mapv second creates)))
-                                     (is (= 1 (count (filter #(= :read-pod (first %)) @calls))))
-                                     (is (= :read-pod (first (last @calls)))))
+        (#{:success :unreadable} scenario)
+        (do (is (= ["Namespace" "RoleBinding" "Pod"] (mapv second creates)))
+            (if (= :success scenario)
+              (is (<= 3 (count-op :read-pod)))
+              (is (= [1 :read-pod] [(count-op :read-pod) (first (peek @calls))]))))
         (#{:pin :lost} scenario)
         (do (is (= [[:create "https://first.invalid"]] creates))
             (if (= :pin scenario)
@@ -445,7 +439,7 @@
                   fx/command (assoc-in fx/command [:mutation :body "arguments" "planDigest"] digest)]
       (doseq [scenario [:lost :success]] (w/exercise! (partial restart! input scenario approved)))
       (doseq [scenario [:replace :cancel :ready]] (w/exercise! (partial exercise! input scenario approved)))
-      (doseq [scenario [:changed :wrong :withdraw :retarget :pin :lost :unsafe :expired :backend :late :unreadable :success]]
+      (doseq [scenario [:changed :wrong :withdraw :retarget :pin :lost :unsafe :expired :backend :late :io :trust-error :session-error :unreadable :success]]
         (w/exercise! (partial guarded! input scenario approved))))))
 
 (comment (test-one-permit-through-the-signed-approval-and-provider))

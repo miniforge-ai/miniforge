@@ -51,6 +51,11 @@
       (reset! live true)
       (is (= expected (approval/confirm! cfg basis true)))
       (is (= expected (verify cfg)))
+      (is (true? (approval/recheck! cfg expected)))
+      (let [raise #(approval/recheck! (assoc cfg :authorized? (fn [_] (throw (RuntimeException. ^Throwable %)))) expected)]
+        (is (thrown? AssertionError (raise (AssertionError.))))
+        (is (= [nil true] (try [(raise (InterruptedException.)) (.isInterrupted (Thread/currentThread))]
+                               (finally (Thread/interrupted))))))
       (let [again (assoc cfg :authorized? (constantly true))
             other (w/storage (:directory ports) "substitute")
             row (store/read-entry (:ledger db) key)]

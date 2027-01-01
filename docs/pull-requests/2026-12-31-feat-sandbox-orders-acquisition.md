@@ -131,6 +131,14 @@ transport hash, private transport directory and endpoint check. The
 builder restores the generated services and PROBE_DIGEST and disables
 namespace submission. Do not use the review settings alone. A missing
 provider or a failed read leaves the operation pending.
+
+Reconcile outstanding acquisitions before rotating credentials or
+changing kubeconfig. Rotation can change the flattened output even
+when the cluster stays the same. A new approval cannot replace the
+transport hash in an existing reservation. If planned rotation must
+overlap recovery, retain the protected approved configuration and a
+credential that remains valid for that recovery. Never use a revoked
+credential. Keep unresolved reservations pending.
 Supply a separate `:authorize-recovery?` to `create-stored-controller`
 and the worker runtime. Confirm the binding, request, grant and
 generation even if launch permission expired or the UID is missing.

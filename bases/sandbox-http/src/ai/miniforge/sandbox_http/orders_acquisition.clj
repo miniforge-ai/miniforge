@@ -100,7 +100,8 @@
                         (some-> (runtime/prepare! runtime-config basis) (assoc :basis basis :session (:session (:context settings)))))))))
           provider (when pair
                      (kube/guard-acquisition (:provider pair) (:cluster config)
-                                             #(available? config id pair) (:transport-directory config) (:transport-hash config) exclusive-endpoint?))
+                                             #(approval/lookup! available? config id pair) (:transport-directory config)
+                                             (:transport-hash config) (partial approval/lookup! exclusive-endpoint?)))
           bound (when provider
                   (acquisition/attach (assoc config :resolve! (:resolve! pair)) (assoc runtime :provider provider)))]
       (if (and bound (handoff/under-fence! fence #(available? config id pair))

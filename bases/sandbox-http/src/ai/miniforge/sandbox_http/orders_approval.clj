@@ -75,6 +75,17 @@
          (= (:policy-revision approval) (get-in context [:snapshot :mapping-revision]))
          (= (select-keys config fields) (select-keys approval fields)))))
 
+(defn ^{:stratum 0} lookup!
+  "Only for read-only approval checks before submission. Never wrap a provider effect."
+  [read! & args]
+  (try+
+    (apply read! args)
+    (catch Object _
+      (let [fatal (cleanup/fatal-cause (:throwable &throw-context))]
+        (cond
+          (instance? Error fatal) (throw fatal)
+          (instance? InterruptedException fatal) (.interrupt (Thread/currentThread)))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} permitted? [{:keys [ports fence authorized?]} {:keys [admitted-at expires-at] :as approval}]
@@ -124,10 +135,11 @@
   "After confirm!, recheck the signature and permission without acquiring another admission permit.
    The issuer independently checks the original intent before claiming and launching."
   [{:keys [tenant approval-store fence] :as config} approval]
-  (let [key [:sandbox/orders-approval-v1 tenant (get-in approval [:admission :operation-id])]
-        db (when (and (held? fence) (original? config approval)) (pinned approval-store))]
-    (and (ledger/durable? db) (permitted? config approval)
-         (verified? db key approval-store (statement config key approval) false)
-         (permitted? config approval))))
+  (lookup!
+   #(let [key [:sandbox/orders-approval-v1 tenant (get-in approval [:admission :operation-id])]
+          db (when (and (held? fence) (original? config approval)) (pinned approval-store))]
+      (and (ledger/durable? db) (permitted? config approval)
+           (verified? db key approval-store (statement config key approval) false)
+           (permitted? config approval)))))
 
 (comment (confirm! {} nil false))
