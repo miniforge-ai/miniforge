@@ -17,6 +17,7 @@
 ;; limitations under the License.
 (ns ai.miniforge.sandbox.orders-clone-integration-test
   (:require
+   [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.ledger-store.interface.protocol :as store]
    [ai.miniforge.sandbox-data.interface.clone :as data]
    [ai.miniforge.sandbox-http.orders-installation :as installation]
@@ -66,6 +67,18 @@
         (is (not (.isHeldByCurrentThread lock)))
         (is (false? @called)))
       (finally (when (.isHeldByCurrentThread lock) (.unlock lock))))))
+
+(defn- ^{:stratum 0} stop-source! [pair request]
+  (let [spec (get-in pair [:destination :spec])
+        inspect env/initial-acquisition]
+    (doseq [id [(:operation pair) (get-in request [:destination :ticket :operation])]]
+      (let [calls (atom [])
+            subject (assoc-in pair [:source :service :allowed?] (fn [& _] (swap! calls conj :source) true))
+            state! (fn [_ op] (if (and (= id op) (seq @calls)) :requested :clear))
+            lookup (fn [& args] (swap! calls conj :lookup) (apply inspect args))]
+        (with-redefs [cancel/state! state! env/initial-acquisition lookup]
+          (is (not (access/permitted? subject request :seed (:binding spec) (:pod spec))))
+          (is (= [:source] @calls)))))))
 
 (defn- ^{:stratum 0} stop-between! [pair request]
   (let [spec (get-in pair [:destination :spec])]
@@ -135,6 +148,7 @@
     (deny! pair request)
     (lose-destination! pair request)
     (lose-during-lookup! pair request)
+    (stop-source! pair request)
     (stop-between! pair request)
     (stop-data! pair request)
     (is (empty? @(:calls state)))

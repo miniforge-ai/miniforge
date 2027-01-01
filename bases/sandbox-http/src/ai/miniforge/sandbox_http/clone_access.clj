@@ -45,8 +45,11 @@
 
 (defn ^{:stratum 1} permitted? [{:keys [source destination authorized? operation] :as pair} request action binding pod]
   (let [target (:service destination)
-        original (assoc (:service source) :peer-fence (:fence target))
-        live? #(current? pair)]
+        live? #(current? pair)
+        origin (:service source)
+        read? (fn [action bound uid]
+                (and (live?) (true? ((:allowed? origin) action bound uid)) (live?)))
+        original (assoc origin :peer-fence (:fence target) :allowed? read?)]
     (and (uuid? operation)
          (not= operation (get-in request [:source :ticket :operation]))
          (not= operation (get-in request [:destination :ticket :operation]))
