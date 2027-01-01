@@ -107,9 +107,10 @@
   "The namespace read's List on the cluster whose kube-system UID is
    `cluster`: kube-system and, when given, the namespace's `metadata`."
   [cluster metadata]
-  (let [items (cond-> [{:metadata {:name handle/cluster-namespace :uid cluster}}]
-                metadata (conj {:metadata metadata}))]
-    (json/generate-string {:kind "List" :items items})))
+  (let [item (fn [m] {:kind "Namespace" :apiVersion "v1" :metadata m})
+        items (cond-> [(item {:name handle/cluster-namespace :uid cluster})]
+                metadata (conj (item metadata)))]
+    (json/generate-string {:kind "List" :apiVersion "v1" :items items})))
 
 (def ^{:stratum 0} service-image
   "A digest-pinned image for declared services."

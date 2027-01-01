@@ -42,7 +42,7 @@
          (Files/isRegularFile file (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))
          (not (.isPresent (ProcessHandle/of (long (parse-long worker))))))))
 
-(defn- ^{:stratum 0} unavailable []
+(defn ^{:stratum 0} unavailable []
   (anomaly/sub-anomaly :unavailable :anomalies.agent-environment-kubernetes/kubectl-unavailable
                        (msg/t :anomalies.agent-environment-kubernetes/kubectl-unavailable) {}))
 
