@@ -266,8 +266,9 @@
     (with-redefs [kube/create-provider #(build % run) staging/invoke! staged!]
       (when (= :success scenario)
         (let [parent (:credentials launch)
+              absent (.resolveSibling parent (str (random-uuid)))
               nested (Files/createTempDirectory parent "nested-" (make-array FileAttribute 0))]
-          (doseq [[a b] [[parent parent] [parent nested] [nested parent]]]
+          (doseq [[a b] [[parent parent] [parent nested] [nested parent] [parent absent] [absent parent]]]
             (is (= :blocked (launch/acquire! (assoc launch :credentials a :transport-directory b) id))))))
       (let [result (launch/acquire! (assoc-in (assoc launch :authorized? (fn [_] @enabled)) [:ports :clock] #(deref now)) id)]
         (case scenario

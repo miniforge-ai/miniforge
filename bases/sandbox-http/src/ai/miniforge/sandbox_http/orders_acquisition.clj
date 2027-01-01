@@ -37,8 +37,11 @@
 
 (defn- ^{:stratum 0} disjoint? [{:keys [^Path credentials ^Path transport-directory]}]
   (when (and (instance? Path credentials) (instance? Path transport-directory))
-    (let [links (make-array LinkOption 0) a (.toRealPath credentials links) b (.toRealPath transport-directory links)]
-      (not (or (.startsWith a b) (.startsWith b a))))))
+    (try+
+      (let [links (make-array LinkOption 0) a (.toRealPath credentials links) b (.toRealPath transport-directory links)]
+        (not (or (.startsWith a b) (.startsWith b a))))
+      (catch java.io.IOException _ false)
+      (catch SecurityException _ false))))
 
 (defn- ^{:stratum 0} clear? [config id]
   (= :clear (cancel/state! config id)))
