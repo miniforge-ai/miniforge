@@ -3,8 +3,7 @@
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.phase-opsv.boundary.kubernetes-baseline-recovery-reporting
   (:require [ai.miniforge.anomaly.interface :as anomaly]
-            [ai.miniforge.phase-opsv.artifact-confirmation :as confirmation]
-            [ai.miniforge.phase-opsv.artifact-model :as artifacts]
+            [ai.miniforge.phase-opsv.boundary.native-report-publication :as publication]
             [ai.miniforge.phase-opsv.boundary.verification-reporting :as reporting]
             [ai.miniforge.phase-opsv.kubernetes-baseline-recovery :as model]
             [ai.miniforge.phase-opsv.messages :as msg]
@@ -29,11 +28,8 @@
              (contains? details :kubernetes/observed-identity)))))
 
 (defn- ^{:stratum 0} retain! [ctx input admitted original observed compared material]
-  (let [report (model/report (first material) input admitted original observed compared)
-        output {(nth material 2) report}]
-    (anomaly/let-ok [value (artifacts/record ctx output material)]
-      (let [protected-output (artifacts/recorded-output output material value)]
-        (confirmation/publish-with-exception-handling ctx value (artifacts/begin-publication protected-output))))))
+  (let [report (model/report (first material) input admitted original observed compared)]
+    (publication/publish! ctx material report)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
