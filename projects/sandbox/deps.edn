@@ -32,4 +32,7 @@
         ai.miniforge/sandbox-http {:local/root "../../bases/sandbox-http"}
         ai.miniforge/sandbox-lifecycle {:local/root "../../components/sandbox-lifecycle"}}
  :aliases {:mfs {:main-opts ["-m" "ai.miniforge.sandbox-cli.main"]}
+           :client-build {:replace-deps {org.clojure/clojure {:mvn/version "1.12.0"}
+                                         ai.miniforge/sandbox-cli {:local/root "../../bases/sandbox-cli"}
+                                         ai.miniforge/sandbox-client {:local/root "../../components/sandbox-client"}}}
            :integration {:extra-paths ["test"]}}}

@@ -81,3 +81,15 @@
     (testing (str "given " project " → none of the opt-in bricks")
       (is (seq (reachable project)))
       (is (empty? (set/intersection opt-in-bricks (reachable project)))))))
+
+(deftest ^{:stratum 2} test-independent-sandbox-client
+  (let [project (edn/read-string (slurp "projects/sandbox/deps.edn"))
+        deps (get-in project [:aliases :client-build :replace-deps])
+        roots (set (for [{:keys [local/root]} (vals deps) :when root]
+                     (.replace (str (.normalize (.toPath (io/file "projects/sandbox" root)))) java.io.File/separator "/")))
+        bricks (into roots (comp (mapcat reachable) (map #(.replace ^String % java.io.File/separator "/"))) roots)]
+    (is (= #{"bases/sandbox-cli" "components/sandbox-client"} roots))
+    (is (= #{"bases/sandbox-cli" "components/sandbox-client" "components/sandbox-lifecycle"
+             "components/caller-identity" "components/identity-federation"}
+           (set/intersection opt-in-bricks bricks)))
+    (is (empty? (set/intersection bricks #{"bases/cli" "components/workflow" "bases/mcp-context-server"})))))
