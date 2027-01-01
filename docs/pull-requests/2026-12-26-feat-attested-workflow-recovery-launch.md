@@ -24,11 +24,16 @@ stop. Require the exact checkpoint producer to be the fenced attempt. A qualifie
 containment, restoration and reconciliation. Consume independent start permission and reuse the
 initial ownership and journal checks for the new subject. Repeat the safety checks before handoff.
 
+Recovery uses the fixed four-operation deadline from #3748. It covers the destination snapshot and
+three source authority checks before publication, after retention and at handoff. Ordinary launches
+keep their single-operation deadline. Callers cannot supply a count.
+
 ## Testing Plan
 
 Authenticate a source checkpoint under native authority. Use a fresh journal and one-time admission
 and launch permissions. Test an active source, substituted approval, uncertain containment, unsafe
 state, withdrawal of safety clearance during preparation, and repeated delivery. Recheck the old fence after success.
+Count the source reads within the destination guard and verify that replay never opens a second turn.
 
 ## Deployment Plan
 

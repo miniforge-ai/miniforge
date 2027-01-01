@@ -11,6 +11,7 @@
             [ai.miniforge.execution-grant.interface :as grant]
             [ai.miniforge.execution-grant.run-authority-fixtures :as authority]
             [ai.miniforge.execution-grant.run-authority-native-fixtures :as native]
+            [ai.miniforge.file-durability.interface :as durability]
             [ai.miniforge.workflow-identity.interface.generations :as generations]
             [ai.miniforge.workflow-identity.interface.recovery :as admission]
             [clojure.test :refer [deftest is]]))
@@ -83,6 +84,24 @@
                                          (fn [] (swap! sent conj [owner claims machine @started]) ::sent)))]
     {:host host :started started :sent sent :permission permission :safe safe}))
 
+(defn- ^{:stratum 0} check-turn! [run! subject actor prior]
+  (let [reads (atom [])
+        budgets (atom [])
+        operate! durability/operate-record!
+        guard! durability/with-current-record!
+        observe! (fn [root request budget]
+                   (swap! reads conj [(:record/operation request) (:record/id request)])
+                   (operate! root request budget))
+        turn! (fn [root id budget stop prepare!]
+                (swap! budgets conj [id (:launch/record-count budget)])
+                (with-redefs [durability/operate-record! observe!]
+                  (guard! root id budget stop prepare!)))]
+    (with-redefs [durability/with-current-record! turn!]
+      (is (= ::sent (run! subject actor)))
+      (is (anomaly/any-anomaly? (run! subject actor))))
+    (is (= (repeat 3 [:read (str (:workflow/id prior))]) @reads))
+    (is (= [[(str (:workflow/id subject)) (inc (count @reads))]] @budgets))))
+
 (defn- ^{:stratum 0} check-denied! [host subject actor]
   (doseq [bad [(dissoc host :clean-recovery?)
                (assoc host :safe-recovery? (constantly :unknown))
@@ -92,7 +111,8 @@
                (assoc host :rebuild-recovery (fn [& args] (assoc (apply (:rebuild-recovery host) args) :workflow/intent {})))]]
     (is (anomaly/any-anomaly? ((launch/launcher bad) subject actor))))
   (is (anomaly/any-anomaly? ((launch/launcher host) subject (random-uuid))))
-  (is (anomaly/any-anomaly? ((launch/launcher host) (assoc subject :force true) actor))))
+  (is (anomaly/any-anomaly? ((launch/launcher host) (assoc subject :force true) actor)))
+  (is (anomaly/any-anomaly? ((launch/launcher host) (assoc subject :launch/record-count 4) actor))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -117,8 +137,7 @@
           (is (empty? @sent))
           (is (= (= fault :active) @permission))
           (is (= (not= fault :active) (some? @started))))
-      (do (is (= ::sent (run! subject actor)))
-          (is (anomaly/any-anomaly? (run! subject actor)))
+      (do (check-turn! run! subject actor prior)
           (check-sent! destination subject prior proof)))
     (when stopped
       (is (= :full-stop (:authority/state stopped)))

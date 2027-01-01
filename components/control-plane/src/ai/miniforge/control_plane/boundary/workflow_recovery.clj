@@ -76,7 +76,7 @@
       (if (and launch (instance? clojure.lang.Ref stopped?) (false? @stopped?)
                (approved?) (true? (consume-recovery-start! actor subject (:selection launch))))
         (anomaly/let-ok [owner (initial/acquire! root subject (clock))]
-          (exclusion/invoke! root owner stopped? (partial start/prepare! target signed event owner)))
+          (exclusion/invoke! :recovery root owner stopped? (partial start/prepare! target signed event owner)))
         (refused)))
     (catch InterruptedException _
       (.interrupt (Thread/currentThread))

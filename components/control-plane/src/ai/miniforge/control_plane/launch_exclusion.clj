@@ -10,8 +10,8 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0 :private true} delegated-record-count
-  "One child snapshot plus parent checks before publication, after retention and at handoff."
+(def ^{:stratum 0 :private true} linked-record-count
+  "One destination snapshot plus parent or source checks before publication, after retention and at handoff."
   4)
 
 (defn- ^{:stratum 0} call! [open? operation]
@@ -38,7 +38,7 @@
      (try+
        (case scope
          :single (grant/with-run-attempt! root owner stopped? checked)
-         :delegated (grant/with-run-attempt! root owner stopped? checked delegated-record-count))
+         (:delegated :recovery) (grant/with-run-attempt! root owner stopped? checked linked-record-count))
        (finally
          (vreset! open? false)
          (locking open? nil))))))
