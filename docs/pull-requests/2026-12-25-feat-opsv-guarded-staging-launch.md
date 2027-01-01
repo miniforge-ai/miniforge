@@ -55,6 +55,12 @@ before the claim, or one write, an unknown outcome and disposal of the late
 handle after submission. Check interrupt restoration, persisted state, audit
 order and grant revocation before releasing the fixture.
 
+Repeat the launch faults with an I/O wrapper around the original error or
+interrupt. Resolve critical causes before the owning stage classifies the
+failure. Ordinary I/O failures retain their existing handling. An error
+before submission must not turn into an unknown outcome, and a possible
+submission must not turn into a definite refusal.
+
 ## Deployment Plan
 
 No live changes or experiment activation. No proof of workload termination,

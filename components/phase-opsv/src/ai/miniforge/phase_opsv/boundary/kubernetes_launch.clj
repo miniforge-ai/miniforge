@@ -4,6 +4,7 @@
   "Transfer the one pending transport from a guarded sender to its caller without waiting for a response."
   (:require [ai.miniforge.phase-opsv.boundary.http-transport :as transport]
             [ai.miniforge.phase-opsv.boundary.kubernetes-effect-http :as http]
+            [ai.miniforge.phase-opsv.boundary.kubernetes-launch-failure :as critical]
             [ai.miniforge.resource-cleanup.interface :as cleanup]
             [slingshot.slingshot :refer [try+]]))
 
@@ -12,7 +13,7 @@
 (defn- ^{:stratum 0} capture-start! [start!]
   ;; The sender's public reply is status only. Transfer fatal failures through
   ;; the same private slot as handles, never through a durable record.
-  (try+ (start!) (catch Error fatal fatal)))
+  (try+ (critical/call! start!) (catch Error fatal fatal)))
 
 (defn- ^{:stratum 0} relinquish! [value]
   ;; If the caller has already left, the sender still owns the failure.

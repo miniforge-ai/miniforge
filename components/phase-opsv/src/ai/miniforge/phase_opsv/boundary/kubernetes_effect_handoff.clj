@@ -5,6 +5,7 @@
   (:require [ai.miniforge.effect-transaction.interface :as effect]
             [ai.miniforge.phase-opsv.boundary.kubernetes-launch :as launch]
             [ai.miniforge.phase-opsv.boundary.kubernetes-effect-http :as http]
+            [ai.miniforge.phase-opsv.boundary.kubernetes-launch-failure :as critical]
             [ai.miniforge.phase-opsv.exception-policy :as exceptions]
             [slingshot.slingshot :refer [throw+ try+]]))
 
@@ -16,13 +17,13 @@
 
 (defn- ^{:stratum 0} preflight! [prepare! defer! interrupted? interrupted unavailable]
   ;; Only preparation is inside this catch. It cannot submit the mutation.
-  (try+ (prepare!)
+  (try+ (critical/call! prepare!)
         (catch InterruptedException _ (vreset! interrupted? true) interrupted)
         (catch Error fatal (defer! fatal) unavailable)
         (catch exceptions/nonfatal? _ unavailable)))
 
 (defn- ^{:stratum 0} preserve-fatal! [stage defer! operation value]
-  (try+ (operation value)
+  (try+ (critical/call! #(operation value))
         (catch Error error
           ;; Once submission is possible the provider must settle uncertainty first.
           (if (#{::starting ::submitted} @stage)
@@ -45,7 +46,7 @@
 (defn- ^{:stratum 1} launch! [stage settings record permit! defer!]
   ;; Authority can lapse during preparation. Only a normal nil return proves no submission after entering start!.
   (try+
-    (when-let [prepared (http/prepare settings record)]
+    (when-let [prepared (critical/call! #(http/prepare settings record))]
       (try+ (launch/start! permit! (partial submit! stage prepared))
             (finally (compare-and-set! stage ::admitting ::not-submitted))))
     (catch Error error

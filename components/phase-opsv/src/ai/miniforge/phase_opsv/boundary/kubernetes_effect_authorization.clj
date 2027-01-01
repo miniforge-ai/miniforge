@@ -6,6 +6,7 @@
             [ai.miniforge.execution-grant.interface :as grant]
             [ai.miniforge.phase-opsv.boundary.kubernetes-forward-admission :as admission]
             [ai.miniforge.phase-opsv.boundary.kubernetes-grant-window :as window]
+            [ai.miniforge.phase-opsv.boundary.kubernetes-launch-failure :as critical]
             [ai.miniforge.resource-cleanup.interface :as cleanup]
             [slingshot.slingshot :refer [try+ throw+]]))
 
@@ -14,7 +15,7 @@
 (defn- ^{:stratum 0} authorize! [failure check!]
   ;; Sender replies are public status only. If the caller has left, the
   ;; sender still owns the error and must propagate it.
-  (try+ (check!)
+  (try+ (critical/call! check!)
         (catch Error fatal
           (if (compare-and-set! failure nil fatal)
             (admission/refused)
@@ -29,7 +30,7 @@
   ;; durable read: launch-if-current! takes a fresh permit for the actual start.
   (let [approved? (volatile! false)
         approve! #(do (vreset! approved? true) ::prepare)
-        result (try+ (permit! approve!)
+        result (try+ (critical/call! #(permit! approve!))
                      (catch Error error
                        (if @approved? (do (defer! error) nil) (throw+))))]
     (if (= ::prepare result) (prepare-and-launch!) result)))

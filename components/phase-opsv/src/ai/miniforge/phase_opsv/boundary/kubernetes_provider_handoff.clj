@@ -5,6 +5,7 @@
   (:require [ai.miniforge.effect-transaction.interface :as effect]
             [ai.miniforge.phase-opsv.boundary.kubernetes-effect-handoff :as handoff]
             [ai.miniforge.phase-opsv.boundary.kubernetes-effect-http :as http]
+            [ai.miniforge.phase-opsv.boundary.kubernetes-launch-failure :as critical]
             [ai.miniforge.phase-opsv.kubernetes-effect-outcome :as outcome]
             [ai.miniforge.phase-opsv.kubernetes-provider-runtime :as provider]
             [ai.miniforge.phase-opsv.exception-policy :as exceptions]
@@ -22,7 +23,7 @@
            (assoc diagnostics :dispatch/not-submitted-message (:effect/failure (refused)))))
 
 (defn- ^{:stratum 0} prepare-request [settings record]
-  (try+ (http/prepare settings record)
+  (try+ (critical/call! #(http/prepare settings record))
         (catch InterruptedException _ (.interrupt (Thread/currentThread)) nil)
         (catch exceptions/nonfatal? _ nil)))
 
@@ -30,7 +31,7 @@
 
 (defn- ^{:stratum 1} prepare-recovery! [native defer! ctx input record dispatch]
   ;; Reconstruction can build a launch function but cannot run it.
-  (try+ (native prepare-launch (provider/from-input ctx input) record dispatch)
+  (try+ (critical/call! #(native prepare-launch (provider/from-input ctx input) record dispatch))
         (catch InterruptedException _
           (.interrupt (Thread/currentThread))
           (outcome/failure :failed :recovery/preflight-interrupted))
