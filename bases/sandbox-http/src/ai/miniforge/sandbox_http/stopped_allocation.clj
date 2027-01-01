@@ -41,14 +41,14 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} inspect! [{:keys [placement! inventory!] :as config} id object phase facts]
+(defn- ^{:stratum 1} inspect! [{:keys [placement! inventory! ports] :as config} id object phase facts]
   (when (stopped? config id)
     (let [installed (placement! id)
           query {:target object :challenge (random-uuid)}]
       (when (and (response/plain? installed) (= object (:object installed)) (stopped? config id))
         (let [result (removal/observe! installed inventory! query)
               at (when (and (= :settle phase) (= :absent (:status result)) (stopped? config id))
-                   ((get-in config [:ports :clock])))]
+                   ((:clock ports)))]
           (when (and (= :absent (:status result)) (stopped? config id)
                      (= installed (placement! id)) (stopped? config id))
             (case phase
