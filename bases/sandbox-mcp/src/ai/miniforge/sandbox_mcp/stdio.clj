@@ -30,6 +30,9 @@
 (def ^{:private true :stratum 0} strict
   (factory/make-json-factory {:strict-duplicate-detection true :allow-unquoted-control-chars false}))
 
+(defn- ^{:stratum 0} stopped []
+  (if (.isInterrupted (Thread/currentThread)) :interrupted :disconnected))
+
 (defn- ^{:stratum 0} frame! [^InputStream input]
   (let [buf (ByteArrayOutputStream.)]
     (loop []
@@ -73,7 +76,7 @@
     (catch Exception _ :parse-error)))
 
 (defn- ^{:stratum 1} deliver! [out handle! message current?]
-  (let [live? #(and (true? (current?)) (not (.isInterrupted (Thread/currentThread))))]
+  (let [live? #(and (not (.isInterrupted (Thread/currentThread))) (true? (current?)) (not (.isInterrupted (Thread/currentThread))))]
     (when (live?)
       (let [reply (if (= :parse-error message)
                     {:jsonrpc "2.0" :id nil :error {:code -32700 :message "parse_error"}}
@@ -101,8 +104,12 @@
           (cond
             (#{:refused :interrupted :eof :invalid-frame} message) message
             (true? (guard! holder (partial deliver! output handle! message))) (recur)
-            :else :disconnected)))
+            :else (stopped))))
       (catch InterruptedException _ (.interrupt (Thread/currentThread)) :interrupted)
-      (catch Exception _ :disconnected))))
+      (catch Exception error
+        ;; Babashka cannot import InterruptedIOException. Its timeout subclasses are ordinary disconnects.
+        (when (= "java.io.InterruptedIOException" (.getName (class error)))
+          (.interrupt (Thread/currentThread)))
+        (stopped)))))
 
 (comment (serve! nil nil nil nil nil))

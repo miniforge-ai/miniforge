@@ -21,7 +21,8 @@
    [cheshire.core :as json]
    [clojure.string :as str]
    [clojure.test :refer [deftest is]])
-  (:import (java.io ByteArrayInputStream ByteArrayOutputStream IOException OutputStream PrintStream)))
+  (:import (java.io ByteArrayInputStream ByteArrayOutputStream IOException OutputStream PipedInputStream PipedOutputStream PrintStream)
+           (java.net SocketTimeoutException)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -81,6 +82,50 @@
       (is (= :interrupted result))
       (is interrupted))
     (is (zero? (.size out)))))
+
+(deftest ^{:stratum 1} client-interrupt-stops-delivery
+  (let [out (ByteArrayOutputStream.)
+        stream (input (str hello catalog catalog))
+        client! (fn [& _] (throw (InterruptedException.)))]
+    (try
+      (let [end (stdio/serve! (holder) client! authorized! stream out)
+            interrupted (Thread/interrupted)]
+        (is (= :interrupted end))
+        (is interrupted)
+        (is (= (count catalog) (.available stream)))
+        (is (= 1 (count (str/split-lines (.toString out "UTF-8"))))))
+      (finally (Thread/interrupted)))))
+
+(deftest ^{:stratum 1} blocked-read-preserves-interruption
+  (with-open [in (PipedInputStream.) source (PipedOutputStream. in)]
+    (let [out (ByteArrayOutputStream.)
+          done (promise)
+          worker (Thread. (fn []
+                            (let [end (stdio/serve! (holder) identity authorized! in out)]
+                              (deliver done [end (Thread/interrupted)]))))]
+      (.write source (int 32))
+      (.start worker)
+      (try
+        (loop [remaining 500]
+          (when (and (pos? remaining) (or (pos? (.available in))
+                                          (not= "TIMED_WAITING" (str (.getState worker)))))
+            (Thread/sleep 10)
+            (recur (dec remaining))))
+        (is (zero? (.available in)))
+        (.interrupt worker)
+        (is (= [:interrupted true] (deref done 5000 :timeout)))
+        (is (zero? (.size out)))
+        (finally (.interrupt worker) (.close source) (.join worker 5000)))
+      (is (not (.isAlive worker))))))
+
+(deftest ^{:stratum 1} socket-timeout-is-a-disconnect
+  (let [sink (proxy [OutputStream] [] (write [& _] (throw (SocketTimeoutException.))))]
+    (try
+      (let [end (stdio/serve! (holder) identity authorized! (input hello) sink)
+            interrupted (Thread/interrupted)]
+        (is (= :disconnected end))
+        (is (not interrupted)))
+      (finally (Thread/interrupted)))))
 
 (deftest ^{:stratum 1} revoke-before-delivery
   (let [actor (holder)
