@@ -62,7 +62,9 @@ keeps the operation uncertain. Before submitting a create, require
 a writable installation directory, a successful sync through its
 ancestors and a hard link between two disposable names inside it.
 A failed probe prevents submission. A later filesystem failure still
-requires recovery of the accepted operation with the original key. Force the complete temporary file before creating
+leaves the outcome uncertain. Use the operation ID in the error details
+to check status. Recover acceptance with the original key and request.
+Force the complete temporary file before creating
 the final link. Preserve the original failure if cleanup also fails.
 Confirm the published file and directory entries before acknowledgment
 and again when reading the receipt for verification.

@@ -210,9 +210,14 @@
            run! (fn [args value]
                   (let [bytes (.getBytes ^String value "UTF-8")
                         result (main/execute! dir args (ByteArrayInputStream. bytes))]
-                    (get (json/parse-string (:stdout result)) "outcome")))
-           status! #(run! ["status" (str id)] "")
-           submit! #(run! ["create" "--key" "intent"] (json/generate-string body))]
+                    (json/parse-string (:stdout result))))
+           read! #(run! ["status" (str id)] "")
+           create! #(run! ["create" "--key" "intent"] (json/generate-string body))
+           status! #(get (read!) "outcome")
+           submit! #(get (create!) "outcome")
+           recover! (fn [result]
+                      (is (= "uncertain" (get-in result ["error" "code"])))
+                      (is (= (str id) (get-in result ["error" "details" "operationId"]))))]
        (doseq [[file content] [[secret (apply str (repeat 64 "b"))] [config (pr-str profile)]]]
          (Files/createFile file (into-array FileAttribute
                                             [(PosixFilePermissions/asFileAttribute (PosixFilePermissions/fromString "rw-------"))]))
@@ -231,11 +236,16 @@
                (is (identical? fatal (try (submit!) (catch Error error error))))
                (is (instance? java.nio.file.DirectoryNotEmptyException (first (.getSuppressed fatal))))))
            (with-redefs [disk/write-temporary-bytes! partial!]
-             (is (not= "accepted" (submit!)))
+             (recover! (create!))
              (is (not (.exists (.toFile file)))))
+           (with-redefs [disk/write-temporary-bytes! (fn [& _] (throw (SecurityException. "private")))]
+             (recover! (create!)))
            (with-redefs [disk/confirm! (constantly nil)]
-             (is (not= "accepted" (submit!)))
-             (is (not= "verified" (status!))))
+             (recover! (create!))
+             (recover! (read!)))
+           (with-redefs [disk/confirm! (fn [& _] (throw (SecurityException. "private")))]
+             (recover! (create!))
+             (recover! (read!)))
            (let [sent (atom false)]
              (with-redefs [disk/sync-ancestry! (constantly nil)
                            socket/exchange! (fn [_ _ _ req] (reset! sent true) (send! req))]

@@ -25,7 +25,6 @@
    [ai.miniforge.sandbox-client.local-path :as local-path]
    [clojure.string :as str])
   (:import
-   (java.io IOException)
    (java.nio.file FileAlreadyExistsException Files LinkOption OpenOption Path)
    (java.nio.file.attribute FileAttribute PosixFilePermissions)
    (java.util Arrays)))
@@ -98,8 +97,9 @@
         (when (matches? record 2) (finish-link! (:file record)))
         (if (and (matches? record 1) (confirm! record))
           result pending))
-      (catch UnsupportedOperationException _ pending)
-      (catch IOException _ pending))))
+      (catch Exception error
+        (when-let [fatal (cleanup/fatal-cause error)] (cleanup/propagate! fatal))
+        pending))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

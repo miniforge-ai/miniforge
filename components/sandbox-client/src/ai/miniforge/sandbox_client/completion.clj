@@ -18,6 +18,7 @@
 (ns ai.miniforge.sandbox-client.completion
   "Choose the replay from trusted admission before displaying a ready result."
   (:require
+   [ai.miniforge.resource-cleanup.interface :as cleanup]
    [ai.miniforge.sandbox-lifecycle.interface.discovery :as discovery]
    [ai.miniforge.sandbox-lifecycle.interface.page :as page]
    [ai.miniforge.sandbox-lifecycle.interface.polling :as poll]
@@ -58,7 +59,9 @@
 (defn- ^{:stratum 0} admitted! [{:keys [pins action-receipt!]} id view]
   (let [receipt (try
                   (when (fn? action-receipt!) (action-receipt! pins id))
-                  (catch java.io.IOException _ nil))]
+                  (catch Exception error
+                    (when-let [fatal (cleanup/fatal-cause error)] (cleanup/propagate! fatal))
+                    nil))]
     (when (.isInterrupted (Thread/currentThread)) (throw (InterruptedException.)))
     (when (and (map? receipt) (not (record? receipt)) (not (sorted? receipt))
                (= pins (:pins receipt)) (= id (:operation receipt))
