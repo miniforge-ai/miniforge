@@ -20,6 +20,7 @@
    [ai.miniforge.runtime-signing.interface :as signing]
    [ai.miniforge.sandbox-client.interface :as client]
    [ai.miniforge.sandbox-client.interface.installation :as installation]
+   [ai.miniforge.sandbox-http.action-publication :as publication]
    [ai.miniforge.sandbox-http.capabilities :as capabilities]
    [ai.miniforge.sandbox-http.handler :as handler]
    [ai.miniforge.sandbox-http.local-session :as session]
@@ -119,7 +120,8 @@
     (is (= [(:session one) (:session two)] @calls))))
 
 (defn- ^{:stratum 1} restart! [root]
-  (let [dir (install! root (sample))
+  (let [target (random-uuid)
+        dir (install! root (assoc (sample) :target (str target)))
         key (.toFile (.resolve root "keys/service.key"))
         db (w/storage root "registry")
         installed (installation/read! dir)
@@ -142,10 +144,25 @@
       (is (nil? (registry/withdraw! after (random-uuid))))
       (is (nil? (registry/installation! (assoc after :custody (signing/memory-custody)))))
       (is (nil? (registry/installation! (assoc after :fence (ReentrantLock.)))))
-      (let [active (registry/installation! after)]
+      (let [active (registry/installation! after)
+            op (random-uuid)
+            oid (str (random-uuid))
+            result {:operation op :source oid :target oid :action :sandbox/reset
+                    :digest (apply str (repeat 64 "b")) :revision 1 :mapping-revision 1 :status :passed
+                    :evidence (random-uuid) :request (random-uuid) :attempt (random-uuid) :verifier (random-uuid)}
+            owner (:owner active)
+            publish! #(publication/publish! % id owner target result)]
+        (is (nil? (publication/publish! after (random-uuid) owner target result)))
+        (is (nil? (publication/publish! after id owner (random-uuid) result)))
+        (is (nil? (publication/publish! after id (assoc owner :identity/caller "other") target result)))
+        (is (nil? (publish! (assoc after :current? (constantly false)))))
+        (is (nil? (publish! (assoc after :fence (ReentrantLock.)))))
+        (is (true? (publish! after)))
+        (is (true? (publish! after)))
         (is (= 404 (read-status active signed)))
         (is (= 401 (read-status (registry/installation! (assoc after :current? (constantly false))) signed)))
         (is (true? (registry/withdraw! after id)))
+        (is (nil? (publish! after)))
         (is (= 401 (read-status active signed))))
       (finally (.unlock (:fence after))))
     (let [again (reopen ports key)]

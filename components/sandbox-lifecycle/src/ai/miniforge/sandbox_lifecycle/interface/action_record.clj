@@ -82,7 +82,8 @@
   "Confirm an authorized operation ID under the same lock as replay."
   [ports journal op]
   (if (and (uuid? op) (journal? journal) (plain? ports) (ready? ports))
-    (record/readable! ports journal op)
+    (let [result (record/authorized! ports journal op)]
+      (if (map? result) op result))
     :unavailable))
 
 (defn ^{:stratum 2} pending!
@@ -120,5 +121,14 @@
              (journal? journal) (plain? ports) (ready? ports) (fn? (get-in ports [:actor :confirm!]))
              (fn? (:observe-result! ports)))
     (result/complete! ports journal row op step)))
+
+(defn ^{:stratum 2} receipt!
+  "For trusted local readers under the service fence. Confirm a protected
+   final observation against the signed request and journal. Supply an
+   independent, read-only :observe-result! and require current access to
+   both objects. No dispatch or mutation approval is granted."
+  [ports journal op]
+  (when (and (uuid? op) (journal? journal) (plain? ports) (ready? ports) (fn? (:observe-result! ports)))
+    (result/receipt! ports journal op)))
 
 (comment (record! {} nil nil nil))

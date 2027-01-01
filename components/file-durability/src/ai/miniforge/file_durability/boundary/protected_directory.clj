@@ -4,6 +4,7 @@
 (ns ai.miniforge.file-durability.boundary.protected-directory
   "Resolve protected ancestry before creating private storage directories."
   (:require [ai.miniforge.file-durability.boundary :as boundary]
+            [ai.miniforge.file-durability.boundary.macos-acl :as acl]
             [ai.miniforge.file-durability.boundary.directory-policy :as policy]
             [ai.miniforge.file-durability.boundary.directory-path :as path-policy]
             [babashka.fs :as fs]
@@ -22,6 +23,13 @@
   (doseq [path (reverse (take-while some? (iterate fs/parent directory)))]
     (policy/check! path (and leaf? (= path directory))))
   directory)
+
+(defn ^{:stratum 0} private-for! [^java.io.File directory principal]
+  (let [path (.toPath directory)]
+    (when-not (and (.isAbsolute path) (= path (.normalize path))) (boundary/refuse-directory! path))
+    (doseq [part (reverse (take-while some? (iterate fs/parent path)))]
+      (policy/check-owner! part principal (= part path)))
+    (acl/check! path)))
 
 (defn- ^{:stratum 0} creation-steps [segments]
   (let [final-index (dec (count segments))]

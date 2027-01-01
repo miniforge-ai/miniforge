@@ -202,7 +202,9 @@
 
 (defn ^{:stratum 1} recover-worker!
   "Reopen protected worker facts without user read authority. Under operation
-   ownership reconfirm that exact marker, grant and journal before probing."
+   ownership reconfirm that exact marker, grant and journal before probing.
+   Include the original principal as :owner on a confirmed acquisition.
+   Keep these facts private to the controller."
   [ports locator journal before? probe!]
   (if (m/validate [:tuple authority/Ports authority/Locator :map fn? fn?] [ports locator journal before? probe!])
     (with-store! ports

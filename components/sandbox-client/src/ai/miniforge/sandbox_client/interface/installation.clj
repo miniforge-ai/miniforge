@@ -16,9 +16,12 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.sandbox-client.interface.installation
-  "API surface class 1. Read the installed operator's private local settings."
+  "API surface class 1. Use the installed operator's private local settings."
   (:require
    [ai.miniforge.runtime-signing.interface :as signing]
+   [ai.miniforge.sandbox-client.accepted :as accepted]
+   [ai.miniforge.sandbox-client.interface.operations :as operations]
+   [ai.miniforge.sandbox-client.interface.socket :as socket]
    [ai.miniforge.sandbox-client.local-path :as local-path]
    [clojure.edn :as edn]
    [clojure.string :as str]
@@ -67,6 +70,22 @@
          (Files/isRegularFile path links) (= 1 (Files/getAttribute path "unix:nlink" links))
          (= owner (Files/getOwner path links))
          (#{"rw-------" "r--------"} (PosixFilePermissions/toString (Files/getPosixFilePermissions path links))))))
+
+(defn ^{:stratum 0} record-result!
+  "Trusted service only. Publish a separately confirmed reset or clone
+   receipt in the active private installation under its service fence.
+   Never pass status, event data or a caller-supplied receipt here."
+  [local receipt]
+  (accepted/record-result! local receipt))
+
+(defn ^{:stratum 0} invoke!
+  "Use only with the trusted installation returned by read!. Protect its
+   root and ancestors throughout the call. Remember accepted creates
+   independently of subsequent status and event requests."
+  [{:keys [endpoint owner timeout-ms limit] :as local} command]
+  (let [client (assoc (select-keys local [:pins :profile :limit :path])
+                      :enrollment owner :send! (partial socket/exchange! endpoint timeout-ms limit))]
+    (accepted/invoke! operations/invoke! client command)))
 
 ;------------------------------------------------------------------------------ Layer 1
 

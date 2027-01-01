@@ -19,6 +19,7 @@
   (:require
    [ai.miniforge.agent.artifact-session.cli-config :as cli-config]
    [ai.miniforge.agent.prompts :as prompts]
+   [clojure.edn :as edn]
    [clojure.java.io :as io]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
@@ -56,6 +57,15 @@
   "A task's `:task/exclusive-files` vector in the example plan text; group 1
    holds its entries."
   #"(?s):task/exclusive-files \[(.*?)\]")
+
+(def ^{:stratum 0} uuid-literal
+  "A `#uuid` tagged literal in prompt text, whether bare or inside an
+   escaped string; group 1 holds the text the reader parses as a UUID."
+  #"#uuid \\?\"([^\"\\]*)\\?\"")
+
+(def ^{:stratum 0} clojure-fence
+  "A fenced Clojure block in prompt text; group 1 holds its body."
+  #"(?s)```clojure\n(.*?)\n```")
 
 (def ^{:stratum 0} ex-info-form
   "The throw form the exceptions-as-data policy rule tells an agent not to
@@ -265,6 +275,20 @@
   (testing "given the planner prompt → it does not limit a task to one dependency"
     (is (nil? (re-find single-parent-rule
                        (:prompt/system (prompts/load-prompt-data :planner)))))))
+
+(deftest ^{:stratum 1} test-planner-prompt-ids-are-valid-uuids
+  (let [prompt-data (prompts/load-prompt-data :planner)
+        example     (re-find example-plan-section (:prompt/system prompt-data))]
+    (testing "given a #uuid literal in the planner prompt → it reads as a UUID"
+      (let [literals (mapcat #(map second (re-seq uuid-literal %)) (filter string? (vals prompt-data)))]
+        (is (seq literals) "the planner prompt has #uuid literals")
+        (doseq [text literals]
+          (is (parse-uuid text) text))))
+    (testing "given the example plan → it reads as EDN, with a different UUID for each task"
+      (let [plan (edn/read-string (second (re-find clojure-fence example)))
+            ids  (map :task/id (:plan/tasks plan))]
+        (is (every? uuid? (cons (:plan/id plan) ids)))
+        (is (apply distinct? ids))))))
 
 (deftest ^{:stratum 1} test-prompts-defer-error-handling-to-the-policy-rules
   (testing "given the implementer and reviewer prompts → no text prescribes ex-info, which the exceptions-as-data policy rule forbids"

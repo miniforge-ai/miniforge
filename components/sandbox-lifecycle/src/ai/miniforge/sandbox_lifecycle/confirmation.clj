@@ -37,16 +37,16 @@
              (bytes? (:body entry)) (<= (alength ^bytes (:body entry)) limit))
     (page/decode scope after (:body entry))))
 
-;------------------------------------------------------------------------------ Layer 1
-
-(defn- ^{:stratum 1} complete [{:keys [items token]}]
-  (when (= create-length (count items) (count (into #{} (map #(get % "eventId")) items)))
+(defn- ^{:stratum 0} complete [length {:keys [items token]}]
+  (when (= length (count items) (count (into #{} (map #(get % "eventId")) items)))
     {"events" items "nextCursor" token}))
 
-(defn- ^{:stratum 1} advance [scope limit {:keys [items token seen]} entry]
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} advance [scope limit length {:keys [items token seen]} entry]
   (let [after (count items)
         {:strs [events nextCursor]} (frame scope limit after token entry)]
-    (if (and (seq events) (<= (+ after (count events)) create-length)
+    (if (and (seq events) (<= (+ after (count events)) length)
              (not (contains? seen nextCursor)))
       {:items (into items events) :token nextCursor :seen (conj seen nextCursor)}
       (reduced nil))))
@@ -73,8 +73,10 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} history [scope limit data]
-  (let [pages (if (bytes? data) [{:cursor nil :body data}] data)
-        initial {:items [] :token nil :seen #{}}]
-    (when (and (vector? pages) (<= 1 (count pages) create-length))
-      (complete (reduce (partial advance scope limit) initial pages)))))
+(defn ^{:stratum 2} history
+  ([scope limit data] (history scope limit data create-length))
+  ([scope limit data length]
+   (let [pages (if (bytes? data) [{:cursor nil :body data}] data)
+         initial {:items [] :token nil :seen #{}}]
+     (when (and (vector? pages) (<= 1 (count pages) length))
+       (complete length (reduce (partial advance scope limit length) initial pages))))))

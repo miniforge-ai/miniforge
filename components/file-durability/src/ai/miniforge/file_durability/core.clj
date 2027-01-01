@@ -36,6 +36,9 @@
 (defn ^{:stratum 0} resolve-protected-directory [file]
   (boundary/call-with-exception-handling :resolve-directory file (partial directory/existing! file) identity))
 
+(defn ^{:stratum 0} private-directory! [file principal]
+  (boundary/call-with-exception-handling :resolve-directory file (partial directory/private-for! file principal) identity))
+
 (defn ^{:stratum 0} filesystem-profile [file]
   (boundary/call-with-exception-handling :filesystem-profile file (partial directory-policy/filesystem-profile file) identity))
 

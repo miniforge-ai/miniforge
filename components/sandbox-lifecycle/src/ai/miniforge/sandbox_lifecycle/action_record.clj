@@ -106,7 +106,7 @@
                (= key (index/lookup! db config journal (second key) op key)) (held? config))
       (journal/publish! journal id item now))))
 
-(defn ^{:stratum 1} readable! [{:keys [directory expected actor read!] :as config} journal op]
+(defn ^{:stratum 1} authorized! [{:keys [directory expected actor read!] :as config} journal op]
   (try+
     (let [who (actor-id actor)
           db (ledger/pin-store (ledger/file-ledger directory) expected)
@@ -118,7 +118,10 @@
                     (not= who (:identity item)) :not-found
                     (not (held? config)) :unavailable
                     :else (decision actor read! item))]
-      (if (held? config) visible :unavailable))
+      (cond
+        (not (held? config)) :unavailable
+        (= op visible) item
+        :else visible))
     (catch java.io.IOException _ :unavailable)))
 
 (defn- ^{:stratum 1} recorded! [{:keys [directory expected actor] :as config} journal op]

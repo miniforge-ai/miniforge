@@ -21,6 +21,7 @@
    [ai.miniforge.sandbox-http.capabilities :as capabilities]
    [ai.miniforge.sandbox-http.handler :as handler]
    [ai.miniforge.sandbox-http.local-routes :as routes]
+   [ai.miniforge.sandbox.action-result-checks :as results]
    [ai.miniforge.sandbox.service-fixtures :as fx]
    [ai.miniforge.sandbox.worker-fixtures :as w]
    [cheshire.core :as json]
@@ -119,7 +120,7 @@
     (is (= {:outcome :refused} (call!)))
     (reset! live before)))
 
-(defn- ^{:stratum 0} recover! [settings live id reset clone]
+(defn- ^{:stratum 0} recover! [service settings live id reset clone]
   (let [call! #(client/invoke! settings %)
         send! (:send! settings)
         lose! (fn [req] (let [reply (send! req)] (when-not (= 202 (:status reply)) reply)))
@@ -139,6 +140,8 @@
         (is (= :read (:outcome page)))
         (is (= (str id) (get-in page [:value "events" 0 field])))
         (is (= 1 (count (get-in page [:value "events"]))))))
+    (swap! live update-in [:rows 0 :revision] dec)
+    (doseq [reply [a b]] (results/finish! service live reply call! settings))
     (swap! live assoc-in [:actions :read!] (constantly :deny))
     (doseq [[request reply] [[clone b] [reset a]]]
       (let [op (some-> (get-in reply [:value "operationId"]) parse-uuid)]
@@ -166,7 +169,7 @@
                     :policy-project (get-in context [:targets :project])
                     :actions (assoc (select-keys db [:expected :directory]) :custody (:custody journal)
                                     :plan-digest fx/digest :approve! (constantly :allow) :read! (constantly :allow))})
-        service {:fence fence :target target :owner owner :clock (:clock ports) :epoch "private" :policy-revision 1
+        service {:fence fence :receipt-registry {:fence fence} :target target :owner owner :clock (:clock ports) :epoch "private" :policy-revision 1
                  :resolve! (fn [_] @live) :db ports :journal journal}
         key-path (.toPath (File. (.getParentFile (File. dir)) "operator.key"))
         path (Files/createFile key-path (into-array FileAttribute
@@ -178,7 +181,7 @@
         (trace! settings live id)
         (lost! settings live fence id (observation (str id) 1))
         (reject! settings live fence (ask :reset id))
-        (recover! settings live id (ask :reset id) (ask :clone id)))
+        (recover! service settings live id (ask :reset id) (ask :clone id)))
       (finally (.unlock fence)))))
 
 ;------------------------------------------------------------------------------ Layer 2
