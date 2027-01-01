@@ -19,6 +19,7 @@
   (:require
    [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.execution-grant.interface :as grant]
+   [ai.miniforge.ledger-store.interface.protocol :as store]
    [ai.miniforge.runtime-signing.interface :as signing]
    [ai.miniforge.sandbox-admission.fixtures :as fx]
    [ai.miniforge.sandbox-admission.interface.window :as window]
@@ -168,6 +169,69 @@
        (dotimes [_ 2] (is (window/acknowledge! buffer (window/pending buffer))))
        (is (= :environment/cancel (:receipt/operation (window/pending buffer))))
        (is (not (within-window? target)))))))
+
+(deftest ^{:stratum 1} confirm-before-removing-the-oldest
+  (exercise!
+   (fn [ports {:keys [lease] :as target} prior _]
+     (let [buffer (:receipts ports)
+           {:keys [within-window? withdraw!]} (window/arm (assoc ports :receipt-limit 2) target prior)
+           original (window/pending buffer)
+           fence (java.util.concurrent.locks.ReentrantLock.)
+           custody (signing/memory-custody)
+           publish! (fn [db] (window/publish! (merge {:fence fence :custody custody} db) buffer fx/actor lease))]
+       (is (uuid? (:receipt/id original)))
+       (fx/with-replacement
+         (fn [db replaced]
+           (.lock fence)
+           (try (is (= :pending (publish! db))) (finally (.unlock fence)))
+           (is (= :pending (window/publish! (assoc db :fence fence :custody custody) buffer (random-uuid) lease)))
+           (is (= :pending (window/publish! (assoc db :fence fence :custody custody) buffer fx/actor (update lease :lease/generation inc))))
+           (is (= :pending (publish! replaced)))
+           (is (empty? (store/entries (:ledger db))))
+           (is (= :pending (publish! (fx/unconfirmed db))))
+           (is (= original (window/pending buffer)))
+           (is (= 1 (count (store/entries (:ledger db)))))
+           (is (= :pending (publish! (assoc db :custody (signing/memory-custody)))))
+           (is (= original (window/pending buffer)))
+           (is (= :published (publish! db)))
+           (is (= :idle (publish! db)))
+           (is (true? (within-window? target)))
+           (is (= :published (publish! db)))
+           (is (= :applied (:execution (withdraw! target :release))))
+           (is (= :environment/cancel (:receipt/operation (window/pending buffer))))
+           (is (= :published (publish! db)))
+           (is (= :idle (publish! db)))
+           (is (= 3 (count (store/entries (:ledger db)))))))))))
+
+(deftest ^{:stratum 1} retain-on-contention-corruption-and-interruption
+  (exercise!
+   (fn [ports {:keys [lease] :as target} prior _]
+     (let [buffer (:receipts ports)
+           arm (window/arm ports target prior)
+           original (window/pending buffer)
+           concurrent! (fn [db key row]
+                         (is (true? ((:within-window? arm) target)))
+                         (store/confirm-entry! db key row))
+           fail! (fn [& _] (throw (ex-info "publication" {} (InterruptedException.))))]
+       (fx/with-store
+         (fn [open]
+           (let [db (assoc (open) :fence (java.util.concurrent.locks.ReentrantLock.) :custody (signing/memory-custody))
+                 publish! #(window/publish! % buffer fx/actor lease)
+                 interrupted (fx/instrument db store/write-entry! fail!)
+                 changed (fx/instrument (assoc db :read! (fn [ledger key]
+                                                           (assoc-in (store/read-entry ledger key)
+                                                                     [:ledger/entry :receipt :receipt/outcome] :outcome/failed)))
+                                        store/write-entry! store/confirm-entry!)]
+             (let [outcome (publish! interrupted)
+                   interrupted? (Thread/interrupted)]
+               (is (= :pending outcome))
+               (is interrupted?))
+             (is (= :pending (publish! changed)))
+             (is (= original (window/pending buffer)))
+             (is (= :published (publish! (fx/instrument db store/write-entry! concurrent!))))
+             (is (not= original (window/pending buffer)))
+             (is (= :published (publish! db)))
+             (is (= :idle (publish! db))))))))))
 
 (deftest ^{:stratum 1} confirm-the-current-lease-once-per-call
   (exercise!
