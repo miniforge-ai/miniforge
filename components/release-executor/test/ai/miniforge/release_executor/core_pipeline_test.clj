@@ -469,8 +469,11 @@
 ;; ============================================================================
 (deftest ^{:stratum 0} pr-doc-filename-test
   (testing "generates date-prefixed slugified filename"
-    (let [filename (#'sut/pr-doc-filename "feat: add auth middleware")]
-      (is (str/starts-with? filename "2026-"))
+    (let [before (java.time.LocalDate/now)
+          filename (#'sut/pr-doc-filename "feat: add auth middleware")
+          after (java.time.LocalDate/now)]
+      ;; The date can change between sampling the clock and generating the name.
+      (is (some #(= filename (str % "-feat-add-auth-middleware.md")) [before after]))
       (is (str/ends-with? filename ".md"))
       (is (str/includes? filename "feat-add-auth-middleware"))))
 
