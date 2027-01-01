@@ -21,7 +21,10 @@ concurrent worker's live configuration.
 ## Changes in Detail
 
 Require a dedicated mode 0700 runtime directory with trusted ownership
-and protected ancestry. Create a fresh mode 0600 file per invocation.
+and protected ancestry. Use the process owner from the trusted OS
+probe with a protected temporary root. Require every ancestor to be
+owned by this principal or UID zero. Reject links and check macOS
+ACLs before staging. Create a fresh mode 0600 file per invocation.
 Only consider regular files whose exact reserved name includes the
 owning worker PID and a UUID. Reap them when the PID is absent.
 PID reuse defers removal until the next sweep after that worker exits.

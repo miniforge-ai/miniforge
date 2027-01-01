@@ -22,6 +22,7 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.file-durability.interface :as durability]
    [ai.miniforge.resource-cleanup.interface :as cleanup]
+   [ai.miniforge.runtime-signing.interface :as signing]
    [slingshot.slingshot :refer [try+]])
   (:import
    (java.io IOException)
@@ -32,11 +33,8 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} private? [^Path directory]
-  (and (instance? Path directory) (.isAbsolute directory)
-       (= directory (durability/resolve-protected-directory (.toFile directory)))
-       (= :posix (durability/filesystem-profile (.toFile directory)))
-       (= (PosixFilePermissions/fromString "rwx------")
-          (Files/getPosixFilePermissions directory (into-array LinkOption [LinkOption/NOFOLLOW_LINKS])))))
+  (and (instance? Path directory)
+       (= directory (durability/private-directory! (.toFile directory) (signing/process-owner)))))
 
 (defn- ^{:stratum 0} orphan? [^Path file]
   (let [[_ worker suffix] (re-matches #"mfs-transport-([1-9][0-9]{0,9})-([a-f0-9-]{36})\.json" (str (.getFileName file)))]

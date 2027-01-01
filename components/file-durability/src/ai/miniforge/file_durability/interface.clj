@@ -69,6 +69,15 @@
     (core/resolve-protected-directory directory)
     (boundary/invalid-input :resolve-directory)))
 
+(defn ^{:stratum 0} private-directory!
+  "Check an existing absolute POSIX directory against a trusted OS principal.
+   Require a private leaf and protected ancestry without links. Check macOS
+   ACLs along the path. Return the Path or an anomaly. Do not create or chmod."
+  [directory principal]
+  (if (and (m/validate spec/DirectoryFile directory) (instance? java.nio.file.attribute.UserPrincipal principal))
+    (core/private-directory! directory principal)
+    (boundary/invalid-input :resolve-directory)))
+
 (defn ^{:stratum 0} filesystem-profile
   "Return :posix, :native-defaults, or anomaly; native defaults are not protection proof."
   [file]

@@ -20,6 +20,7 @@
    [ai.miniforge.agent-environment-kubernetes.boundary.staging :as staging]
    [ai.miniforge.agent-environment-kubernetes.cluster :as cluster]
    [ai.miniforge.resource-cleanup.interface :as cleanup]
+   [ai.miniforge.runtime-signing.interface :as signing]
    [clojure.test :refer [deftest is]]
    [slingshot.slingshot :refer [try+]])
   (:import (java.nio.file Files LinkOption)
@@ -83,5 +84,16 @@
            result (try+ (staging/invoke! root body fail!) (catch java.io.IOException e e))]
        (is (identical? failure result))
        (is (= 1 (count (.getSuppressed failure))))))))
+
+(deftest ^{:stratum 1} require-the-os-owner-even-with-an-overridden-user-name
+  (exercise!
+   (fn [root _]
+     (let [prior (System/getProperty "user.name")]
+       (try+
+         (System/setProperty "user.name" "different-local-account")
+         (is (= root (staging/prepare! root)))
+         (finally (if prior (System/setProperty "user.name" prior) (System/clearProperty "user.name"))))
+       (with-redefs [signing/process-owner (constantly nil)]
+         (is (nil? (staging/prepare! root))))))))
 
 (comment (remove-only-orphans))

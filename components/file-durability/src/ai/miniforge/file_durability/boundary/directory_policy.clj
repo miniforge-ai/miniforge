@@ -58,6 +58,14 @@
       (boundary/refuse-directory! path))
     path))
 
+(defn ^{:stratum 2} check-owner! [path principal leaf?]
+  (let [{:keys [owner mode uid isDirectory] :as attrs} (fs/read-attributes path "unix:*" {:nofollow-links true})
+        owned? (= principal owner)
+        trusted? (and (or owned? (zero? uid)) (or (not (writable-by-others? attrs)) (bit-test mode sticky-bit)))
+        safe? (if leaf? (and owned? (= 0700 (bit-and mode 0777))) trusted?)]
+    (when-not (and isDirectory safe?) (boundary/refuse-directory! path))
+    path))
+
 (defn ^{:stratum 2} check-link! [path]
   (let [attributes (fs/read-attributes path "posix:*" {:nofollow-links true})]
     (when-not (trusted-owner? (:owner attributes)) (boundary/refuse-directory! path))
