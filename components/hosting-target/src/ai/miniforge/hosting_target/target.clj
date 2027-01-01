@@ -29,9 +29,10 @@
   (anomaly/anomaly :invalid-input (msg/t message params) params))
 
 (defn- ^{:stratum 0} described
-  "Malli's `problems`, as text a person can read."
+  "Malli's `problems`, as text a person can read, with each key in full."
   [problems]
-  (pr-str (me/humanize problems)))
+  (binding [*print-namespace-maps* false]
+    (pr-str (me/humanize problems))))
 
 (defn ^{:stratum 0} class-name
   "The name of `thrown`'s class. Its text can quote a secret."
@@ -58,17 +59,24 @@
 (defn- ^{:stratum 1} opened
   "`adapter` with the function it names as `:adapter/open`, or an anomaly.
    The function is the target owner's, so it is found only when a file
-   names it. A name that holds anything else is refused before any check."
+   names it. A name that holds anything else is refused before any check,
+   and so are settings that do not match the Malli schema that the function
+   may have as its `:adapter/settings-schema`, in its metadata. A function
+   with a schema gets an empty map when the file gives no settings."
   [{adapter-name :adapter/name :as adapter}]
   ;; Plain try (dewey 211, exemption 1): this component has no slingshot
   ;; dependency, and the catch wants the Throwable, which try+ unwraps
   ;; for an ex-info.
   (try
-    (let [open (requiring-resolve adapter-name)]
+    (let [open (requiring-resolve adapter-name)
+          schema (some-> open meta :adapter/settings-schema)
+          given (cond->> adapter schema (merge {:adapter/settings {}}))
+          problems (some-> schema (m/explain (:adapter/settings given)))]
       (cond
         (nil? open) (refused :target/no-adapter {:adapter adapter-name})
-        (fn? @open) (assoc adapter :adapter/open open)
-        :else (refused :target/not-a-function {:adapter adapter-name})))
+        (not (fn? @open)) (refused :target/not-a-function {:adapter adapter-name})
+        problems (refused :target/settings-invalid {:adapter adapter-name :problems (described problems)})
+        :else (assoc given :adapter/open open)))
     (catch Exception e
       (refused :target/not-loaded {:adapter adapter-name :type (class-name e)}))))
 
@@ -86,3 +94,6 @@
       (let [adapters (update-vals (:target/adapters config) opened)]
         (or (first (filter anomaly/anomaly? (vals adapters)))
             {:target/config config :target/adapters adapters})))))
+
+;------------------------------------------------------------------------------ Rich Comment
+(comment (read-target "resources/qualification/hosting-targets/local.edn"))

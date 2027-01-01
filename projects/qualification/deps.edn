@@ -25,6 +25,8 @@
         ai.miniforge/policy-clause {:local/root "../../components/policy-clause"}
         ai.miniforge/qualification {:local/root "../../components/qualification"}
         ai.miniforge/redaction {:local/root "../../components/redaction"}
+        ai.miniforge/registry-admission {:local/root "../../components/registry-admission"}
+        ai.miniforge/registry-gateway {:local/root "../../components/registry-gateway"}
         ai.miniforge/registry-scope {:local/root "../../components/registry-scope"}
         ai.miniforge/resource-cleanup {:local/root "../../components/resource-cleanup"}
         ai.miniforge/runtime-signing {:local/root "../../components/runtime-signing"}

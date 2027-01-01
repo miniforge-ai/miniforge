@@ -3,8 +3,9 @@
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.hosting-target.registry-limits
   "How long the client of an image registry waits, and how much it takes,
-   from config/hosting-target/registry.edn. Every key is required: the file
-   is the only place a limit is set."
+   and how long the gateways under test wait, from
+   config/hosting-target/registry.edn. Every key is required: the file is
+   the only place a limit is set."
   (:require
    [clojure.edn :as edn]
    [clojure.java.io :as io]
@@ -16,7 +17,8 @@
   "Each limit is a positive whole number."
   [:map
    [:registry-client/deadline-ms pos-int?]
-   [:registry-client/answer-bytes pos-int?]])
+   [:registry-client/answer-bytes pos-int?]
+   [:registry/answer-timeout-ms pos-int?]])
 
 ;------------------------------------------------------------------------------ Layer 1
 

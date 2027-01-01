@@ -33,6 +33,17 @@
            (sut/run [[:a (fn [target] (assert (nil? target)))] [:b (constantly [true {}])]]
                     (constantly {}))))))
 
+(deftest ^{:stratum 0} an-interrupt-ends-the-run-test
+  (doseq [[given thrown] [["an interrupt" (InterruptedException.)]
+                          ["an exception that an interrupt caused" (ex-info "stopped" {} (InterruptedException.))]]]
+    (testing (str "given a check that throws " given " → it is thrown on, the thread stays interrupted, and no later check runs")
+      (let [later (atom 0)
+            checks [[:a (fn [_] (throw thrown))] [:b (fn [_] (swap! later inc) [true {}])]]
+            ended (try (sut/run checks (constantly {})) (catch InterruptedException _ :interrupted))
+            ;; Read before `is`, which can clear the flag.
+            interrupted? (Thread/interrupted)]
+        (is (= [:interrupted true 0] [ended interrupted? @later]))))))
+
 (deftest ^{:stratum 0} a-target-that-cannot-be-made-fails-every-check-test
   (testing "given a target maker that throws → each check is failed, none is skipped"
     (is (= [[:a :check/failed] [:b :check/failed]]

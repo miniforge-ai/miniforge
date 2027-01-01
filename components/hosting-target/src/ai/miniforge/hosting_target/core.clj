@@ -48,3 +48,6 @@
         (let [result (run-gate! target directory opts command)]
           (run! println (qualification/summary-lines result))
           (qualification/exit-code result))))))
+
+;------------------------------------------------------------------------------ Rich Comment
+(comment (qualify! ["resources/qualification/hosting-targets/local.edn"] {:out-dir "/tmp/hosting-target"}))

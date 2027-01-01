@@ -9,6 +9,7 @@
    [ai.miniforge.hosting-target.messages :as msg]
    [ai.miniforge.hosting-target.needs :as needs]
    [ai.miniforge.hosting-target.target :as target]
+   [ai.miniforge.resource-cleanup.interface :as resource-cleanup]
    [babashka.fs :as fs]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -39,11 +40,28 @@
     (for [check checks]
       {:check/id check :check/outcome :check/failed :check/detail detail})))
 
+(defn- ^{:stratum 0} attempt
+  "`[value nil]` when `f` returns, or `[nil thrown]` when it throws what a
+   report can hold: an Exception, or a failed assertion, which is not one.
+   An interrupt or any other Error is thrown on, also out of what it
+   caused, or out of what kept it as suppressed."
+  [f]
+  ;; Plain try (dewey 211, exemption 1): this component has no slingshot
+  ;; dependency, and the report wants the Throwable, which try+ unwraps
+  ;; for an ex-info.
+  (try
+    [(f) nil]
+    (catch Throwable thrown
+      (let [fatal? #(or (instance? InterruptedException %) (and (instance? Error %) (not (instance? AssertionError %))))]
+        (if-let [fatal (some (partial resource-cleanup/find-cause fatal?) (cons thrown (.getSuppressed thrown)))]
+          (resource-cleanup/propagate! fatal)
+          [nil thrown])))))
+
 (defn- ^{:stratum 0} observed
   "What the report records beside a check: the adapter, whose it is, and
    what the check saw."
   [{adapter :adapter/name} detail]
-  (let [owner (if (= local/adapters-namespace (namespace adapter)) :owner/miniforge :owner/target)]
+  (let [owner (if (contains? local/adapters-namespaces (namespace adapter)) :owner/miniforge :owner/target)]
     {:adapter/name adapter :adapter/owner owner :check/detail detail}))
 
 (defn- ^{:stratum 0} unrun
@@ -67,16 +85,19 @@
 
 (defn- ^{:stratum 1} outcomes
   "What `need`'s fixture found of `adapter`, opened in a directory of its
-   own, one result per check. Every check fails when the adapter does not
-   open, as when it fails an assertion, which is not an Exception."
+   own, one result per check. Its `:close!`, when it has one, is called
+   after them. Every check fails when the adapter does not open, the
+   fixture throws or the adapter does not close, and names the first."
   [{:need/keys [run checks] :as need} {:adapter/keys [open settings]} directory]
-  ;; Plain try (dewey 211, exemption 1): this component has no slingshot
-  ;; dependency, and the catch wants the Throwable, which try+ unwraps
-  ;; for an ex-info.
-  (try
-    (run (open settings (own-directory directory need)))
-    (catch Exception e (failed-checks checks e))
-    (catch AssertionError e (failed-checks checks e))))
+  (let [[{:keys [close!] :as opened} unopened] (attempt #(open settings (own-directory directory need)))
+        [ran closed] (repeatedly #(volatile! nil))]
+    (when-not unopened
+      (resource-cleanup/finish! #(vreset! ran (attempt (partial run opened)))
+                                #(vreset! closed (attempt (or close! (constantly nil))))))
+    (let [[found unfinished] @ran
+          [_ unclosed] @closed
+          thrown (or unopened unfinished unclosed)]
+      (if thrown (failed-checks checks thrown) found))))
 
 (defn- ^{:stratum 1} criterion-result
   "The criterion result for `found`, one of `need`'s fixture results of
@@ -95,3 +116,6 @@
   (if-let [adapter (get adapters (:need/id need))]
     (map (partial criterion-result need adapter) (outcomes need adapter directory))
     (unrun need)))
+
+;------------------------------------------------------------------------------ Rich Comment
+(comment (gate {:target/config {:target/id :target/local}}))

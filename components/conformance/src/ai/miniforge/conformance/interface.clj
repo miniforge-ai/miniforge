@@ -19,7 +19,8 @@
   "Run `checks`, `[id check]` pairs in order, each on a fresh target from
    `make-target`. A check takes the target and returns `[passed? detail]`,
    or nil when the target lacks what it needs. One that throws, in making
-   its target or after, is failed, and the rest still run."
+   its target or after, is failed, and the rest still run. An interrupt
+   ends the run: it is thrown on, and the thread stays interrupted."
   [checks make-target]
   (core/run checks make-target))
 

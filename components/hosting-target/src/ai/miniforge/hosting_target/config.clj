@@ -2,7 +2,7 @@
 ;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.hosting-target.config
-  "EDN configuration that names a cluster to qualify."
+  "The shapes of the settings that miniforge's own adapters take."
   (:require [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -17,6 +17,11 @@
    [:map {:closed true}
     [:receiver/host NonBlank]
     [:receiver/port [:int {:min 1 :max 65535}]]]])
+
+(def ^{:stratum 1} Registry
+  [:map {:closed true}
+   [:registry/url NonBlank]
+   [:registry/login-file {:optional true} NonBlank]])
 
 ;; A principal the owner does not trust: credentials only, so its calls
 ;; still go to the server the provider's settings pin.

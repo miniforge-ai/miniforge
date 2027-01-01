@@ -32,6 +32,11 @@
   (let [use! (constantly registry-scope/access-granted)]
     {:registry (registry-scope/memory-registry) :push! use! :pull use!}))
 
+(defn ^{:stratum 0 :adapter/settings-schema [:map {:closed true} [:owner/file {:optional true} :string]]} strict
+  "An adapter that says which settings it takes."
+  [_settings _directory]
+  {})
+
 (defn ^{:stratum 0} unasserted
   "An adapter whose pre-condition fails when it has no settings."
   [settings _directory]

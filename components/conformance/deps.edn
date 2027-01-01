@@ -1,4 +1,4 @@
 {:paths ["src"]
- :deps {}
+ :deps {ai.miniforge/resource-cleanup {:local/root "../resource-cleanup"}}
  :aliases {:test {:extra-paths ["test"]
                   :extra-deps {}}}}

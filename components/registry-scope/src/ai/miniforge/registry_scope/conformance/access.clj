@@ -7,6 +7,7 @@
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.registry-scope.interface.protocol :as protocol]
+   [ai.miniforge.registry-scope.schema :as schema]
    [clojure.string :as str])
   (:import
    [java.time Instant]))
@@ -44,12 +45,13 @@
 (defn ^{:stratum 0} unowned
   "Repositories just outside `credential`'s prefix, which no run owns: one
    whose name begins with the prefix's text, the tenant's own level, and
-   the registry's top level."
+   the registry's top level. Each holds an id of the run or its tenant, so
+   an image that the registry already has is at none of them."
   [{:credential/keys [prefix]}]
   (let [parts (str/split prefix #"/")]
     (mapv #(str/join "/" %) [(conj (pop parts) (str (peek parts) "0") "app")
                              (conj (pop parts) "app")
-                             [(first parts) "app"]])))
+                             [(first parts) (peek parts)]])))
 
 (def ^{:private true :stratum 0} near-end
   "How far from its end a secret is altered: base64 text can decode to the
@@ -65,6 +67,21 @@
   "Whether `credential` ends no later than `scope` asked."
   [credential scope]
   (not (.isAfter ^Instant (:credential/expires-at credential) (:scope/expires-at scope))))
+
+(defn ^{:stratum 0} host
+  "The host that `registry` gives. It may ask the registry, so a check
+   calls this once, before the lifetime of any credential starts."
+  [registry]
+  (:registry/host (protocol/probe registry)))
+
+(defn ^{:stratum 0} run-prefix?
+  "Whether `credential`'s prefix is that of the run `scope` names on `host`."
+  [host credential scope]
+  (= (:credential/prefix credential) (schema/run-prefix host scope)))
+
+(def ^{:stratum 0} not-the-runs
+  "What a check finds when `issued` gives it no credentials to push with."
+  [false {:run-prefix? false}])
 
 (defn ^{:stratum 0} revocation-status
   "What revoking `credential` answered, or `:revocation/unknown` for an
@@ -89,6 +106,15 @@
            :scope/run-id (random-uuid)
            :scope/expires-at (.plusSeconds (Instant/now) lifetime-seconds)}
           given)))
+
+(defn ^{:stratum 1} issued
+  "The credentials that `registry` gives for `scopes`, in order. Nil when
+   one is not for its own run on `host`: what it pushes could replace an
+   image that the registry held before the checks."
+  [registry host scopes]
+  (let [credentials (mapv (partial protocol/issue! registry) scopes)]
+    (when (every? true? (map (partial run-prefix? host) credentials scopes))
+      credentials)))
 
 (defn ^{:stratum 1} false-credentials
   "Credentials the registry did not give: `credential` with another secret,
