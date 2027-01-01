@@ -10,6 +10,8 @@
             [ai.miniforge.phase-opsv.boundary.kubernetes-effect-http :as http]
             [ai.miniforge.phase-opsv.boundary.kubernetes-load-provider :as provider]
             [ai.miniforge.phase-opsv.boundary.kubernetes-load-start-provider :as release]
+            [ai.miniforge.phase-opsv.boundary.kubernetes-replica-provider :as replica]
+            [ai.miniforge.phase-opsv.kubernetes-forward-execution-wire-fixtures :as wire]
             [ai.miniforge.phase-opsv.interface :as phase]
             [ai.miniforge.phase-opsv.kubernetes-permit-release-fixtures :as permit]
             [ai.miniforge.phase-opsv.kubernetes-forward-execution-fixtures :as forward]
@@ -63,6 +65,9 @@
 
 (def ^{:stratum 0 :private true} replica-launch
   [phase/execute-kubernetes-replica-trial! trial/mutations [:request :effect/id] :replicas/submission-refused])
+
+(def ^{:stratum 0 :private true} gate-launch
+  [phase/execute-kubernetes-load-start! start/mutations [:request :effect/id] :load/start-submission-refused])
 
 (defn- ^{:stratum 0} confirmed! [[execute! mutations path] interruption fixture]
   (let [[suppressed current] (permit/submitted! execute! mutations (get-in fixture path) interruption fixture)]
@@ -166,6 +171,19 @@
 (defn- ^{:stratum 1} check-rejection! [execute writes reason fixture]
   (check-record! [:proposed :failed] reason fixture (attempt-record! writes 0 (execute fixture))))
 
+(defn- ^{:stratum 1} fatal-preflight! [[execute! mutations path] reason fixture]
+  (let [fatal (AssertionError.)
+        fail! (fn [& _] (throw fatal))
+        [[error interrupted?] calls] (with-redefs [provider/prepare-handoff fail!
+                                                   release/prepare-handoff fail!
+                                                   replica/prepare-handoff fail!]
+                                       (wire/with-response execute! fixture nil (constantly nil) permit/capture!))
+        record (effect/read-record (get-in fixture [:host/runtime :effects-directory]) (get-in fixture path))]
+    (is (identical? fatal error))
+    (is (false? interrupted?))
+    (is (empty? (mutations calls)))
+    (check-record! [:proposed :failed] reason fixture record)))
+
 (defn- ^{:stratum 1} interrupted! [stage states posts fixture]
   (let [[attempt restored?] (capture-stage! stage fixture)
         reason (when (= :admission stage) :load/preflight-interrupted)]
@@ -193,8 +211,14 @@
 (deftest ^{:stratum 2} test-permit-errors-preserve-only-confirmed-settlement
   (doseq [refusal [nil :return :throw]]
     (trial/with-executable (partial settlement! replica-launch :first refusal))
+    (start/with-startable (partial settlement! gate-launch :prepare refusal))
     (doseq [stage [:first :prepare :before :nil-start :submitted]]
       (creation/with-creatable (partial settlement! pod-launch stage refusal)))))
+
+(deftest ^{:stratum 2} fatal-preflight-settles-before-rethrowing-without-entering-dispatch
+  (trial/with-executable (partial fatal-preflight! replica-launch :replicas/preflight-unavailable))
+  (creation/with-creatable (partial fatal-preflight! pod-launch :load/preflight-unavailable))
+  (start/with-startable (partial fatal-preflight! gate-launch :load/preflight-unavailable)))
 
 (deftest ^{:stratum 2} test-returned-revocation-failure-survives-fatal-release-without-provider-data
   (doseq [mode [:return :retry-throw :retry-return :retry-success]

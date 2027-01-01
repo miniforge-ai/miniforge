@@ -28,21 +28,32 @@ After request preparation, the same final check as Pod creation
 refuses an expired or revoked grant or a stopped run before launch.
 This forward check does not relax independent recovery admission.
 
+Share provider preflight handling across replica trials, Pod creation and
+gate release. A fatal error before dispatch is a confirmed non-submission.
+Record failure, audit it and revoke the grant before rethrowing the original
+error. Keep transport start outside that catch: a throwing start cannot
+prove that no request was sent.
+
 ## Testing plan
 
 Exercise the existing grant, identity, and provider refusal cases.
 Verify that a stop during observation reports the effect unsettled
 until receipt handling and durable settlement complete.
+Inject fatal preflight failures in all three forward operations. Check
+the stored reason, exact audit sequence, grant revocation, original error
+and zero writes. Test failed HTTP preparation for gate release with
+successful, refused and throwing final writes.
 
 ## Deployment plan
 
-Base: `feat/opsv-native-load-creation-handoff` until #3072 merges.
-Retarget to `main` with a child-only diff and re-run all gates. This
-does not enable live experiments or durable full-stop and restart.
+Target `main` after #3806. Verify the child-only diff and rerun all
+gates on the retargeted head. This does not enable live experiments
+or durable full-stop and restart.
 
 ## Related issues and PRs
 
-This depends on [#3072: inert load creation handoff](https://github.com/miniforge-ai/miniforge/pull/3072).
+This depends on [#3806: inert load creation handoff](https://github.com/miniforge-ai/miniforge/pull/3806),
+which replaces #3072.
 
 ## Checklist
 
