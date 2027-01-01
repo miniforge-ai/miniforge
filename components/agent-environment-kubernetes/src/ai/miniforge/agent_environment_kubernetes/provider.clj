@@ -329,7 +329,7 @@
         environment-uid (when uid (handle/environment-uid cluster-uid uid))
         pending (when placed (workload/start! settings run isolation placed request clock))
         first-step (step/named :step/namespace (namespace-outcome created uid))]
-    (if refused?
+    (if (or refused? (and (::acquisition provider) (cluster/unsent? created)))
       (doto (delay protocol/not-submitted) force)
       (delay
         (let [pod (when pending @pending)]

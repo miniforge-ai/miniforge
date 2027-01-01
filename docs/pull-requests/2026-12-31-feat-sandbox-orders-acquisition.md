@@ -72,7 +72,10 @@ and a pinned lease store. Use a protected temporary directory and
 a dedicated context with HTTPS, explicit CA data and static credentials.
 Guarded acquisition rejects file tokens, plugins and disabled TLS checks.
 Verify the cluster UUID independently. Install a static identity and
-a private POSIX credentials directory with protected ancestry.
+a dedicated mode 0700 POSIX runtime directory with protected ancestry.
+Pass it as `:transport-directory`. Keep it separate from permanent
+credentials and local to a single host and PID namespace. Each worker
+reaps abandoned configurations before use.
 Each guarded call ignores kuberc preferences and removes its temporary
 copy of the approved configuration when the call ends.
 Provide the original acting context and a trusted review lookup.

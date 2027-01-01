@@ -81,7 +81,8 @@
 (defn ^{:stratum 0} guard-acquisition
   "Bind a Kubernetes provider to an approved kube-system UID and a
    final permission check for one acquisition. Use a protected installation
-   directory (absolute Path) and keep the authority lock through the call to start-provision!."
+   runtime directory (absolute Path) dedicated to this host and PID namespace.
+   Keep the authority lock through the call to start-provision!."
   [runtime cluster allowed? directory]
   (when (and (instance? ai.miniforge.agent_environment_kubernetes.provider.KubernetesProvider runtime)
              (not (contains? runtime ::provider/acquisition))

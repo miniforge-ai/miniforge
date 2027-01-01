@@ -74,11 +74,13 @@
 (defn ^{:stratum 2} acquire!
   "Trusted worker only. Reconcile prior dispatch first. Call outside the lock with a provider-free
    runtime, approved kube-system UUID in :cluster, approved policy, credential installation,
+   dedicated private runtime Path in :transport-directory,
    current! session lookup and read-only review! returning verified input and provider settings. Handle containment and access separately."
   [config id]
   (try+
     (let [{:keys [fence ports runtime current! review! authorized?]} (when (response/plain? config) config)
           ready? (and (uuid? id) (uuid? (:cluster config)) (instance? ReentrantLock fence) (not (.isHeldByCurrentThread ^ReentrantLock fence))
+                      (not= (:transport-directory config) (:credentials config))
                       (response/plain? runtime) (not (contains? runtime :provider))
                       (every? fn? [current! review! authorized? (:clock ports)]))
           pair (when ready?
@@ -91,7 +93,7 @@
                         (some-> (runtime/prepare! runtime-config basis) (assoc :basis basis)))))))
           provider (when pair
                      (kube/guard-acquisition (:provider pair) (:cluster config)
-                                             #(available? config id pair) (:credentials config)))
+                                             #(available? config id pair) (:transport-directory config)))
           bound (when provider
                   (acquisition/attach (assoc config :resolve! (:resolve! pair)) (assoc runtime :provider provider)))]
       (if (and bound (handoff/under-fence! fence #(available? config id pair))

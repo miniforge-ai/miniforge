@@ -79,6 +79,7 @@
                         :authorized? (constantly true))]
     (is (map? pin))
     [expected basis (assoc (dissoc expected :context) :review! (constantly review) :installation installation
+                           :transport-directory (Files/createTempDirectory (.getParent credentials) "transports-" (make-array FileAttribute 0))
                            :credentials credentials :current! (constantly fx/context)
                            :runtime (dissoc (checks/controller target (str root "/leases") (atom [])) :provider))]))
 
@@ -97,13 +98,17 @@
 (defn- ^{:stratum 0} script [cluster scenario calls enabled render]
   (let [endpoint (atom "https://first.invalid")
         probes (atom 0)
+        resources (atom {})
         ok #(hash-map :kubectl/exit 0 :kubectl/out % :kubectl/err "")]
-    (fn [settings [cmd resource & args] _]
+    (fn [settings [cmd resource & args] stdin]
       (is (true? (:kubernetes/disable-kuberc? settings)))
-      (let [server (:kubernetes/server settings)
+      (let [file (io/file (:kubernetes/kubeconfig settings))
+            server (:kubernetes/server settings)
             replacement? (or (= :wrong scenario) (and (= :lost scenario) (= "https://second.invalid" server))
                              (and (= :retarget scenario) (= 2 @probes) (not= "-o" (second args))))
             uid (if replacement? (random-uuid) cluster)]
+        (when (and (= :success scenario) (not (some #{"--flatten"} args)))
+          (is (= (json/parse-string (render @endpoint)) (json/parse-string (slurp file)))))
         (case [cmd resource]
           ["config" "view"] (ok (if (some #{"--flatten"} args) (render @endpoint) @endpoint))
           ["get" "--raw"] (do (swap! calls conj [:probe server])
@@ -118,13 +123,26 @@
                                 (swap! calls conj [:identity server])
                                 (when (and (= :pin scenario) (not= "-o" (second args)))
                                   (reset! endpoint "https://second.invalid"))
-                                (ok (json/generate-string {:metadata meta :items [{:metadata meta}]})))
-          ["create" "-f"] (do (swap! calls conj [:create server])
-                              (when (= :pin scenario)
-                                (let [file (java.io.File. ^String (:kubernetes/kubeconfig settings))]
-                                  (swap! calls conj [:transport (when (and (not= "/private/config" (str file)) (.isFile file)) (slurp file)) file])))
-                              (when (= :lost scenario) (reset! endpoint "https://second.invalid"))
-                              {:kubectl/exit 1 :kubectl/err (if (= :lost scenario) "lost" "(Forbidden)") :kubectl/out ""})
+                                (when (and (= :unsafe scenario) (not= "-o" (second args)))
+                                  (Files/setPosixFilePermissions (.toPath (.getParentFile file)) (PosixFilePermissions/fromString "rwxrwx---")))
+                                (ok (json/generate-string {:metadata meta :items (remove nil? [{:metadata meta} (get @resources "Namespace")])})))
+          ["wait" "--for=condition=Ready"] (ok "")
+          ["get" "pod"] (let [pod (get @resources "Pod")
+                              ready (fn [c] {:name (:name c) :ready true})
+                              status {:phase "Running" :conditions [{:type "Ready" :status "True"}]
+                                      :containerStatuses (mapv ready (get-in pod [:spec :containers]))}]
+                          (swap! calls conj [:read-pod server])
+                          (ok (json/generate-string (assoc pod :status status))))
+          ["create" "-f"] (if (= :success scenario)
+                            (let [object (assoc-in (json/parse-string stdin true) [:metadata :uid] (str (random-uuid)))]
+                              (swap! calls conj [:create (:kind object)])
+                              (swap! resources assoc (:kind object) object)
+                              (ok (json/generate-string object)))
+                            (do (swap! calls conj [:create server])
+                                (when (= :pin scenario)
+                                  (swap! calls conj [:transport (slurp file) file]))
+                                (when (= :lost scenario) (reset! endpoint "https://second.invalid"))
+                                {:kubectl/exit 1 :kubectl/err (if (= :lost scenario) "lost" "(Forbidden)") :kubectl/out ""}))
           {:kubectl/exit 1 :kubectl/err "unexpected" :kubectl/out ""})))))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -237,17 +255,24 @@
         build kube/create-provider]
     (is (map? (handoff/under-fence! (:fence cfg) #(approval/confirm! cfg basis true))))
     (with-redefs [kube/create-provider #(build % run)]
+      (when (= :success scenario)
+        (is (= :blocked (launch/acquire! (assoc launch :transport-directory (:credentials launch)) id))))
       (let [result (launch/acquire! (assoc launch :authorized? (fn [_] @enabled)) id)]
         (case scenario
-          (:withdraw :retarget) (do (is (= :failed result))
-                                    (is (= "failed" (:state ((:snapshot! cfg) id)))))
+          (:withdraw :retarget :unsafe) (do (is (= :failed result))
+                                            (is (= "failed" (:state ((:snapshot! cfg) id)))))
           :wrong (is (= :blocked result))
+          :success (do (is (= :acquired result))
+                       (is (= "seeding" (:state ((:snapshot! cfg) id)))))
           (is (= :unconfirmed result)))))
     (let [creates (filter #(= :create (first %)) @calls)
           probes (filter #(= :probe (first %)) @calls)]
       (is (= (if (= :wrong scenario) 0 2) (count probes)))
       (is (= (not= scenario :withdraw) @enabled))
-      (if (#{:pin :lost} scenario)
+      (cond
+        (= :success scenario) (do (is (= ["Namespace" "RoleBinding" "Pod"] (mapv second creates)))
+                                  (is (<= 2 (count (filter #(= :read-pod (first %)) @calls)))))
+        (#{:pin :lost} scenario)
         (do (is (= [[:create "https://first.invalid"]] creates))
             (if (= :pin scenario)
               (let [[_ body file] (last @calls)]
@@ -255,7 +280,7 @@
                 (is (and file (not (.exists file))))
                 (is (= [:identity (second (first creates))] (last (take-while #(not= :create (first %)) @calls)))))
               (is (= [:identity "https://second.invalid"] (last @calls)))))
-        (is (empty? creates))))))
+        :else (is (empty? creates))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -265,7 +290,7 @@
     (with-redefs [fx/context (assoc-in fx/context [:targets :plan :plan-digest] digest)
                   fx/command (assoc-in fx/command [:mutation :body "arguments" "planDigest"] digest)]
       (doseq [scenario [:replace :cancel :ready]] (w/exercise! (partial exercise! input scenario)))
-      (doseq [scenario [:wrong :withdraw :retarget :pin :lost]]
+      (doseq [scenario [:wrong :withdraw :retarget :pin :lost :success :unsafe]]
         (w/exercise! (partial guarded! input scenario))))))
 
 (comment (test-one-permit-through-the-signed-approval-and-provider))

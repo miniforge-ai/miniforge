@@ -18,14 +18,10 @@
 (ns ai.miniforge.agent-environment-kubernetes.boundary.transport
   "One self-contained transport for the lifetime of a guarded acquisition."
   (:require
+   [ai.miniforge.agent-environment-kubernetes.boundary.staging :as staging]
    [ai.miniforge.agent-environment-kubernetes.cluster :as cluster]
-   [ai.miniforge.file-durability.interface :as durability]
-   [ai.miniforge.resource-cleanup.interface :as cleanup]
    [cheshire.core :as json]
-   [clojure.string :as str])
-  (:import
-   (java.nio.file Files OpenOption Path StandardOpenOption)
-   (java.nio.file.attribute FileAttribute PosixFilePermissions)))
+   [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -46,29 +42,15 @@
            (or (present? token) (present? username)))
          (not-any? #(contains? user %) [:tokenFile :exec :auth-provider :client-certificate :client-key]))))
 
-(defn- ^{:stratum 0} protected? [^Path directory]
-  (and (instance? Path directory) (.isAbsolute directory)
-       (= directory (durability/resolve-protected-directory (.toFile directory)))
-       (= :posix (durability/filesystem-profile (.toFile directory)))))
+(defn- ^{:stratum 0} invoke! [runner body directory settings args stdin]
+  (staging/invoke! directory body
+                   #(runner (assoc settings :kubernetes/kubeconfig (str %) :kubernetes/disable-kuberc? true) args stdin)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} invoke! [runner body ^Path directory settings args stdin]
-  (when (protected? directory)
-    (let [mode (PosixFilePermissions/asFileAttribute (PosixFilePermissions/fromString "rw-------"))
-          file (Files/createTempFile directory "mfs-transport-" ".json" (into-array FileAttribute [mode]))
-          result (volatile! nil)]
-      (cleanup/finish!
-       #(do (Files/write file ^bytes body (into-array OpenOption [StandardOpenOption/WRITE]))
-            (vreset! result (runner (assoc settings :kubernetes/kubeconfig (str file) :kubernetes/disable-kuberc? true) args stdin)))
-       #(Files/deleteIfExists file))
-      @result)))
-
-;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} freeze [{:keys [runner settings] :as runtime} directory]
+(defn ^{:stratum 1} freeze [{:keys [runner settings] :as runtime} directory]
   (let [args ["config" "view" "--minify" "--flatten" "--raw" "-o" "json"]
-        config (when (protected? directory)
+        config (when (staging/prepare! directory)
                  (cluster/parsed (runner (assoc settings :kubernetes/disable-kuberc? true) args nil)))]
     (when (fixed? config (:kubernetes/context settings))
       (assoc runtime :runner (partial invoke! runner (.getBytes ^String (json/generate-string config) "UTF-8") directory)))))
