@@ -20,17 +20,15 @@
   (:require
    [ai.miniforge.sandbox-data.interface.clone :as clone]
    [ai.miniforge.sandbox-http.clone-access :as access]
-   [ai.miniforge.sandbox-http.orders-access :as orders-access]
    [ai.miniforge.sandbox-http.orders-driver :as driver]
    [ai.miniforge.sandbox-http.response :as response]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} exchange! [{:keys [source destination authorized? operation]} request action call!]
-  (let [held? #(and (orders-access/held? (get-in source [:service :fence]))
-                    (orders-access/held? (get-in destination [:service :fence])))
+(defn- ^{:stratum 0} exchange! [{:keys [source destination authorized? operation] :as pair} request action call!]
+  (let [live? #(access/current? pair)
         ports {:operation operation :source (:store (:service source)) :destination (:store (:service destination))
-               :authorized? (fn [op r] (and (= request r) (held?) (true? (authorized? operation op r)) (held?)))}
+               :authorized? (fn [op r] (and (= request r) (live?) (true? (authorized? operation op r)) (live?)))}
         plan (:plan (:spec destination))
         result (case action
                  :seed (clone/deliver! ports request plan call!)

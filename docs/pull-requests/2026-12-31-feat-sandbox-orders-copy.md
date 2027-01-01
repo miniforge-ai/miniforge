@@ -32,6 +32,11 @@ authority callback to bind it to this exact request. Include the same
 operation UUID in the durable destination claim. Check both service
 locks before continuing from any nested authorization callback.
 
+Recheck cancellation of the action and each allocation between policy
+callbacks. Require both locks before reading storage identity. Check
+the same cancellation entries around data authorization before claiming
+a destination or retaining reference data.
+
 ## Testing Plan
 
 Change the ticket, policy, revision, credential, storage, pod and project.

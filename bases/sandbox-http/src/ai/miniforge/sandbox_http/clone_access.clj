@@ -23,31 +23,38 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} same-allocation? [{:keys [service spec]} side]
+(defn- ^{:stratum 0} same-allocation? [current? {:keys [service spec]} side]
   (let [{:keys [credential-pin binding]} spec
         ticket (:ticket binding)
         scope (select-keys ticket [:tenant :target :operation :run :environment :generation])]
     (and (= ticket (:ticket side)) (= (:credential-digest side) (:verifier credential-pin))
          (= credential-pin (installation/lookup! (:installation service) scope))
-         (access/held? (:fence service))
+         (current?)
          (= (:storage-id side) ((:storage! service) binding (:pod spec))))))
+
+(defn ^{:stratum 0} current? [{:keys [source destination operation]}]
+  (let [origin (:service source)
+        target (:service destination)
+        held? #(and (access/held? (:fence origin)) (access/held? (:fence target)))]
+    (and (held?) (access/running? origin {:operation operation})
+         (held?) (access/running? origin (get-in source [:spec :binding :ticket]))
+         (held?) (access/running? target (get-in destination [:spec :binding :ticket]))
+         (held?))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} permitted? [{:keys [source destination authorized? operation]} request action binding pod]
+(defn ^{:stratum 1} permitted? [{:keys [source destination authorized? operation] :as pair} request action binding pod]
   (let [target (:service destination)
         original (assoc (:service source) :peer-fence (:fence target))
-        held? #(and (access/held? (:fence original)) (access/held? (:fence target)))]
-    (and (held?) (uuid? operation)
+        live? #(current? pair)]
+    (and (uuid? operation)
          (not= operation (get-in request [:source :ticket :operation]))
          (not= operation (get-in request [:destination :ticket :operation]))
-         (access/running? original {:operation operation})
-         (held?) (true? ((:allowed? target) action binding pod))
-         (held?) (some? (access/current! original (:spec source) :read))
-         (held?) (same-allocation? source (:source request))
-         (held?) (same-allocation? destination (:destination request))
-         (held?) (true? (authorized? operation :read-source request))
-         (held?) (true? (authorized? operation :create-destination request))
-         (held?) (true? (authorized? operation action request)) (held?)
-         (some? (access/permitted? original (:spec source) :read)) (held?)
-         (access/running? original {:operation operation}) (held?))))
+         (live?) (true? ((:allowed? target) action binding pod))
+         (live?) (some? (access/current! original (:spec source) :read))
+         (live?) (same-allocation? live? source (:source request))
+         (live?) (same-allocation? live? destination (:destination request))
+         (live?) (true? (authorized? operation :read-source request))
+         (live?) (true? (authorized? operation :create-destination request))
+         (live?) (true? (authorized? operation action request)) (live?)
+         (some? (access/permitted? original (:spec source) :read)) (live?))))

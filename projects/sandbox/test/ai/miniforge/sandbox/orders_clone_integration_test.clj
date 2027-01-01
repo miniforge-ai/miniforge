@@ -17,6 +17,10 @@
 ;; limitations under the License.
 (ns ai.miniforge.sandbox.orders-clone-integration-test
   (:require
+   [ai.miniforge.ledger-store.interface.protocol :as store]
+   [ai.miniforge.sandbox-data.interface.clone :as data]
+   [ai.miniforge.sandbox-http.orders-installation :as installation]
+   [ai.miniforge.sandbox-lifecycle.interface.cancellation :as cancel]
    [ai.miniforge.sandbox-http.baseline :as baseline]
    [ai.miniforge.sandbox-http.clone-access :as access]
    [ai.miniforge.sandbox-http.orders-clone :as clone]
@@ -43,6 +47,48 @@
       (is (nil? (clone/deliver! subject request)))
       (is (= 1 @checked))
       (finally (when (.isHeldByCurrentThread lock) (.unlock lock))))))
+
+(defn- ^{:stratum 0} lose-during-lookup! [pair request]
+  (let [lock (java.util.concurrent.locks.ReentrantLock.)
+        called (atom false)
+        subject (-> pair
+                    (assoc-in [:destination :service :fence] lock)
+                    (assoc-in [:source :service :storage!] (fn [& _] (reset! called true))))
+        original installation/lookup!
+        lookup! (fn [db scope]
+                  (let [pin (original db scope)]
+                    (when (= (:operation scope) (get-in request [:source :ticket :operation])) (.unlock lock))
+                    pin))]
+    (.lock lock)
+    (try
+      (with-redefs [installation/lookup! lookup!]
+        (is (nil? (clone/deliver! subject request)))
+        (is (not (.isHeldByCurrentThread lock)))
+        (is (false? @called)))
+      (finally (when (.isHeldByCurrentThread lock) (.unlock lock))))))
+
+(defn- ^{:stratum 0} stop-between! [pair request]
+  (let [spec (get-in pair [:destination :spec])]
+    (doseq [id [(:operation pair) (get-in request [:source :ticket :operation])
+                (get-in request [:destination :ticket :operation])]]
+      (let [calls (atom [])
+            check! (fn [_ op _] (swap! calls conj op) true)
+            state! (fn [_ op] (if (and (= id op) (seq @calls)) :requested :clear))]
+        (with-redefs [cancel/state! state!]
+          (is (not (access/permitted? (assoc pair :authorized? check!) request :seed (:binding spec) (:pod spec))))
+          (is (= [:read-source] @calls)))))))
+
+(defn- ^{:stratum 0} stop-data! [pair request]
+  (let [deliver! data/deliver!
+        armed (atom false)
+        count! (atom 0)
+        subject (assoc pair :authorized? (fn [& _] (when @armed (swap! count! inc)) true))
+        state! (fn [_ op] (if (and (= op (:operation pair)) (pos? @count!)) :requested :clear))
+        ledger (get-in pair [:destination :service :store :ledger])]
+    (with-redefs [cancel/state! state! data/deliver! (fn [& args] (reset! armed true) (apply deliver! args))]
+      (is (nil? (clone/deliver! subject request)))
+      (is (= 1 @count!))
+      (is (empty? (store/entries ledger))))))
 
 (defn- ^{:stratum 0} deny! [pair request]
   (let [deliver! #(clone/deliver! pair %)]
@@ -88,6 +134,9 @@
     (is (= 1 (:ledger/revision (baseline/verify! service spec))))
     (deny! pair request)
     (lose-destination! pair request)
+    (lose-during-lookup! pair request)
+    (stop-between! pair request)
+    (stop-data! pair request)
     (is (empty? @(:calls state)))
     (is (nil? (clone/deliver! pair request)))
     (is (nil? (clone/deliver! pair request)))

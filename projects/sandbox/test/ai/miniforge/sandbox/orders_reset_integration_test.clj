@@ -17,6 +17,7 @@
 ;; limitations under the License.
 (ns ai.miniforge.sandbox.orders-reset-integration-test
   (:require
+   [ai.miniforge.sandbox-lifecycle.interface.cancellation :as cancel]
    [ai.miniforge.sandbox-http.baseline :as baseline]
    [ai.miniforge.sandbox-http.orders-reset :as reset]
    [ai.miniforge.sandbox.baseline-fixtures :as fixtures]
@@ -29,6 +30,18 @@
     {:ticket (assoc ticket :operation (random-uuid) :attempt (random-uuid)
                     :intent-digest (apply str (repeat 64 "e")))
      :revision 1 :confirm true}))
+
+(defn- ^{:stratum 0} stop-between! [service spec request]
+  (doseq [id [(get-in request [:ticket :operation]) (get-in spec [:binding :ticket :operation])]
+          stop [:allowed? :quiesced?]]
+    (let [calls (atom [])
+          record (fn [k] (fn [& _] (swap! calls conj k) true))
+          subject (assoc service :allowed? (record :allowed?) :quiesced? (record :quiesced?)
+                         :reset-authorized? (record :approved?))
+          state! (fn [_ op] (if (and (= id op) (some #{stop} @calls)) :requested :clear))]
+      (with-redefs [cancel/state! state!]
+        (is (nil? (reset/submit! subject spec request)))
+        (is (= (if (= stop :allowed?) [:allowed?] [:allowed? :quiesced?]) @calls))))))
 
 (defn- ^{:stratum 0} deny! [subject spec request]
   (let [submit! #(reset/submit! subject spec %)]
@@ -63,6 +76,7 @@
       (is (empty? (:orders @data)))
       (reset! acknowledge? false)
       (deny! subject spec request)
+      (stop-between! subject spec request)
       (is (= [:seed] @calls))
       (is (nil? (reset/submit! subject spec request)))
       (is (nil? (reset/submit! subject spec request)))

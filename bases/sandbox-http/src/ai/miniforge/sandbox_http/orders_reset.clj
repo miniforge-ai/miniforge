@@ -26,11 +26,11 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} authorized? [{:keys [reset-authorized? quiesced? allowed? fence] :as service} request action binding pod]
-  (and (access/held? fence) (access/running? service (:ticket request))
-       (true? (allowed? action binding pod)) (access/held? fence)
-       (true? (quiesced? request binding)) (access/held? fence)
-       (true? (reset-authorized? request binding)) (access/held? fence)
-       (access/running? service (:ticket request))))
+  (let [live? #(and (access/held? fence) (access/running? service (:ticket request))
+                    (access/held? fence) (access/running? service (:ticket binding)) (access/held? fence))]
+    (and (live?) (true? (allowed? action binding pod))
+         (live?) (true? (quiesced? request binding))
+         (live?) (true? (reset-authorized? request binding)) (live?))))
 
 (defn- ^{:stratum 0} exchange! [{:keys [store] :as service} {:keys [plan] :as spec} request action call!]
   (let [check? (fn [op r] (and (= request r) (some? (access/permitted? service spec op))))
