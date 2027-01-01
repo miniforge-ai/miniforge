@@ -169,10 +169,4 @@
             [path content]   (first writes)]
         (is (= [] (leaked path)))
         (is (= [] (leaked content)))
-        (is (str/includes? content (redaction/marker)))))
-    (testing "step-write-pr-doc writes a doc with no secret in it"
-      (let [{:keys [writes]} (capture-sandbox-exec #(core/step-write-pr-doc state))
-            [path content]   (first writes)]
-        (is (= [] (leaked path)))
-        (is (= [] (leaked content)))
         (is (str/includes? content (redaction/marker)))))))

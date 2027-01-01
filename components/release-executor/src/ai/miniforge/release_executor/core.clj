@@ -198,21 +198,6 @@
                  (str/replace #"^-|-$" ""))]
     (str date "-" slug ".md")))
 
-(defn- ^{:stratum 0} render-pr-doc
-  "Render a docs/pull-requests/ markdown file from release metadata."
-  [{:keys [release/pr-title release/pr-description release/commit-message]}
-   {:keys [pr-number pr-url branch]}]
-  (str "<!--\n"
-       "  Title: Miniforge.ai\n"
-       "  Author: Christopher Lester (christopher@miniforge.ai)\n"
-       "  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.\n"
-       "-->\n\n"
-       "# " (or commit-message pr-title "Release") "\n\n"
-       (when pr-url
-         (str "**PR:** [#" pr-number "](" pr-url ")\n"
-              "**Branch:** `" branch "`\n\n"))
-       (or pr-description "") "\n"))
-
 (defn- ^{:stratum 0} format-files-changed
   "Format a list of files changed from code artifacts as a markdown bullet list."
   [code-artifacts]
@@ -318,7 +303,8 @@
    keys (:codex-answers / :codex-answer-log, placed on state by
    step-generate-metadata) ride the result on success AND failure — a
    failed release whose releaser answered pegs still made observations
-   the consultation record needs."
+   the consultation record needs. A failure after the PR opened carries
+   its :pr-number and :pr-url in :metrics, as a success does."
   [state]
   (let [{:keys [logger failure release-artifact write-metrics
                 branch commit-sha pr-number pr-url
@@ -332,7 +318,8 @@
       (attach-answer-channel
        (result/phase-failure (:type failure) (:message failure)
                              {:hint    (:hint failure)
-                              :metrics (or write-metrics {})}))
+                              :metrics (cond-> (or write-metrics {})
+                                         pr-url (assoc :pr-number pr-number :pr-url pr-url))}))
       (do
         (when logger
           (log/info logger :release-executor :phase-completed
@@ -887,23 +874,28 @@
    With a run id the push is an effect transaction keyed on the run and the
    commit (see effects): a push already done for this commit is skipped,
    and one an earlier attempt left mid-effect is settled by asking origin
-   where the branch points (git ls-remote)."
+   where the branch points (git ls-remote). A push or ls-remote refused
+   before it ran (`push-auth/origin-refusal`: origin has no configured
+   URL, config sets a remote group named origin, or a push URL holds a
+   `%`) fails the release with its :refusal as the type."
   [state]
   (cond
     (failed? state)           state
     (not (:create-pr? state)) state
     :else
     (let [{:keys [branch host-mode? worktree-path executor environment-id commit-sha]} state
+          refused (volatile! nil)
+          noted   (fn [r] (when (:refusal r) (vreset! refused r)) r)
           push (fn []
-                 (if host-mode?
-                   (git/push-branch! worktree-path branch (host-token state))
-                   (sandbox/push-branch! executor environment-id branch
-                                         (assoc (gh-exec-opts state) :git-credentials? true))))
+                 (noted (if host-mode?
+                          (git/push-branch! worktree-path branch (host-token state))
+                          (sandbox/push-branch! executor environment-id branch
+                                                (assoc (gh-exec-opts state) :git-credentials? true)))))
           probe (fn [_]
-                  (let [r (if host-mode?
-                            (git/remote-branch-sha! worktree-path branch (host-token state))
-                            (sandbox/remote-branch-sha! executor environment-id branch
-                                                        (gh-exec-opts state)))]
+                  (let [r (noted (if host-mode?
+                                   (git/remote-branch-sha! worktree-path branch (host-token state))
+                                   (sandbox/remote-branch-sha! executor environment-id branch
+                                                               (gh-exec-opts state))))]
                     (when (result/succeeded? r)
                       {:effect/observed {:branch branch :sha (:sha r)}
                        :effect/matched? (= commit-sha (:sha r))})))]
@@ -915,15 +907,17 @@
                                    {:branch branch :commit-sha commit-sha}
                                    #(effect-report (push) {:branch branch :sha commit-sha})
                                    probe))]
-          (case outcome
-            :done   state
-            :failed (fail state :push-failed failure)
-            (fail state :push-unresolved (msg/t :push/unresolved {:branch branch
-                                                                  :detail (pr-str detail)}))))
+          (if-let [r @refused]
+            (fail state (:refusal r) (:error r))
+            (case outcome
+              :done   state
+              :failed (fail state :push-failed failure)
+              (fail state :push-unresolved (msg/t :push/unresolved {:branch branch
+                                                                    :detail (pr-str detail)})))))
         (let [result (push)]
           (if (result/succeeded? result)
             state
-            (fail state :push-failed (:error result))))))))
+            (fail state (get result :refusal :push-failed) (:error result))))))))
 
 (defn- ^{:stratum 1} render-pr-doc-full
   "Render a comprehensive docs/pull-requests/ markdown file.
@@ -952,51 +946,6 @@
          tests-md "\n\n"
          "## Review Decision\n\n"
          review-md "\n")))
-
-(defn ^{:stratum 1} step-write-pr-doc
-  "Write a docs/pull-requests/ markdown file, stage it, and amend the commit.
-   Runs after step-create-pr so PR number/URL are available.
-   Skipped when :create-pr? is false (no PR → no PR doc needed).
-
-   NOTE: This step is retained for compatibility but is NOT in the active
-   pipeline — step-generate-pr-doc (below) supersedes it.  The sandbox/*
-   calls here are intentionally left without host-mode dispatch to signal
-   that this path should not be re-added to the pipeline; remove when safe."
-  [state]
-  (cond
-    (failed? state)           state
-    (not (:create-pr? state)) state
-    :else
-    (let [{:keys [release-meta pr-number pr-url branch
-                  executor environment-id logger]} state
-          ;; The doc and its file name are committed and pushed: redact both.
-          filename (pr-doc-filename (redaction/redact (:release/pr-title release-meta)))
-          rel-path (str "docs/pull-requests/" filename)
-          content  (redaction/redact
-                    (render-pr-doc release-meta
-                                   {:pr-number pr-number
-                                    :pr-url    pr-url
-                                    :branch    branch}))]
-      (try
-        (let [write-r (sandbox/write-file! executor environment-id rel-path content)]
-          (if (result/succeeded? write-r)
-            (do
-              (when logger
-                (log/info logger :release-executor :pr-doc-written
-                          {:data {:path rel-path}}))
-              (sandbox/exec! executor environment-id (str "git add " rel-path))
-              (sandbox/exec! executor environment-id "git commit --amend --no-edit --no-verify")
-              (sandbox/exec! executor environment-id (str "git push --force-with-lease " push-auth/no-submodules-arg)
-                             (assoc (gh-exec-opts state) :git-credentials? true)))
-            (when logger
-              (log/warn logger :release-executor :pr-doc-write-failed
-                        {:message (:error write-r)}))))
-        state
-        (catch Exception e
-          (when logger
-            (log/warn logger :release-executor :pr-doc-write-failed
-                      {:message (.getMessage e)}))
-          state)))))
 
 (defn ^{:stratum 1} render-pr-body-fallback
   "Render a structured GitHub PR body when the releaser agent didn't produce one.
@@ -1138,7 +1087,7 @@
               ;; not on the pushed branch. Publish is best-effort: on
               ;; failure we warn and continue (the PR + doc file still exist
               ;; locally) rather than fail the whole release for a doc-only
-              ;; step.
+              ;; step. A refused force push fails the release, as in step-push.
               (let [publish-r
                     (if host-mode?
                       (let [add-r    (git/exec! worktree-path ["git" "add" rel-path])
@@ -1153,11 +1102,16 @@
                                        (sandbox/exec! executor environment-id
                                                       "git commit --amend --no-edit --no-verify"))]
                         (if (and commit-r (result/succeeded? commit-r))
-                          (sandbox/exec! executor environment-id (str "git push --force-with-lease " push-auth/no-submodules-arg)
-                                         (assoc (gh-exec-opts state) :git-credentials? true))
+                          (sandbox/force-push! executor environment-id branch (gh-exec-opts state))
                           (or commit-r add-r))))]
-                (if (result/succeeded? publish-r)
+                (cond
+                  (result/succeeded? publish-r)
                   (assoc state :pr-doc-path rel-path :pr-doc-content content)
+
+                  (:refusal publish-r)
+                  (fail state (:refusal publish-r) (:error publish-r))
+
+                  :else
                   (do
                     (when logger
                       (log/warn logger :release-executor :pr-doc-publish-failed

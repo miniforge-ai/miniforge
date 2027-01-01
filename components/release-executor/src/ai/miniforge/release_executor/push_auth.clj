@@ -40,7 +40,7 @@
    reads where `git push origin` goes (`push-target-refusal`): the
    release refuses to push when origin has no configured URL, git config
    sets a remote group named origin, or a URL the push goes to holds a
-   `%`, on the host, with or without a token."
+   `%`, on the host and in the sandbox, with or without a token."
   (:require
    [ai.miniforge.release-executor.messages :as msg]
    [ai.miniforge.release-executor.result :as result]

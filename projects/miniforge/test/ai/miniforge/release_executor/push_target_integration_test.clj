@@ -18,16 +18,34 @@
 (ns ai.miniforge.release-executor.push-target-integration-test
   "Real git config, read by the release before each push: a remote group
    named origin, origin with no URL, and a push URL holding a `%` each
-   refuse the host push, and nothing reaches either remote. Project
-   tests: each builds real repositories and pushes,
+   refuse the push, on the host and in the sandbox, and nothing reaches
+   either remote. The sandbox's force push names origin and the full
+   refspec. Project tests: each builds real repositories and pushes,
    which takes longer than a brick test may."
   (:require
+   [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.git-repo-fixtures :refer [branch commit-text! git! pushed-repo!]]
    [ai.miniforge.release-executor.git :as git]
+   [ai.miniforge.release-executor.interface :as release]
+   [ai.miniforge.release-executor.sandbox :as sandbox]
    [babashka.fs :as fs]
+   [babashka.process :as process]
    [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(defn ^{:stratum 0} shell-executor
+  "A TaskExecutor that runs each sandbox command on this machine in DIR,
+   with the environment the release's own git starts from: an argv vector
+   as it is, a string through sh -c."
+  [dir]
+  (reify
+    dag/TaskExecutor
+    (executor-type [_] :local-shell)
+    (execute! [_ _env-id command opts]
+      (let [argv (if (string? command) ["sh" "-c" command] command)
+            r    (apply process/sh {:dir (str dir) :env (merge (release/local-git-env) (:env opts))} argv)]
+        (dag/ok {:exit-code (:exit r) :stdout (:out r) :stderr (:err r)})))))
 
 (defn ^{:stratum 0} other-remote!
   "A second bare repository beside the worktree, added as the remote
@@ -48,13 +66,15 @@
   [repo]
   (git! repo "rev-parse" "--verify" "-q" (str "refs/heads/" branch)))
 
-(def ^{:stratum 0} pushes
+;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} pushes
   "Each release push checked, as [label (fn [worktree] result)]."
   [["host push-branch!" #(git/push-branch! % branch)]
    ["host push-branch! with a token" #(git/push-branch! % branch "ghp_test")]
-   ["host force-push!" #(git/force-push! % branch nil)]])
-
-;------------------------------------------------------------------------------ Layer 1
+   ["host force-push!" #(git/force-push! % branch nil)]
+   ["sandbox push-branch!" #(sandbox/push-branch! (shell-executor %) "env" branch {})]
+   ["sandbox force-push!" #(sandbox/force-push! (shell-executor %) "env" branch {})]])
 
 (defn ^{:stratum 1} push-after!
   "Push a new commit from a fresh repository with PUSH!, after SETUP!
@@ -127,6 +147,23 @@
         (is (not other-got?))))))
 
 (deftest ^{:stratum 2} test-the-read-of-origin-s-tip-is-refused-while-a-remote-group-is-named-origin
-  (testing "host remote-branch-sha!: given remotes.origin set → refused as :origin-group"
-    (let [{:keys [result]} (push-after! #(git/remote-branch-sha! % branch nil) (setting "remotes.origin" "other"))]
-      (is (= :origin-group (:refusal result)) (str (:error result))))))
+  (doseq [[label sha!] [["host remote-branch-sha!" #(git/remote-branch-sha! % branch nil)]
+                        ["sandbox remote-branch-sha!" #(sandbox/remote-branch-sha! (shell-executor %) "env" branch {})]]]
+    (testing (str label ": given remotes.origin set → refused as :origin-group")
+      (let [{:keys [result]} (push-after! sha! (setting "remotes.origin" "other"))]
+        (is (= :origin-group (:refusal result)) (str (:error result)))))))
+
+(deftest ^{:stratum 2} test-the-sandbox-pushes-go-to-origin-s-branch-whatever-push-config-names
+  (doseq [[label push!] [["sandbox push-branch!" #(sandbox/push-branch! (shell-executor %) "env" branch {})]
+                         ["sandbox force-push!" #(sandbox/force-push! (shell-executor %) "env" branch {})]]]
+    (testing (str label ": given remote.pushDefault, branch.<b>.pushRemote and remote.origin.push naming elsewhere
+                  → origin's branch moves, and other gets nothing")
+      (let [{:keys [result origin-moved? other-got?]}
+            (push-after! push!
+                         (fn [worktree _]
+                           (git! worktree "config" "remote.pushDefault" "other")
+                           (git! worktree "config" (str "branch." branch ".pushRemote") "other")
+                           (git! worktree "config" "remote.origin.push" (str "refs/heads/" branch ":refs/heads/review/" branch))))]
+        (is (:success? result) (str (:error result)))
+        (is origin-moved?)
+        (is (not other-got?))))))

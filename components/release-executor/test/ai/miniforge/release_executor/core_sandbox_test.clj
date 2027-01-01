@@ -25,7 +25,9 @@
    [clojure.string]
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.release-executor.core :as core]
-   [ai.miniforge.release-executor.pipeline :as pipeline]))
+   [ai.miniforge.release-executor.origin-read :as origin-read]
+   [ai.miniforge.release-executor.pipeline :as pipeline]
+   [ai.miniforge.release-executor.push-auth :as push-auth]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -34,8 +36,9 @@
 ;; ============================================================================
 (defn ^{:stratum 0} create-mock-executor
   "Create a mock executor that succeeds for all operations. It records each
-   command as one line, an argv joined by spaces, and reads origin as
-   https://github.com/o/r.git unless RESPONSES says otherwise."
+   command as one line, an argv joined by spaces, answers the read of
+   origin's push target with `origin-read/sandbox-reply`, and reads origin
+   as https://github.com/o/r.git unless RESPONSES says otherwise."
   [& {:keys [responses default-response]
       :or {responses {}
            default-response {:exit-code 0 :stdout "" :stderr ""}}}]
@@ -52,6 +55,8 @@
                                     (when (clojure.string/includes? line substr)
                                       resp))
                                   responses)
+                            (when (= push-auth/origin-target-argv command)
+                              (origin-read/sandbox-reply "https://github.com/o/r.git"))
                             (when (clojure.string/starts-with? line "git remote get-url")
                               {:exit-code 0 :stdout "https://github.com/o/r.git\n" :stderr ""})
                             default-response)]
@@ -390,6 +395,8 @@
                       (swap! calls conj [line opts])
                       (dag/ok {:exit-code 0
                                :stdout (cond
+                                         (= push-auth/origin-target-argv command)
+                                         (:stdout (origin-read/sandbox-reply "https://github.com/o/r.git"))
                                          (clojure.string/includes? line "symbolic-ref")
                                          "refs/remotes/origin/main\n"
                                          (clojure.string/starts-with? line "git remote get-url")
@@ -432,7 +439,9 @@
       (reset! cmds [])
       (let [published (pipeline/publish-release (:prepared prepared) context)]
         (is (:success? published))
-        (is (some #(clojure.string/includes? % "git push -u --recurse-submodules=no origin feature/test-change") @cmds))
+        (is (some #(clojure.string/includes? % "git push -u --recurse-submodules=no origin refs/heads/feature/test-change:refs/heads/feature/test-change") @cmds))
+        (is (some #(= % "git push --force-with-lease --recurse-submodules=no origin refs/heads/feature/test-change:refs/heads/feature/test-change") @cmds)
+            "the PR doc's force push names origin and the full refspec")
         (is (some #(clojure.string/includes? % "gh pr create") @cmds))
         (is (not-any? #(clojure.string/starts-with? % "git commit -m") @cmds)
             "publish makes no new commit (it only amends the PR doc onto the release commit)")

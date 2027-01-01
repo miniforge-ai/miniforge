@@ -84,22 +84,30 @@
    credentials, since origin in the capsule holds none; the local
    `remote get-url` checks do not. Only the exact ref is read
    (`dag/ls-remote-sha`), so a decoy such as
-   refs/heads/x/refs/heads/`branch` cannot stand in for it."
+   refs/heads/x/refs/heads/`branch` cannot stand in for it. Refused, with
+   nothing read from origin, while origin has no configured URL, config
+   sets a remote group named origin, or a push URL holds a `%`
+   (`commands/origin-target-failure`): a push would not go where
+   ls-remote asks, or to one repository the release can name. The two
+   `git remote get-url` reads go through the same `commands/config-reader`
+   as that check."
   [executor env-id branch exec-opts]
-  (or (commands/validate-safe-branch-name branch)
-      (let [fetch  (commands/exec! executor env-id "git remote get-url origin" exec-opts)
-            pushes (commands/exec! executor env-id "git remote get-url --push --all origin" exec-opts)]
+  (let [read (commands/config-reader executor env-id exec-opts)]
+    (or (commands/validate-safe-branch-name branch)
+        (commands/origin-target-failure read)
+        (let [fetch  (read ["git" "remote" "get-url" "origin"])
+              pushes (read push-auth/push-url-argv)]
         ;; ls-remote asks origin's fetch URL; it speaks for the push only
         ;; when the push goes there and nowhere else.
-        (if-not (and (result/succeeded? fetch) (result/succeeded? pushes)
-                     (= [(str/trim (:output fetch))]
-                        (remove str/blank? (str/split-lines (:output pushes)))))
-          (result/shell-failure (msg/t :push/probe-destination-differs))
-          (let [r (commands/exec! executor env-id ["git" "ls-remote" "origin" (str "refs/heads/" branch)]
-                                  (assoc exec-opts :git-credentials? true))]
-            (if (result/succeeded? r)
-              (result/shell-success {:sha (dag/ls-remote-sha (str/trim (:output r "")) branch)})
-              r))))))
+          (if-not (and (result/succeeded? fetch) (result/succeeded? pushes)
+                       (= [(str/trim (:output fetch))]
+                          (remove str/blank? (str/split-lines (:output pushes)))))
+            (result/shell-failure (msg/t :push/probe-destination-differs))
+            (let [r (commands/exec! executor env-id ["git" "ls-remote" "origin" (str "refs/heads/" branch)]
+                                    (assoc exec-opts :git-credentials? true))]
+              (if (result/succeeded? r)
+                (result/shell-success {:sha (dag/ls-remote-sha (str/trim (:output r "")) branch)})
+                r)))))))
 
 (defn ^{:stratum 0} stage-files!
   "Stage files in the sandbox container. Returns a shell failure result if
@@ -209,27 +217,57 @@
 
 (defn ^{:stratum 0} push-branch!
   "Push branch to origin inside the sandbox container, submodules left
-   alone (`push-auth/no-submodules-arg`).
+   alone (`push-auth/no-submodules-arg`), with the full refspec
+   refs/heads/<branch>:refs/heads/<branch>, so remote.origin.push cannot
+   map it to another ref; `-u` sets the branch's upstream to that ref.
+   The push runs as an argv, not through a shell.
    Optional opts supports :env for credential injection.
    If the push fails and opts carry GH_TOKEN, retries once with the token in
    that push's environment (`token-auth-env`), which also covers an SSH
-   origin; origin and .git/config are never modified."
+   origin; origin and .git/config are never modified. Refused, with
+   nothing pushed, while origin has no configured URL, config sets a
+   remote group named origin, or a push URL holds a `%`
+   (`commands/origin-target-failure`). The retry runs only after a check
+   of its own, a new `commands/config-reader` that also reads origin's
+   URL for its environment, allows it."
   ([executor env-id branch-name] (push-branch! executor env-id branch-name {}))
   ([executor env-id branch-name opts]
    (or (commands/validate-safe-branch-name branch-name)
-       (let [result (commands/exec! executor env-id (str "git push -u " push-auth/no-submodules-arg " origin " branch-name) opts)]
+       (commands/origin-target-failure (commands/config-reader executor env-id opts))
+       (let [push   ["git" "push" "-u" push-auth/no-submodules-arg "origin"
+                     (str "refs/heads/" branch-name ":refs/heads/" branch-name)]
+             result (commands/exec! executor env-id push opts)]
          ;; A push stopped mid-way may have reached origin: retrying it over
          ;; HTTPS would hide that unknown outcome behind the retry's.
          (if (or (result/succeeded? result) (:timed-out? result) (:interrupted? result))
            result
            (if-let [token (get-in opts [:env "GH_TOKEN"])]
-             (let [url-r (commands/exec! executor env-id "git remote get-url origin" opts)
-                   remote-url (when (result/succeeded? url-r) (str/trim (get url-r :output "")))]
-               (if-let [auth-env (commands/token-auth-env remote-url token)]
-                 (commands/exec! executor env-id (str "git push -u " push-auth/no-submodules-arg " origin " branch-name)
-                                 (update opts :env merge auth-env))
-                 result))
+             (let [read (commands/config-reader executor env-id opts)]
+               (or (commands/origin-target-failure read)
+                   (let [url-r      (read ["git" "remote" "get-url" "origin"])
+                         remote-url (when (result/succeeded? url-r) (str/trim (get url-r :output "")))]
+                     (if-let [auth-env (commands/token-auth-env remote-url token)]
+                       (commands/exec! executor env-id push (update opts :env merge auth-env))
+                       result))))
              result))))))
+
+(defn ^{:stratum 0} force-push!
+  "Push BRANCH to origin inside the sandbox with `--force-with-lease`,
+   submodules left alone (`push-auth/no-submodules-arg`), asking the
+   executor for git credentials. The command names origin and the full
+   refspec refs/heads/<branch>:refs/heads/<branch>, so neither
+   branch.<name>.pushRemote, remote.pushDefault nor push.default picks
+   where it goes, and remote.origin.push cannot remap it. It runs as an
+   argv, not through a shell. Refused, with
+   nothing pushed, as `push-branch!` is (`commands/origin-target-failure`).
+   OPTS are the exec opts of the release's gh commands."
+  [executor env-id branch opts]
+  (or (commands/validate-safe-branch-name branch)
+      (commands/origin-target-failure (commands/config-reader executor env-id opts))
+      (commands/exec! executor env-id
+                      ["git" "push" "--force-with-lease" push-auth/no-submodules-arg "origin"
+                       (str "refs/heads/" branch ":refs/heads/" branch)]
+                      (assoc opts :git-credentials? true))))
 
 (defn ^{:stratum 0} pr-base!
   "The base branch of the PR at `pr-url`, via `gh pr view` in the
@@ -253,9 +291,7 @@
    config, which a FIFO can hold with no end, so it stops at the deadline
    for a config listing, or at a shorter :timeout-ms the caller sets."
   [executor env-id head-branch exec-opts]
-  (let [limit (get timeouts-config/timeouts :release-executor/config-list-timeout-ms)
-        opts  (-> (dissoc exec-opts :env)
-                  (update :timeout-ms #(if (and % (pos? %)) (min % limit) limit)))]
+  (let [opts (commands/config-read-opts exec-opts)]
     (pr-lookup/head-from-lookups (if head-branch
                                    (result/shell-success {:output head-branch})
                                    (commands/exec! executor env-id pr-lookup/branch-argv opts))

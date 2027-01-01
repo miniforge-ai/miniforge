@@ -24,7 +24,9 @@
    [ai.miniforge.dag-executor.interface :as dag]
    [clojure.string]
    [clojure.test :refer [deftest is testing]]
+   [ai.miniforge.release-executor.origin-read :as origin-read]
    [ai.miniforge.release-executor.pr-lookup :as pr-lookup]
+   [ai.miniforge.release-executor.push-auth :as push-auth]
    [ai.miniforge.release-executor.sandbox :as sandbox]
    [ai.miniforge.release-executor.shell :as shell]
    [ai.miniforge.release-executor.sandbox.commands :as commands]
@@ -75,6 +77,7 @@
         (let [line (if (string? command) command (clojure.string/join " " command))]
           (swap! calls conj [line opts])
           (dag/ok (cond
+                    (= push-auth/origin-target-argv command) (origin-read/sandbox-reply "git@github.com:o/r.git")
                     (clojure.string/includes? line "get-url")
                     {:exit-code 0 :stdout origin-url :stderr ""}
                     (and (clojure.string/includes? line "git push")
@@ -139,15 +142,17 @@
                  (executor-type [_] :mock)
                  (available? [_] (dag/ok {:available? true}))
                  (acquire-environment! [_ _ _] (dag/ok {}))
-                 (execute! [_ _env-id _command opts]
+                 (execute! [_ _env-id command opts]
                    (swap! seen conj (:workdir opts))
-                   (dag/ok {:exit-code 0 :stdout "git@github.com:org/repo.git" :stderr ""}))
+                   (dag/ok (if (= push-auth/origin-target-argv command)
+                             (origin-read/sandbox-reply "git@github.com:o/r.git")
+                             {:exit-code 0 :stdout "git@github.com:org/repo.git" :stderr ""})))
                  (copy-to! [_ _ _ _] (dag/ok {}))
                  (copy-from! [_ _ _ _] (dag/ok {}))
                  (release-environment! [_ _] (dag/ok {}))
                  (environment-status [_ _] (dag/ok {:status :running})))]
       (sandbox/remote-branch-sha! exec "env-1" "feat/test" {:workdir "/repo"})
-      (is (= ["/repo" "/repo" "/repo"] @seen)))))
+      (is (= ["/repo" "/repo" "/repo" "/repo"] @seen)))))
 
 ;; ============================================================================
 ;; remote-branch-sha! tests
@@ -196,7 +201,7 @@
           [retry-cmd retry-opts] (last @calls)
           env (:env retry-opts)]
       (is (:success? r))
-      (is (clojure.string/includes? retry-cmd "git push -u --recurse-submodules=no origin feat/test"))
+      (is (clojure.string/includes? retry-cmd "git push -u --recurse-submodules=no origin refs/heads/feat/test:refs/heads/feat/test"))
       (is (not-any? (fn [[cmd _]] (re-find #"set-url|tok123" cmd)) @calls))
       (is (= "/repo" (:workdir retry-opts)))
       (is (= "3" (get env "GIT_CONFIG_COUNT")))
@@ -231,7 +236,11 @@
 
    Options:
    - :responses - map of command-substring -> {:exit-code :stdout :stderr}
-   - :default-response - default response for unmatched commands
+   - :default-response - default response for unmatched commands, except
+     the reads of origin's push target and push URLs, which a response
+     must name to change: by default they show origin at
+     `origin-url-response`'s URL and no remote group, as git does for such
+     an origin
 
    Returns [executor commands-atom] where commands-atom captures all executed commands."
   [& {:keys [responses default-response]
@@ -249,6 +258,9 @@
                                     (when (clojure.string/includes? (cmd-str command) substr)
                                       resp))
                                   responses)
+                            (when (= push-auth/origin-target-argv command)
+                              (origin-read/sandbox-reply (:stdout origin-url-response)))
+                            (when (= push-auth/push-url-argv command) origin-url-response)
                             default-response)]
            (dag/ok response)))
        (copy-to! [_ _ _ _] (dag/ok {}))
@@ -282,9 +294,11 @@
                  (acquire-environment! [_ _ _] (dag/ok {:environment-id "e"}))
                  (execute! [_ _ command _]
                    (swap! cmds conj (cmd-str command))
-                   (dag/ok (if (clojure.string/starts-with? (cmd-str command) "git push")
+                   (dag/ok (cond
+                             (= push-auth/origin-target-argv command) (origin-read/sandbox-reply "git@github.com:o/r.git")
+                             (clojure.string/starts-with? (cmd-str command) "git push")
                              {:exit-code 124 :stdout "" :stderr "timed out"}
-                             {:exit-code 0 :stdout "git@github.com:o/r.git" :stderr ""})))
+                             :else {:exit-code 0 :stdout "git@github.com:o/r.git" :stderr ""})))
                  (copy-to! [_ _ _ _] (dag/ok {}))
                  (copy-from! [_ _ _ _] (dag/ok {}))
                  (release-environment! [_ _] (dag/ok {:released? true}))
@@ -295,17 +309,20 @@
       (is (not-any? #(clojure.string/includes? % "set-url") @cmds)))))
 
 (deftest ^{:stratum 1} push-probe-ls-remote-asks-for-git-credentials-test
-  (testing "remote-branch-sha!'s ls-remote asks the executor for git
-            credentials; its local get-url checks do not"
+  (testing "given origin on github.com → remote-branch-sha! reads the push target, the push URLs once and
+            origin's URL without git credentials, then runs ls-remote asking for them"
     (let [calls (atom [])
           exec (reify
                  dag/TaskExecutor
                  (execute! [_ _env-id command opts]
                    (swap! calls conj [(cmd-str command) (:git-credentials? opts)])
-                   (dag/ok {:exit-code 0 :stdout "https://github.com/o/r.git" :stderr ""})))]
+                   (dag/ok (if (= push-auth/origin-target-argv command)
+                             (origin-read/sandbox-reply "https://github.com/o/r.git")
+                             {:exit-code 0 :stdout "https://github.com/o/r.git" :stderr ""}))))]
       (sandbox/remote-branch-sha! exec "env-1" "feat/x" {:workdir "/repo"})
-      (is (= [["git remote get-url origin" nil]
+      (is (= [[(cmd-str push-auth/origin-target-argv) nil]
               ["git remote get-url --push --all origin" nil]
+              ["git remote get-url origin" nil]
               ["git ls-remote origin refs/heads/feat/x" true]]
              @calls)))))
 
@@ -521,11 +538,14 @@
 ;; push-branch! tests
 ;; ============================================================================
 (deftest ^{:stratum 2} push-branch-command-test
-  (testing "given a branch → push-branch! pushes it to origin, submodules left alone"
+  (testing "given a branch → push-branch! pushes it to origin with the full refspec as an argv, submodules left alone"
     (let [[exec cmds] (create-mock-executor)
           result (sandbox/push-branch! exec "env-1" "feat/branch")]
       (is (:success? result))
-      (is (= "git push -u --recurse-submodules=no origin feat/branch" (first @cmds))))))
+      (is (= [push-auth/origin-target-argv push-auth/push-url-argv
+              ["git" "push" "-u" "--recurse-submodules=no" "origin" "refs/heads/feat/branch:refs/heads/feat/branch"]]
+             @cmds)
+          "the reads of origin's push target and push URLs, then the push"))))
 
 ;; ============================================================================
 ;; create-pr! tests
@@ -627,8 +647,8 @@
     (let [[exec cmds] (create-mock-executor
                        :responses {"git push" {:exit-code 0 :stdout "" :stderr ""}})]
       (sandbox/push-branch! exec "env-1" "feat/test" {:env {"GH_TOKEN" "tok123"}})
-      (is (= 1 (count @cmds)))
-      (is (clojure.string/includes? (first @cmds) "git push")))))
+      (is (= 3 (count @cmds)) "the reads of origin's push target and push URLs, then one push")
+      (is (clojure.string/includes? (cmd-str (nth @cmds 2)) "git push")))))
 
 (deftest ^{:stratum 2} push-branch-no-token-no-fallback-test
   (testing "push-branch! returns failure without fallback when no GH_TOKEN"
