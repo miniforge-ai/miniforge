@@ -18,6 +18,7 @@
 (ns ai.miniforge.sandbox.controller-integration-test
   (:require
    [ai.miniforge.agent-environment.interface :as environment]
+   [ai.miniforge.agent-environment.interface.protocol :as provider]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.effect-transaction.interface :as effect]
    [ai.miniforge.execution-grant.interface :as grant]
@@ -103,7 +104,68 @@
         (is (= :blocked (worker/acquire! reopened id))))
       (is (= 1 @launches)))))
 
+(defn- ^{:stratum 0} installed [inner binding observed!]
+  (reify
+    provider/RecoveryBinding
+    (recovery-binding [_] binding)
+    provider/StagedProvision
+    (start-provision! [_ target request] (provider/start-provision! inner target request))
+    provider/EnvironmentProvider
+    (capabilities [_] (provider/capabilities inner))
+    (probe [_ request] (provider/probe inner request))
+    (observe [_ target] (observed!) (provider/observe inner target))
+    (provision! [_ _ _] (throw (AssertionError. "unexpected provision")))
+    (deprovision! [_ _] (throw (AssertionError. "unexpected delete")))
+    (cancel! [_ _] (throw (AssertionError. "unexpected cancel")))
+    (exec! [_ _ _] (throw (AssertionError. "unexpected exec")))
+    (read-file [_ _ _] (throw (AssertionError. "unexpected read")))
+    (write-file! [_ _ _ _] (throw (AssertionError. "unexpected write")))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-restart-after-the-lease-was-recorded
+  (w/exercise!
+   (fn [{:keys [ports target fence] :as config} id events]
+     (let [settings (checks/controller target (str (:directory ports) "/leases") (atom []))
+           pin (apply str (repeat 64 "a"))
+           observed (atom 0)
+           allowed (atom true)
+           calls (atom [])
+           access? (fn [actor scope] (swap! calls conj [actor scope]) @allowed)
+           mount (partial installed (:provider settings))
+           service (assoc config :current! (constantly fx/context) :resolve! (partial w/plan target))
+           attach (partial acquisition/attach service)
+           runtime (assoc settings :provider (mount pin #(swap! observed inc)))
+           launched (attach runtime)
+           lost (fn [handle]
+                  (is (nil? ((:observe! (attach runtime)) handle)))
+                  (lost-reply! (:observe! launched) fence handle))
+           approved (assoc runtime :authorize-recovery? access?)
+           probe! #(worker/recover! (dissoc (attach %) :start! :observe!) id)]
+       (is (= :unconfirmed (worker/acquire! (assoc launched :observe! lost) id)))
+       (is (= 3 (count (events))))
+       (withdraw! ports id)
+       (reset! observed 0)
+       (doseq [other [settings runtime (assoc runtime :authorize-recovery? (constantly :allow))
+                      (assoc approved :provider (mount (apply str (repeat 64 "b")) #(swap! observed inc)))]]
+         (is (= :unconfirmed (probe! other)))
+         (is (= 3 (count (events)))))
+       (is (zero? @observed))
+       (is (empty? @calls))
+       (is (= :unconfirmed (probe! (assoc approved :provider (mount pin #(reset! allowed false))))))
+       (is (= 3 (count (events))))
+       (reset! allowed true)
+       (is (= :acquired (probe! approved)))
+       (is (= 4 (count (events))))
+       (is (= 1 @observed))
+       (is (= 4 (count @calls)))
+       (is (= 1 (count (distinct @calls))))
+       (let [[actor scope] (first @calls)]
+         (is (= (:acting settings) actor))
+         (is (= pin (:binding scope)))
+         (is (= 1 (:generation scope)))
+         (is (uuid? (:grant-id scope)))
+         (is (= fx/actor (get-in scope [:request :environment/principal-id]))))))))
 
 (deftest ^{:stratum 1} test-recover-original-lease-after-a-mismatched-reply
   (w/exercise! mismatched-lease!))
