@@ -34,6 +34,7 @@
    [ai.miniforge.agent.result-boundary :as result-boundary]
    [ai.miniforge.agent.reviewer :as reviewer]
    [ai.miniforge.agent.reviewer.artifact :as reviewer-artifact]
+   [ai.miniforge.agent.reviewer.llm-response :as llm-response]
    [ai.miniforge.agent.tester :as tester]
    [ai.miniforge.agent.submission-recovery :as submission-recovery]
    [ai.miniforge.llm.interface :as llm]
@@ -325,11 +326,12 @@
       (is (= {:tokens 5 :cost-usd 0.5 :usage-unavailable? true :cost-unavailable? true} (spend result))))))
 
 (deftest ^{:stratum 1} a-split-review-asked-for-again-keeps-its-spend-test
-  (testing "given a second rejection that names no finding → no review, and what every session spent"
+  (testing "given a second rejection that names no finding → no review for the enumeration retry, and what every session spent"
     (with-redefs [llm/chat (fn [& _] {:success true :content empty-rejection :tokens 7 :cost-usd 0.25})]
       (is (= {:parsed-content nil :tokens 14 :cost-usd 0.5}
-             (select-keys (@#'reviewer/recover-review-across-sessions
-                           {} {:type :fake} ["s1" "s2"] nil "prompt" nil)
+             (select-keys (llm-response/only-well-formed
+                           (@#'reviewer/recover-review-across-sessions
+                            {} {:type :fake} ["s1" "s2"] nil "prompt" nil))
                           [:parsed-content :tokens :cost-usd]))))))
 
 (deftest ^{:stratum 1} planner-metrics-hold-both-turns-test

@@ -18,6 +18,7 @@
 (ns ai.miniforge.agent.reviewer-test
   "Tests for the reviewer agent."
   (:require
+   [clojure.edn :as edn]
    [clojure.string :as str]
    [clojure.test :refer [deftest testing is]]
    [ai.miniforge.agent.artifact-session :as artifact-session]
@@ -365,6 +366,9 @@
   "A spec-level rejection whose only issue is a warning, citing no evidence."
   (pr-str {:review/decision :changes-requested
            :review/issues [{:severity :warning :description "no retention check"}]}))
+
+(defn- ^{:stratum 0} merged-review [& contents]
+  (pr-str (apply merge (map edn/read-string contents))))
 
 (def ^{:stratum 0} ^:private ledger-blocker
   "The blocker a spec-level rejection names in `ledger-path`."
@@ -1341,7 +1345,14 @@
                                       spec-review-input [warnings-only-rejection ledger-rejection])]
       (is (= 2 llm-calls) "the first call and one evidence retry")
       (is (= :changes-requested (get-in result [:output :review/decision])))
-      (is (= [ledger-blocker] (get-in result [:output :review/blocking-issues]))))))
+      (is (= [ledger-blocker] (get-in result [:output :review/blocking-issues])))))
+  (testing "given an approval citing no evidence, then a warnings-only rejection
+            citing evidence that holds → a conditional approval"
+    (let [retry (merged-review evidenced-approval warnings-only-rejection)
+          {:keys [result llm-calls]} (invoke-reviewer-with-outputs
+                                      spec-review-input [unevidenced-approval retry])]
+      (is (= 2 llm-calls) "the first call and one evidence retry")
+      (is (= :conditionally-approved (get-in result [:output :review/decision]))))))
 
 ;; parse-review-response tests (incl. malformed-issue, nil-line, all-nil-
 ;; optional) moved to reviewer/llm_response_test.clj (PR-F).

@@ -97,21 +97,41 @@
   (cond-> (merge normalized spent)
     retry (merge (session/answer-record [normalized retry]))))
 
+(defn- ^{:stratum 0} warnings-only-reading? [gate-blocking call decision in-scope-issues]
+  (let [review (:parsed-content call)]
+    (llm-response/warnings-only-rejection?
+     {:llm-decision decision
+      :decisions    (or (:session-decisions call) [(:review/decision review)])
+      :llm-issues   in-scope-issues
+      :blocking     (into (vec gate-blocking) (:review/blocking-issues review))})))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} recover-review-across-sessions
   "Ask once more for a review, with RETRY-PROMPT. The retry runs as the
    review did, in a read-only session per system with the same tools, but on
    its own progress monitor: the review's monitor may have little of its
-   time left. The result has a review only when the retry is well-formed."
+   time left. The caller decides whether the retry's review can stand."
   [context llm-client systems on-chunk retry-prompt budget-usd]
   (let [monitor      (reviewer-prompts/create-reviewer-progress-monitor)
         max-turns    (get @reviewer-prompts/reviewer-prompt-data
                           :prompt/enumeration-retry-max-turns
                           reviewer-prompts/default-enumeration-retry-max-turns)]
-    (llm-response/only-well-formed
-     (invoke-reviewer-sessions context llm-client retry-prompt on-chunk systems
-                               monitor budget-usd max-turns))))
+    (invoke-reviewer-sessions context llm-client retry-prompt on-chunk systems
+                              monitor budget-usd max-turns)))
+
+(defn- ^{:stratum 1} usable-evidence-retry [review-scope gate-blocking retry]
+  (let [review         (:parsed-content retry)
+        decision       (issues/normalize-llm-decision (:review/decision review))
+        in-scope       (:in-scope (scope/partition-issues-by-scope review-scope (get review :review/issues [])))
+        warnings-only? (warnings-only-reading? gate-blocking retry decision in-scope)]
+    (cond-> retry
+      (not (or warnings-only? (llm-response/well-formed-recovery? review))) (assoc :parsed-content nil))))
+
+(defn- ^{:stratum 1} standing-warnings-only? [warnings-only? gate-blocking retry decision in-scope-issues]
+  (if (:parsed-content retry)
+    (warnings-only-reading? gate-blocking retry decision in-scope-issues)
+    warnings-only?))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -328,21 +348,19 @@
                     ;; issues are all warnings and nits is a conditional
                     ;; approval. It is decided on the review the reviewer
                     ;; gave, and such a review gets no enumeration retry.
-                    warnings-only? (llm-response/warnings-only-rejection?
-                                    {:llm-decision initial-llm-decision
-                                     :decisions    (or (:session-decisions normalized)
-                                                       [(:review/decision llm-review)])
-                                     :llm-issues   initial-llm-issues
-                                     :blocking     (into (vec (:blocking-issues gate-result))
-                                                         (:review/blocking-issues llm-review))})
+                    gate-blocking (:blocking-issues gate-result)
+                    warnings-only? (warnings-only-reading?
+                                    gate-blocking normalized initial-llm-decision initial-llm-issues)
 
                     ;; EVIDENCE GATE: the review of a spec's whole change
                     ;; cites evidence for each acceptance criterion. An
                     ;; approval whose evidence does not hold is asked for
                     ;; again once, in the enumeration retry's slot (that
-                    ;; retry follows a rejection, this one an approval). Gate
-                    ;; blockers reject the change whatever its evidence.
-                    gate-blocking (:blocking-issues gate-result)
+                    ;; retry follows a rejection, this one an approval). The
+                    ;; retry's review stands if the first review's would:
+                    ;; one that rejects with only warnings and nits is a
+                    ;; conditional approval. Gate blockers reject the change
+                    ;; whatever its evidence.
                     initial-evidence-findings
                     (when (empty? gate-blocking)
                       (evidence-gate/findings
@@ -367,20 +385,23 @@
                                           {:data {:initial-decision    initial-llm-decision
                                                   :initial-issue-count (count initial-llm-issues)
                                                   :gate-blocking-count (count gate-blocking)}})
-                                (recover-review-across-sessions
-                                 context llm-client session-systems on-chunk
-                                 (reviewer-prompts/enumeration-retry-prompt user-prompt content)
-                                 budget-usd))
+                                (llm-response/only-well-formed
+                                 (recover-review-across-sessions
+                                  context llm-client session-systems on-chunk
+                                  (reviewer-prompts/enumeration-retry-prompt user-prompt content)
+                                  budget-usd)))
 
                             initial-evidence-findings
                             (do (log/info logger :reviewer
                                           :reviewer/criteria-evidence-retry
                                           {:data {:finding-count (count initial-evidence-findings)}})
-                                (recover-review-across-sessions
-                                 context llm-client session-systems on-chunk
-                                 (reviewer-prompts/evidence-retry-prompt
-                                  user-prompt content initial-evidence-findings)
-                                 budget-usd)))
+                                (usable-evidence-retry
+                                 review-scope gate-blocking
+                                 (recover-review-across-sessions
+                                  context llm-client session-systems on-chunk
+                                  (reviewer-prompts/evidence-retry-prompt
+                                   user-prompt content initial-evidence-findings)
+                                  budget-usd))))
                     recovered-review (:parsed-content retry)
                     ;; The retry spent tokens whether or not its review is
                     ;; used, so every exit below reports both calls.
@@ -424,11 +445,12 @@
                                         recovered-issues-filtered-out)
                                        initial-llm-out-of-scope)
 
-                    ;; A retried review stands on its own decision: the
-                    ;; warnings-only reading is the initial review's.
+                    ;; A retried review is read as the first one is: one that
+                    ;; rejects with only warnings and nits is a conditional
+                    ;; approval.
+                    read-warnings-only? (standing-warnings-only? warnings-only? gate-blocking retry llm-decision llm-issues)
                     llm-supported-decision (llm-response/supported-decision
-                                            (and warnings-only? (nil? recovered-review))
-                                            llm-decision llm-issues)
+                                            read-warnings-only? llm-decision llm-issues)
                     evidence-findings (when (empty? gate-blocking)
                                         (evidence-gate/findings
                                          input artifact (or recovered-review llm-review)

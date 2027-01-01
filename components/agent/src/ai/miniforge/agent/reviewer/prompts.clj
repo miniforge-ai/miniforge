@@ -47,6 +47,7 @@
             [ai.miniforge.agent.gate-findings :as gate-findings]
             [ai.miniforge.agent.messages :as msg]
             [ai.miniforge.agent.prompts :as prompts]
+            [ai.miniforge.agent.reviewer.evidence-gate :as evidence-gate]
             [ai.miniforge.agent.reviewer.scope :as scope]
             [clojure.string :as str]))
 
@@ -192,7 +193,7 @@
        "has_constraints" (not (str/blank? (str constraints)))
        "has_acceptance_criteria" (some? acceptance-criteria)
        "acceptance_criteria" (map criteria/bullet-text acceptance-criteria)
-       "cite_evidence" (boolean (and acceptance-criteria (:task/criteria-evidence? input)))
+       "cite_evidence" (evidence-gate/asks-evidence? input artifact)
        "has_dependent_tasks" (boolean (seq dependent-tasks))
        "dependent_tasks" (map dependent-task-entry dependent-tasks)
        "artifact_text" artifact-text

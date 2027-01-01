@@ -72,6 +72,14 @@
       (is (str/includes? (first (evidence-gate/findings spec-input artifact review :approved))
                          "the cited file README.md is not one the change touched")))))
 
+(deftest ^{:stratum 2} asks-evidence-only-of-a-spec-change-test
+  (testing "given the spec's criteria and a changed file → evidence is asked for"
+    (is (true? (evidence-gate/asks-evidence? spec-input artifact))))
+  (testing "given a DAG task's review, no criteria, or no changed file → it is not"
+    (is (false? (evidence-gate/asks-evidence? (dissoc spec-input :task/criteria-evidence?) artifact)))
+    (is (false? (evidence-gate/asks-evidence? (dissoc spec-input :task/acceptance-criteria) artifact)))
+    (is (false? (evidence-gate/asks-evidence? spec-input {:code/files []})))))
+
 (deftest ^{:stratum 2} gate-checks-only-an-approval-of-a-spec-change-test
   (let [review {:review/criteria-evidence []}]
     (testing "given a rejection → nothing to check"

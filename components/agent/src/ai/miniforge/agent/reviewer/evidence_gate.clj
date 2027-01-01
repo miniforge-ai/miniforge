@@ -62,22 +62,30 @@
             :reason    (msg/t (reason-keys problem)
                               {:file (:file cited) :name (:name cited)})})))
 
+(defn ^{:stratum 1} asks-evidence?
+  "True when the review of ARTIFACT must cite evidence for each of INPUT's
+   acceptance criteria: INPUT asks for it, has criteria, and the change
+   touched a file with content. A change that touched no file, as when its
+   spec was found already done, can show no criterion met, so its review is
+   neither asked for evidence nor held to it."
+  [input artifact]
+  (boolean (and (:task/criteria-evidence? input)
+                (criteria/items (:task/acceptance-criteria input))
+                (seq (changed-texts artifact)))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} findings
   "One blocking issue for each acceptance criterion that REVIEW, with
    DECISION an approval, does not show met by the files ARTIFACT changed,
-   numbered as the review prompt numbers them. Nil when INPUT asks for no
-   evidence or has no criteria, when the decision is not an approval, or
-   when the change touched no file, as when its spec was found already
-   done: nothing in a change can show such a criterion met."
+   numbered as the review prompt numbers them. Nil when the review was not
+   asked for evidence (`asks-evidence?`) or the decision is not an approval."
   [input artifact review decision]
-  (let [items   (some-> (criteria/items (:task/acceptance-criteria input)) vec)
-        changed (changed-texts artifact)]
-    (when (and (:task/criteria-evidence? input) items (seq changed)
+  (let [items (some-> (criteria/items (:task/acceptance-criteria input)) vec)]
+    (when (and (asks-evidence? input artifact)
                (contains? llm-response/approval-decisions decision))
       (seq (map (partial finding-text items)
-                (evidence/findings (count items) (cited-evidence review) changed))))))
+                (evidence/findings (count items) (cited-evidence review) (changed-texts artifact)))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

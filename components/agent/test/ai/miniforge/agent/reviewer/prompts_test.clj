@@ -339,7 +339,8 @@
                       (reviewer-prompts/build-review-prompt
                        (merge {:task/title "t"
                                :task/scope ["src"]
-                               :task/artifact {:code/files []}
+                               :task/artifact {:code/files [{:path "src/a.clj" :action :modify
+                                                             :content "(ns a)"}]}
                                :task/acceptance-criteria ["The gate passes" "It logs"]}
                               extra)))]
     (testing "given the spec's criteria → numbered, with the evidence section before the code"
@@ -355,6 +356,11 @@
     (testing "given the flag with no criteria → no evidence section"
       (is (not (str/includes? (prompt-with {:task/criteria-evidence? true
                                             :task/acceptance-criteria nil})
+                              evidence-heading))))
+    (testing "given the flag and a change that touched no file, as for a spec
+              found already done → no evidence section"
+      (is (not (str/includes? (prompt-with {:task/criteria-evidence? true
+                                            :task/artifact {:code/files []}})
                               evidence-heading))))))
 
 (deftest ^{:stratum 1} build-review-prompt-renders-dependent-tasks-before-code-test
