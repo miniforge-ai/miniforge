@@ -50,7 +50,7 @@
         (is (= 2 (:ledger/revision (data/pay-order! (:ledger (source)) (scope original) 4281 1))))
         (fixture/with-test-ledger
           (fn [dest]
-            (check! {:source (source) :destination (dest) :authorized? (constantly true)} request read!)))))))
+            (check! {:operation (random-uuid) :source (source) :destination (dest) :authorized? (constantly true)} request read!)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -67,6 +67,8 @@
          (is (= [(assoc rows :fingerprint fingerprint)] @calls)))
        (is (= {:revision 2 :orders []} (view source :source)))
        (is (= {:revision 1 :orders sample/joined} (view destination :destination)))
+       (doseq [other [nil (random-uuid) (get-in request [:source :ticket :operation])]]
+         (is (anomaly/anomaly? (clone/reconcile! (assoc ports :operation other) request sample/plan (fn [_] (is false))))))
        (is (anomaly/anomaly? (inspect! (assoc request :project "different") read!)))
        (is (anomaly/anomaly? (inspect! request #(assoc (read! %) :orders []))))
        (is (= 1 (:ledger/revision (inspect! request read!))))))))

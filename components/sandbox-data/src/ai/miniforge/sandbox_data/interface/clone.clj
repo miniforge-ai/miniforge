@@ -35,7 +35,7 @@
         port [:and plain [:map [:ledger :any] [:expected plain]]]]
     (m/validator
      [:tuple
-      [:and plain [:map [:source port] [:destination port] [:authorized? fn?]]]
+      [:and plain [:map [:operation :uuid] [:source port] [:destination port] [:authorized? fn?]]]
       [:and plain [:map {:closed true} [:source side] [:destination side] [:revision pos-int?]
                    [:project [:and :string [:re #"\A[A-Za-z0-9_-]{1,256}\z"]]]]]])))
 
@@ -55,7 +55,8 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} deliver!
-  "Hold both service fences. Supply authenticated seed tickets, pinned
+  "Hold both service fences. Supply a distinct clone operation UUID
+   in the ports, authenticated seed tickets, pinned
    ledgers, the revalidated plan and independent storage and credential
    observations. Check both leases, resources, deadline and permissions
    on the full request in authorized? and again at destination handoff.

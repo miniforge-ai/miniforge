@@ -51,7 +51,7 @@
 
 (defn ^{:stratum 0} provision! [{:keys [target fence] :as config} runtime basis input]
   (let [approval {:admission basis :principal fx/actor :target target :policy :allow :policy-revision 1
-                  :policy-hash (apply str (repeat 64 "b")) :admitted-at w/epoch :expires-at (.plusSeconds w/epoch 120)}
+                  :policy-hash (apply str (repeat 64 "b")) :admitted-at w/epoch :expires-at (.plusSeconds w/epoch (get config :duration 120))}
         resolve! #(dispatch/resolve-orders % approval input w/epoch)
         settings (acquisition/attach (assoc config :current! (constantly fx/context) :resolve! resolve!) runtime)
         id (:operation-id basis)]
@@ -72,10 +72,11 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} seed! [{:keys [calls acknowledge?]} data request]
+(defn- ^{:stratum 1} seed! [{:keys [calls acknowledge? baseline]} data request]
   (let [order (first (:orders request))
         item {:order (:id order) :customer "Example" :due (:due order)}]
     (swap! calls conj :seed)
+    (reset! baseline [item])
     (reset! data (assoc (select-keys request [:tenant :environment]) :revision 1 :orders [item]))
     (reply (if @acknowledge? {:revision 1} {}))))
 
@@ -96,7 +97,7 @@
       "POST /reset HTTP/1.0" (do
                                (swap! calls conj :reset)
                                (when (= (:revision @data) (:revision request))
-                                 (swap! data update :revision inc))
+                                 (swap! data #(-> % (update :revision inc) (assoc :orders @(:baseline state)))))
                                (reply (if @(:acknowledge? state) {:revision (:revision @data)} {})))
       "POST /read HTTP/1.0" (observe! calls data challenge))))
 

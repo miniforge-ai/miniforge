@@ -31,7 +31,8 @@
         to (:ticket destination)
         src (get-in ports [:source :expected])
         dst (get-in ports [:destination :expected])]
-    (and (= (:tenant from) (:tenant to)) (= (:target from) (:target to))
+    (and (not= (:operation ports) (:operation from)) (not= (:operation ports) (:operation to))
+         (= (:tenant from) (:tenant to)) (= (:target from) (:target to))
          (= (:plan-digest from) (:plan-digest to))
          (every? #(not= (% from) (% to)) [:environment :uid :operation :attempt :run :intent-digest])
          (not= (:credential-digest source) (:credential-digest destination))
@@ -56,7 +57,7 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} transfer! [origin {:keys [db action] :as job} ports request call!]
-  (let [entry {:request request :source (get-in ports [:source :expected])
+  (let [entry {:operation (:operation ports) :request request :source (get-in ports [:source :expected])
                :destination (get-in ports [:destination :expected])}
         claim {:ledger/revision 1 :ledger/entry entry}
         live? #(allowed? origin job request)
