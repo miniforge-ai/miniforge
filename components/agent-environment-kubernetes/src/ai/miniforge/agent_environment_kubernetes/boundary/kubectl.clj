@@ -36,6 +36,7 @@
 (def ^{:stratum 0} outcome-failures
   "The anomaly type and reason for each way a call can end without exiting."
   {:timed-out [:timeout :anomalies.agent-environment-kubernetes/kubectl-timeout]
+   :unconfirmed [:unavailable :anomalies.agent-environment-kubernetes/exec-status-unknown]
    :overflowed [:exhausted :anomalies.agent-environment-kubernetes/output-limit-exceeded]
    :interrupted [:unavailable :anomalies.agent-environment-kubernetes/kubectl-interrupted]})
 
@@ -101,8 +102,10 @@
    started and the call is `operation-deadline-passed`."
   [settings args stdin]
   (let [deadline-ms (call-deadline-ms settings)
+        expires (when-let [end (:kubernetes/deadline-nanos settings)]
+                  (min end (deadline-in deadline-ms)))
         proc (when (pos? deadline-ms) (started (argv settings args) args))
-        limits {:deadline-ms deadline-ms
+        limits {:deadline-ms deadline-ms :deadline-nanos expires
                 :max-bytes (:kubernetes/max-output-bytes settings)
                 :grace-ms (:kubernetes/stop-grace-ms settings)}]
     (cond

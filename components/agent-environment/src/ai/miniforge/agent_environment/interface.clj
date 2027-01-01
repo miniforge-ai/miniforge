@@ -578,6 +578,16 @@
   [reason data]
   (refusal/reason-anomaly reason data))
 
+(defn ^{:stratum 0} exec-on-workload!
+  "Run one private input exchange only on the original workload.
+   The provider must confirm the channel and enforce the deadline
+   across setup and execution. The Kubernetes private channel accepts
+   up to 509 UTF-8 payload bytes. No fallback to unbound execution."
+  [c acting lease command uid until]
+  (or (v/check v/Acting acting schema/Lease lease schema/NonBlank uid [:fn #(instance? java.time.Instant %)] until
+               schema/Command command)
+      (lifecycle/exec-on-workload! c acting lease command uid until)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} create-stored-controller
