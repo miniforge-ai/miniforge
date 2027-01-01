@@ -185,7 +185,7 @@
                (ledger/entry inner (lease/request-key req))))))))
 
 (deftest ^{:stratum 1} retain-created-identity-across-cleanup-retries
-  (doseq [placement [nil (apply str (repeat 64 "b"))]]
+  (doseq [[placement binding] [[nil :recovery/unbound] [nil pin] [(apply str (repeat 64 "b")) pin]]]
     (let [{:keys [a c inner] :as world} (faults/outage-world)
           req (cond-> (fx/request world a) placement (assoc :environment/placement-id placement))
           entry #(ledger/entry inner (lease/request-key req))
@@ -194,7 +194,7 @@
                      (swap! calls conj target)
                      {:observed/uid "cluster/namespace" :observed/generation 1 :observed/ready? false})
           delete! (fn [target] (swap! calls conj target) {:deprovision/steps []})
-          service (provider pin observe! delete!)
+          service (provider binding observe! delete!)
           launch (assoc c :controller/provider service)
           restart #(faults/controller-over world inner {:provider service :clock % :authorize-recovery? (constantly true)})]
       (is (= :new (:decision/kind (controller/claim! launch req (faults/grant-id world) true))))
