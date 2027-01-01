@@ -17,17 +17,12 @@
 ;; limitations under the License.
 (ns ai.miniforge.sandbox-admin.schema
   "The field shapes shared by v1 responses and submitted forms."
-  (:import
-   [java.time Instant]
-   [java.time.format DateTimeParseException]))
+  (:require
+   [ai.miniforge.sandbox-lifecycle.interface.time :as time]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} Reference [:re #"\A[A-Za-z0-9_-]{1,256}\z"])
-
-(defn- ^{:stratum 0} instant? [text]
-  (try (some? (Instant/parse text))
-       (catch DateTimeParseException _ false)))
 
 (def ^{:stratum 0} Text "Text with something to read in it." [:re #"(?U)\S"])
 
@@ -41,8 +36,8 @@
 
 (def ^{:stratum 0} Data [:map [:kind :string] [:profile {:optional true} :string] [:seed {:optional true} int?]])
 
-;------------------------------------------------------------------------------ Layer 1
+(def ^{:stratum 0} Time [:and :string [:fn time/seconds]])
 
-(def ^{:stratum 1} Time [:and :string [:fn instant?]])
+;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} Named [:map [:id Reference] [:name :string]])

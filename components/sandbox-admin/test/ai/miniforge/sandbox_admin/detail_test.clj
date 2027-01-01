@@ -111,6 +111,29 @@
     (is (every? #(browser/shows? applied %) ["Completed" "<dd>10 s</dd>"]))
     (is (not (browser/shows? applied "data-refresh")))))
 
+(deftest ^{:stratum 1} event-times-survive-the-operation-page
+  (doseq [[start end elapsed] [["2026-01-15T11:59:58.0000000001Z" "2026-01-15T12:00:00Z" "1 s"]
+                               ["2016-12-31t23:59:60.1234567891Z" "2017-01-01T00:00:00.1234567891Z" "1 s"]
+                               ["2016-12-31T23:59:59Z" "2017-01-01T00:00:00Z" "2 s"]]]
+    (let [page (operation-page :state "failed" :requestedAt start :changedAt end)]
+      (is (= 200 (:status page)))
+      (is (browser/shows? page start))
+      (is (browser/shows? page end))
+      (is (browser/shows? page (str "<dd>" elapsed "</dd>")))))
+  (is (browser/shows? (operation-page :requestedAt "2026-01-15T11:59:58.0000000001Z") "<dd>1 s</dd>"))
+  (doseq [bad ["2016-12-30T23:59:60Z" "2026-02-29T12:00:00Z" "2026-01-14T24:00:00Z"
+               "2026-01-15T11:59:00+00:00" "2026-01-15T11:59:00.Z" "2026-01-15T11:59:00z"]]
+    (is (= 502 (:status (operation-page :changedAt bad))) bad)))
+
+(deftest ^{:stratum 1} fractional-observation-and-expiry
+  (let [show #(detail-of (assoc samples/environment :observedAt % :expiresAt "2026-01-15T12:00:00.9999999999Z"))
+        early (show "2026-01-15T11:58:00.0000000001Z")
+        late (show "2026-01-15T12:02:00.0000000001Z")]
+    (is (= 200 (:status early) (:status late)))
+    (is (browser/shows? early "data-tone=\"ok\">Healthy<"))
+    (is (browser/shows? late "data-tone=\"neutral\">Healthy<"))
+    (is (browser/shows? early "data-tone=\"neutral\">Access active<"))))
+
 (deftest ^{:stratum 1} service-text-cannot-become-markup
   (let [page (detail-of (assoc samples/environment :name "<img src=x>" :services [{:name "<img src=y>" :status "<img>"}]))]
     (is (= 200 (:status page)))
