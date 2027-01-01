@@ -144,4 +144,28 @@
             (is (nil? (decision/confirm! (assoc ports :clock sample!) ctx))))
           (finally (.unlock fence)))))))
 
+(deftest ^{:stratum 2} preserve-fatal-causes-at-both-lookups
+  (fx/with-store
+    (fn [open]
+      (let [[{:keys [fence] :as ports} ctx _ _ pool claim] (prepare (open))
+            fatal (AssertionError. "fixture")
+            fail! (fn [port failure]
+                    (decision/confirm! (assoc ports port (fn [_] (throw failure))) ctx))]
+        (is (= :reserved (admission/reserve! (open) pool claim)))
+        (.lock fence)
+        (try
+          (doseq [port [:current! :confirm-active!]
+                  wrap [identity (fn [cause] (ex-info "lookup" {} cause))]]
+            (is (nil? (fail! port (wrap (java.io.IOException. "unavailable")))))
+            (is (identical? fatal (try (fail! port (wrap fatal)) (catch Error error error))))
+            (let [result (fail! port (wrap (InterruptedException.)))
+                  interrupted (.isInterrupted (Thread/currentThread))]
+              (Thread/interrupted)
+              (is (nil? result))
+              (is interrupted)))
+          (is (some? (decision/confirm! ports ctx)))
+          (finally
+            (Thread/interrupted)
+            (.unlock fence)))))))
+
 (comment (require-the-live-authorized-reservation))
