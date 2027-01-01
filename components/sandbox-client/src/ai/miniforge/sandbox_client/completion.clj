@@ -93,9 +93,11 @@
           tenant (parse-uuid (:tenant pins))]
       (cond
         (map? history) history
-        (if create?
-          (verification/confirmed? tenant id limit snapshot history)
-          (verification/confirmed-action? tenant id limit snapshot history receipt))
-        {:outcome :verified :value view}
-        :else {:outcome :uncertain :operation-id id}))
+        create? (if (verification/confirmed? tenant id limit snapshot history)
+                  {:outcome :verified :value view}
+                  {:outcome :uncertain :operation-id id})
+        :else (case (verification/action-result tenant id limit snapshot history receipt)
+                :verified {:outcome :verified :value view}
+                :unproven (assoc recovery :outcome :uncertain)
+                {:outcome :uncertain :operation-id id})))
     (assoc recovery :outcome :uncertain)))

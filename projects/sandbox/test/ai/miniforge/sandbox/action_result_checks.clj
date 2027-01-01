@@ -40,6 +40,8 @@
                        response)))
         result (client/invoke! (assoc settings :send! replace!) [:status op])]
     (is @changed)
+    (when (= ["nextCursor"] path)
+      (is (= {:outcome :uncertain :operation-id op} result)))
     (is (contains? #{:resync :uncertain} (:outcome result)))))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -80,12 +82,12 @@
           interrupted? (Thread/interrupted)]
       (is interrupted?)
       (is (= :interrupted (:outcome result))))
-    (doseq [wrong [(update receipt :revision inc) (update receipt :mapping-revision inc)
+    (doseq [wrong [(dissoc receipt :evidence) (update receipt :revision inc) (update receipt :mapping-revision inc)
                    (assoc receipt :operation (random-uuid)) (assoc-in receipt [:pins :target] "other")
                    (assoc receipt :source (str (random-uuid))) (assoc receipt :status :failed)
                    (assoc receipt :attempt (random-uuid)) (assoc receipt :evidence (random-uuid))]]
       (let [changed (assoc settings :action-receipt! (constantly wrong))]
-        (is (= :uncertain (:outcome (client/invoke! changed [:status op]))))))
+        (is (= (call! [:status op]) (client/invoke! changed [:status op])))))
     (let [result (client/invoke! trusted [:status op])]
       (is (= :verified (:outcome result)))
       (is (= (:target observation) (get-in result [:value "environmentId"]))))

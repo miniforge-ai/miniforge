@@ -48,6 +48,10 @@ independent confirmation of the original action. Reset and clone
 also require the independently authenticated final observation.
 Never derive this record from the replay being checked. Without it
 the client reports uncertainty and preserves cursor and position.
+If a complete reset or clone replay disagrees with the receipt, preserve
+the matching snapshot and replay position and cursor for recovery.
+An inconsistent replay cursor cannot establish that recovery point.
+In that case keep only the operation ID and read status again.
 The installed CLI records a validated create acceptance in a new
 owner-only file under the protected installation root. It binds the
 operation to the operator, tenant, target, caller and credential file.

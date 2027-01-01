@@ -76,16 +76,16 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} confirmed? [snapshot {:strs [events nextCursor]} receipt]
+(defn ^{:stratum 2} result [snapshot {:strs [events nextCursor]} receipt]
   (let [{:strs [action state environmentId requestedAt changedAt cursor position operationRevision]} snapshot
         times (mapv #(get % "recordedAt") events)]
-    (and (= action-length position (count events)) (= 3 operationRevision)
-         (= cursor nextCursor) (= state "ready") (not (contains? snapshot "reasonCode"))
-         (false? (get snapshot "cancellable")) (#{"reset" "clone"} action)
-         (= requestedAt (get-in events [0 "occurredAt"])) (= changedAt (peek times))
-         (= (subvec times 1) (mapv #(get % "occurredAt") (rest events)))
-         (settlement/ordered? (into [requestedAt] times))
-         (binding? action environmentId events) (sequence? action events)
-         (matches? receipt action environmentId events))))
+    (when (and (= action-length position (count events)) (= 3 operationRevision)
+               (= cursor nextCursor) (= state "ready") (not (contains? snapshot "reasonCode"))
+               (false? (get snapshot "cancellable")) (#{"reset" "clone"} action)
+               (= requestedAt (get-in events [0 "occurredAt"])) (= changedAt (peek times))
+               (= (subvec times 1) (mapv #(get % "occurredAt") (rest events)))
+               (settlement/ordered? (into [requestedAt] times))
+               (binding? action environmentId events) (sequence? action events))
+      (if (matches? receipt action environmentId events) :verified :unproven))))
 
-(comment (confirmed? {} {} {}))
+(comment (result {} {} {}))
