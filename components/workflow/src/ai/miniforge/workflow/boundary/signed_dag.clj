@@ -57,7 +57,7 @@
                                :execution/phase-results]))))))
 
 (defn- ^{:stratum 0} failed []
-  {:execution/status :failed :execution/error (messages/t :dag/unverified-child)})
+  {:execution/status :failed :execution/errors [{:message (messages/t :dag/unverified-child)}]})
 
 ;------------------------------------------------------------------------------ Layer 1
 

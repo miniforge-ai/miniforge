@@ -10,6 +10,7 @@
             [ai.miniforge.workflow.chain-current-lifecycle-support :as support]
             [ai.miniforge.workflow.delegated-child-fixtures :as delegated]
             [ai.miniforge.workflow.interface.signed-dag :as dag]
+            [ai.miniforge.workflow.messages :as messages]
             [babashka.fs :as fs]
             [clojure.test :refer [deftest is]]))
 
@@ -102,6 +103,8 @@
              (let [answer (dag/execute! target actor)]
                (if fault
                  (do (is (false? (:success? answer)))
+                     (is (= [{:task-id a :message (messages/t :dag/unverified-child)}]
+                            (:task-failures answer)) (str fault))
                      (is (= #{a} (set (keys @sent))))
                      (is (empty? (:dag/child-runs answer))))
                  (check-merge! answer @sent a b c d))))))))))
