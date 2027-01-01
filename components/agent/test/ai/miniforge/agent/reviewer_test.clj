@@ -442,9 +442,8 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} ^:private spec-review-input
-  "Review input as `build-review-task` builds it for the review of a spec's
-   whole change: the spec's criterion, with evidence asked for, and a change
-   to one source file."
+  "Review input as `build-review-task` builds it for the review of a spec's whole
+   change: the spec's criterion, with evidence asked for, and a one-file change."
   {:task/title               "T"
    :task/scope               ["src"]
    :task/acceptance-criteria ["Entries are logged"]

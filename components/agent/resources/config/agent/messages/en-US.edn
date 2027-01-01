@@ -104,7 +104,7 @@
   "its evidence leaves out a key its kind needs (:file for every kind, :quote and :name for :behavior, :name for :code)"
 
   :reviewer.evidence/file-not-found
-  "the cited file {file} is in neither the change nor the repository"
+  "the cited file {file} is in neither the change nor the repository, or was left unread because the cited files the change left alone are too large together"
 
   :reviewer.evidence/not-edited
   "the cited file {file} is one the change left alone or deleted, and a :file citation names a file the change added or edited"

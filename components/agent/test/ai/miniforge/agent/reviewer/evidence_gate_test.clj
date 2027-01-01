@@ -104,6 +104,9 @@
         (let [[finding & more] (evidence-gate/findings spec-input docs-change escaping :approved repo)]
           (is (nil? more))
           (is (str/includes? finding outside-path))))
+      (testing "given a cited file the change left alone that passes the read limit → it is not read"
+        (spit (str (fs/path repo source-path)) (apply str (:content (first (:code/files artifact))) (repeat @#'evidence-gate/max-evidence-bytes \;)))
+        (is (str/includes? (first (evidence-gate/findings spec-input docs-change met-before :approved repo)) source-path)))
       (finally (fs/delete-tree root)))))
 
 (deftest ^{:stratum 2} asks-evidence-only-of-a-spec-change-test

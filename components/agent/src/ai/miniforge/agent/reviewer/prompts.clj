@@ -33,9 +33,8 @@
      it and the warnings implement's gates passed the change with
      (`build-review-prompt`).
    - The bounded enumeration-retry prompt used when the LLM rejects
-     without enumerating blockers (`enumeration-retry-prompt`), and the
-     evidence-retry prompt used when the evidence a spec-level approval
-     cites does not hold (`evidence-retry-prompt`).
+     without enumerating blockers (`enumeration-retry-prompt`), and the one
+     used when a spec-level approval's evidence does not hold (`evidence-retry-prompt`).
 
    Prompt content stays in English on purpose — these are LLM instructions,
    not operator-facing copy, and the LLM was trained on English templates.
@@ -226,9 +225,8 @@
                 {:prior-content prior-content}))
 
 (defn ^{:stratum 2} evidence-retry-prompt
-  "Build the evidence-retry prompt: the ORIGINAL review user-prompt, then the
-   retry instruction with FINDINGS, the evidence gate's reasons the approval
-   does not stand, and the prior output for reference."
+  "Build the evidence-retry prompt: the ORIGINAL review user-prompt, then the retry
+   instruction with FINDINGS, why the approval does not stand, and the prior output."
   [user-prompt prior-content findings]
   (retry-prompt user-prompt :prompt/evidence-retry-template
                 {:prior-content prior-content :findings findings}))

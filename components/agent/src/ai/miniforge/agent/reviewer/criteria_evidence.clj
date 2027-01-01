@@ -17,11 +17,9 @@
 ;; limitations under the License.
 (ns ai.miniforge.agent.reviewer.criteria-evidence
   "Checks the evidence a review cites for each acceptance criterion against
-   the text of each file it cites: the change's copy of a file the change
-   touched, else the repository's copy of one it left alone. A file the
-   change left alone shows only a criterion met before the change, so it
-   may not cite a use of a var or method a changed file defines: a test in
-   the change shows its changed behavior."
+   the text of each file it cites: the change's copy, or the repository's for a file it
+   left alone. That file shows only a criterion met before the change, so may not cite a
+   use of a var or method a changed file defines: a test in the change shows that."
   (:require [ai.miniforge.agent.reviewer.source-forms :as forms]
             [ai.miniforge.agent.reviewer.source-text :as text]
             [ai.miniforge.agent.scope-paths :as paths]
@@ -102,8 +100,7 @@
    as the review's list numbers them; a cited criterion's finding carries
    its first entry as `:entry`. CHANGED maps each path the change touched
    to its text, UNCHANGED each cited file it left alone to the repository's
-   text, and an entry's `:file` must be a key of one; a `:behavior` entry in
-   an UNCHANGED file may not name a var or method a CHANGED file defines. A criterion is
+   text, and an entry's `:file` must be a key of one. A criterion is
    met when any one of its entries shows it, as when a review split into
    sessions cites it more than once.
 

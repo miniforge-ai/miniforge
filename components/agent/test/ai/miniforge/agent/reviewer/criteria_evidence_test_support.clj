@@ -31,8 +31,7 @@
 (def ^{:stratum 0} doc-path "docs/x.md")
 
 (def ^{:stratum 0} deleted-path
-  "A doc the change deleted: `changed` holds it with empty content, as
-   `file-artifacts` reads a deletion."
+  "A doc the change deleted: `changed` holds it empty, as `file-artifacts` reads a deletion."
   "docs/old.md")
 
 (def ^{:stratum 0} script-path "scripts/check.py")

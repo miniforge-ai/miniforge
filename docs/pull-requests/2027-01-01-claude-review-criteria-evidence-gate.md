@@ -62,6 +62,9 @@ citations and acts on the checker's findings.
   the run's worktree, through `file-artifacts/rehydrate-files`, which
   refuses paths that leave the worktree. It takes the worktree from
   `:execution/worktree-path` or `:worktree-path`, as the review phase does.
+  It checks each such file's size before reading it, and reads at most
+  4 MiB of them in all. A file that would take the total past that limit
+  is left unread, so a citation of it does not hold.
   A `:behavior` citation in such a file may not name a var that a changed
   file defines. That includes a var defined inside a form such as `do`,
   in a reader conditional's branch, or in another definition's
@@ -96,14 +99,14 @@ citations and acts on the checker's findings.
 | `components/phase-software-factory/src/ai/miniforge/phase_software_factory/review_task.clj` | `build-review-task` flags the reviewer's task with `:task/criteria-evidence?` |
 | `components/agent/resources/prompts/reviewer.edn` | A flagged review numbers its criteria and gets an evidence section, which lets a criterion met before the change cite a file the change left alone, by `:behavior` or `:code`. New `:prompt/evidence-retry-template` |
 | `components/agent/src/ai/miniforge/agent/reviewer/prompts.clj` | `cite_evidence` template flag, set by `evidence-gate/asks-evidence?`. `evidence-retry-prompt`, sharing a private builder with `enumeration-retry-prompt` |
-| `components/agent/src/ai/miniforge/agent/reviewer/evidence_gate.clj` | New. `asks-evidence?` says which reviews cite evidence; `findings` turns the checker's findings into text, reading a cited file the change left alone from the worktree; `blocking-issues` makes that text review issues; `cited-evidence` reads a review's evidence list |
+| `components/agent/src/ai/miniforge/agent/reviewer/evidence_gate.clj` | New. `asks-evidence?` says which reviews cite evidence; `findings` turns the checker's findings into text, reading a cited file the change left alone from the worktree, up to 4 MiB of such files in all; `blocking-issues` makes that text review issues; `cited-evidence` reads a review's evidence list |
 | `components/agent/src/ai/miniforge/agent/reviewer/criteria_evidence.clj` | `findings` takes the change's texts and the repository's texts of the cited files it left alone. A `:file` citation must name a file the change added or edited, so not one it deleted, which has no content in the change. A `:behavior` citation in a file the change left alone may not name a var or method a changed file defines, including one defined inside a form such as `do`, a reader conditional or another definition, or named by a protocol, type or `extend-type` form, but not one only in a `comment` block; a keyword citation skips that check |
 | `components/agent/src/ai/miniforge/agent/reviewer/source_forms.clj` | `definition-heads`, the core heads that define a name inside another form, and `defined-methods`, the methods a type, protocol or `extend-type` form names |
-| `components/agent/resources/config/agent/messages/en-US.edn` | The finding text and one reason per checker problem. A cited file missing from both the change and the repository has its own reason, as do a `:file` citation of a file the change left alone or deleted and a var the change defines cited from such a file |
+| `components/agent/resources/config/agent/messages/en-US.edn` | The finding text and one reason per checker problem. A cited file missing from both the change and the repository, or left unread for the size limit, has its own reason, as do a `:file` citation of a file the change left alone or deleted and a var the change defines cited from such a file |
 | `components/agent/src/ai/miniforge/agent/reviewer/combine.clj` | A split review keeps every session's evidence |
 | `components/agent/src/ai/miniforge/agent/reviewer/llm_response.clj` | `approval-decisions` is public. New `supported-decision`, the decision a review's own findings support |
 | `components/agent/src/ai/miniforge/agent/reviewer.clj` | Checks the evidence against the run's worktree, read from either key the review phase reads, runs the retry, and blocks an approval whose evidence still fails, adding the findings to the review's issues. The retry function takes its prompt, so both retries share it. Both the first review and a retry get the warnings-only reading. The gate-only review, with no backend, is held to the gate as well |
-| `components/agent/test/ai/miniforge/agent/reviewer/evidence_gate_test.clj` | New. Which reviews are asked for evidence, which the gate checks, the text of its findings, and catalog text for every checker problem. A criterion met by a file in a temporary worktree holds; a path out of the worktree is not read |
+| `components/agent/test/ai/miniforge/agent/reviewer/evidence_gate_test.clj` | New. Which reviews are asked for evidence, which the gate checks, the text of its findings, and catalog text for every checker problem. A criterion met by a file in a temporary worktree holds; a path out of the worktree is not read, and neither is a file past the size limit |
 | `components/agent/test/ai/miniforge/agent/reviewer/criteria_evidence_test.clj` and `criteria_evidence_test_support.clj` | A use in a file the change left alone holds, unless it names a var or method a changed file defines, at top level, in a reader conditional inside a `do`, in a definition's initializer or in an `extend-type`; a var defined only in a `comment` block, bare or qualified, or only passed to a call whose head starts with def, does not count; a keyword use holds; a `:file` citation of such a file, or of a deleted one, does not; a cited file with no text is not found |
 | `components/agent/test/ai/miniforge/agent/reviewer_test.clj` | An evidenced approval stands. A failed one is asked for again, and blocks if it fails twice, with each finding once in the review's issues. An approval citing a file the change left alone stands when the run's worktree has it, under either worktree key. A retry that rejects on a blocker decides; one that rejects with only warnings and evidence that holds is a conditional approval. Split sessions keep their evidence. With no backend, a review asked for evidence requests changes with one blocker that is also a review issue, and one not asked for it is approved |
 | `components/agent/test/ai/miniforge/agent/reviewer/prompts_test.clj` | The evidence section for the spec's review and not a DAG task's, and the retry prompt. The gate tests cover which reviews `asks-evidence?` accepts |
@@ -133,6 +136,9 @@ refused even when it is sound. A record's constructors, `->Foo` and `map->Foo`, 
 names the record defines. Inside any form but a `do`, only a core
 definition head defines a name, so a project's own def macro there is
 missed.
+
+The size limit is checked before the read. A file that grows between the
+check and the read is read whole.
 
 The reviewer cites evidence, so a reviewer can still cite a real caller
 for a criterion that caller does not meet. The gate checks that each
@@ -205,4 +211,8 @@ added empty, as deleted.
   assertions and 0 failures. With the `:issues` option removed from the
   no-backend branch, the reviewer test fails. The flagged review requests
   changes with one blocker but has no review issue.
+- Commit 12: the same six namespaces pass, 101 tests with 537
+  assertions and 0 failures. With the read limit removed, the gate test
+  errors: the file past the limit is read, the citation holds, and no
+  finding comes back.
 - clj-kondo, cljfmt and stratum-lint report nothing on the changed files.
