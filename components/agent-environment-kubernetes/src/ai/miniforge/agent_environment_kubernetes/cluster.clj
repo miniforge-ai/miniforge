@@ -137,6 +137,12 @@
 (defn- ^{:stratum 0} named? [v]
   (and (string? v) (not (str/blank? v))))
 
+(defn- ^{:stratum 0} namespace-object? [{:keys [kind apiVersion metadata]}]
+  (let [uid (:uid metadata)]
+    (and (= "Namespace" kind) (= "v1" apiVersion)
+         (every? #(or (nil? %) (and (map? %) (every? string? (vals %)))) [(:labels metadata) (:annotations metadata)])
+         (string? uid) (seq uid) (= uid (str (parse-uuid uid))))))
+
 (defn- ^{:stratum 0} namespace-read [run namespace]
   (run ["get" "namespace" handle/cluster-namespace namespace "-o" "json" "--ignore-not-found=true"] nil))
 
@@ -149,14 +155,11 @@
 (defn- ^{:stratum 1} complete-names? [listed namespace]
   (let [items (get listed :items [listed])
         meta (:metadata listed)]
-    (and (vector? items) (<= 1 (count items) 2)
+    (and (or (not (contains? listed :items)) (and (= "List" (:kind listed)) (= "v1" (:apiVersion listed))))
+         (vector? items) (<= 1 (count items) 2) (every? namespace-object? items)
          (not (:continue meta)) (not (:remainingItemCount meta))
          (every? (fn [{:keys [metadata]}]
-                   (let [{:keys [name uid labels]} metadata
-                         generation (:miniforge.ai/lease-generation labels)]
-                     (and (or (= handle/cluster-namespace name) (= namespace name))
-                          (named? uid) (= uid (str (parse-uuid uid)))
-                          (or (nil? generation) (string? generation))))) items)
+                   (or (= handle/cluster-namespace (:name metadata)) (= namespace (:name metadata)))) items)
          (= (count items) (count (metadata-by-name listed))))))
 
 (defn- ^{:stratum 1} remote-exit
@@ -263,9 +266,17 @@
          (map? status) (contains? names manifests/container-name)
          (entries? containers :name #(named? (:name %)))
          (entries? conditions :type #(and (named? (:type %)) (#{"True" "False" "Unknown"} (:status %))))
-         (entries? states :name #(and (names (:name %)) (boolean? (:ready %)))))))
+         (entries? states :name #(and (names (:name %)) (boolean? (:ready %))))
+         (or (not (objects/condition? {:status status} "Ready")) (= (count names) (count states))))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} created-namespace [created namespace generation]
+  (let [{:keys [metadata] :as object} (parsed created)]
+    (when (and (namespace-object? object) (= namespace (:name metadata))
+               (nil? (:deletionTimestamp metadata))
+               (= (str generation) (get-in metadata [:labels :miniforge.ai/lease-generation])))
+      (:uid metadata))))
 
 (defn ^{:stratum 2} created-outcome
   "Applied when the API answered with the object, failed when it refused

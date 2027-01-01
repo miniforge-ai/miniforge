@@ -41,11 +41,12 @@
 
 (defn- ^{:stratum 0} ready-steps
   "Use the observation after the wait, never the wait's exit or identity."
-  [settings run runtime isolation {namespace :namespace pod :name} uid read-pod]
+  [settings run runtime isolation {namespace :namespace pod :name} uid guarded?]
   (cluster/await-ready! run namespace pod (:kubernetes/ready-timeout-seconds settings))
-  (let [seen (read-pod run namespace pod)
+  (let [read-pod (if guarded? cluster/observe-pod cluster/pod-state)
+        seen (read-pod run namespace pod)
         original (when (or (nil? uid) (= uid (:pod/uid seen))) seen)]
-    (if (anomaly/anomaly? seen)
+    (if (or (anomaly/anomaly? seen) (and guarded? (:pod/uid seen) (nil? original)))
       [(step/named :step/pod-ready :outcome/uncertain)]
       (readiness/steps settings runtime (name isolation) original))))
 
@@ -80,10 +81,10 @@
 (defn ^{:stratum 2} start!
   "Attach only the identity from create, independent of the later readiness check.
    Read the deadline clock after room setup and do not send an expired workload."
-  [settings run isolation placed request clock read-pod]
+  [settings run isolation placed request clock guarded?]
   (let [runtime (get-in settings [:kubernetes/runtimes isolation])
         access (pod-access settings run placed request)
-        policy (when (and (:target/placement-id placed) (applied? access)) (guard/install! settings run placed))
+        policy (when (and (:target/placement-id placed) (applied? access)) (guard/install! settings run placed guarded?))
         setup (into access (:policy/steps policy))
         now (when (applied? setup) (clock))
         ended? (and now (room/requested? request) (< (room/deadline-seconds request now) 1))
@@ -92,12 +93,14 @@
                    (and manifest policy) (assoc-in [:metadata :annotations "miniforge.ai/worker-policy-uid"] (:policy/uid policy)))
         pod (when manifest (cluster/create! run manifest))
         uid (when pod (created-uid manifest pod))
+        unconfirmed? (and guarded? pod (cluster/ok? pod) (nil? uid))
         steps (cond-> setup
                 ended? (conj (step/named :step/workload :outcome/failed))
                 pod (conj (step/named :step/workload (cluster/created-outcome pod)))
-                (and pod (:target/placement-id placed)) (conj (step/checked :step/workload-identity uid)))]
+                unconfirmed? (conj (step/named :step/workload-identity :outcome/uncertain))
+                (and pod (not unconfirmed?) (:target/placement-id placed)) (conj (step/checked :step/workload-identity uid)))]
     (delay
       (cond-> {:provision/steps steps}
         uid (assoc :provision/workload-uid uid)
-        (and pod (cluster/ok? pod))
-        (update :provision/steps into (ready-steps settings run runtime isolation (:metadata manifest) uid read-pod))))))
+        (and pod (cluster/ok? pod) (not unconfirmed?))
+        (update :provision/steps into (ready-steps settings run runtime isolation (:metadata manifest) uid guarded?))))))

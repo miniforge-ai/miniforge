@@ -32,11 +32,16 @@
   (let [path (str "/apis/" version-name "/namespaces/" namespace "/networkpolicies")
         result (run ["get" "--raw" path] nil)
         {:keys [apiVersion kind metadata items]} (when (integer? (:kubectl/exit result)) (cluster/parsed result))
-        version (:resourceVersion metadata)]
+        version (:resourceVersion metadata)
+        complete? (fn [{:keys [spec metadata] :as item}]
+                    (and (= version-name (get item :apiVersion version-name))
+                         (= "NetworkPolicy" (get item :kind "NetworkPolicy"))
+                         (map? metadata) (map? (:podSelector spec))
+                         (every? #(and (string? %) (not (str/blank? %))) (map metadata [:uid :name :namespace]))))]
     (if (and (= version-name apiVersion) (= "NetworkPolicyList" kind)
              (string? version) (not (str/blank? version))
              (nil? (:continue metadata)) (nil? (:remainingItemCount metadata))
-             (vector? items) (every? map? items))
+             (vector? items) (every? complete? items))
       (when (= 1 (count items)) (first items))
       (cluster/unreadable result))))
 
@@ -65,8 +70,6 @@
     (if (anomaly/anomaly? live) live
         (and (seq (get-in expected [:spec :egress]))
              (= (:spec expected) (:spec live))
-             (= api (get live :apiVersion api))
-             (= "NetworkPolicy" (get live :kind "NetworkPolicy"))
              (string? uid) (not (str/blank? uid)) (= uid (:uid seen))
              (nil? (:deletionTimestamp seen))
              (= metadata (select-keys seen (keys metadata)))))))

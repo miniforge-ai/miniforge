@@ -44,6 +44,14 @@ Stop new admissions and reconcile outstanding reservations before
 replacing the adapter. Never treat an observation error as permission
 to remove or adopt a workload.
 
+If creation stopped before the pod access RoleBinding, keep the claim
+pending on Forbidden. Stop admissions and have the separately authorized
+installer verify the cluster and managed namespace inventory, then rerun
+the standard access installation with the approved settings. Its backfill
+restores the existing provider role in managed namespaces. Retry stale
+reconciliation under fresh recovery authority. Only a successful named
+read can establish that the pod is missing.
+
 ## Related Issues/PRs
 
 - [Local service](https://github.com/miniforge-ai/miniforge/issues/3167)

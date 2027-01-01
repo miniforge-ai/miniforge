@@ -17,6 +17,7 @@
 ;; limitations under the License.
 (ns ai.miniforge.agent-environment-kubernetes.guarded-provider-test
   (:require
+   [ai.miniforge.agent-environment-kubernetes.access :as access]
    [ai.miniforge.agent-environment-kubernetes.boundary.staging :as staging]
    [ai.miniforge.agent-environment-kubernetes.fixtures :as fx]
    [ai.miniforge.agent-environment-kubernetes.handle :as handle]
@@ -57,20 +58,38 @@
         profile (handle/profile-hash settings :isolation/dedicated-kernel)
         uid (str (random-uuid))
         meta (fx/namespace-metadata uid "dedicated-kernel" profile)
+        bound? (atom false)
         listed (fx/listing (str cluster) (case response
                                            :no-uid (dissoc meta :uid)
                                            :invalid-uid (assoc meta :uid " ")
-                                           :missing nil
+                                           (:wrong-list :wrong-item :missing) nil
                                            meta))
+        listed (case response
+                 :wrong-list (json/generate-string (assoc (json/parse-string listed true) :kind "PodList"))
+                 :wrong-item (json/generate-string (assoc-in (json/parse-string listed true) [:items 0 :kind] "Pod"))
+                 listed)
         run (fn [_ args _]
               (case (vec (take 2 args))
                 ["config" "view"] (fx/result 0 (if (some #{"--raw"} args) transport fx/server))
                 ["get" "namespace"] (do (reset! trusted? (not= :withdraw response)) (fx/result 0 listed))
                 ["get" "pod"] (do (is (some #{"--ignore-not-found=true"} args))
-                                  (if (fn? response) (reply (response (manifests/pod-name uid))) response))))
+                                  (cond
+                                    (= response :before-binding) (if @bound? (fx/result 0 "") (fx/failed-with "(Forbidden)"))
+                                    (fn? response) (reply (response (manifests/pod-name uid)))
+                                    :else response))))
         provider (kube/guard-acquisition (kube/create-provider settings run) cluster (constantly false)
-                                         directory (hash/content-hash transport) (fn [_ _] @trusted?))]
-    (protocol/observe provider (fx/target-with (handle/environment-uid (str cluster) uid)))))
+                                         directory (hash/content-hash transport) (fn [_ _] @trusted?))
+        observe #(protocol/observe provider (fx/target-with (when-not (= response :before-binding) (handle/environment-uid (str cluster) uid))))]
+    (when (= response :before-binding)
+      (is (anomaly/anomaly? (observe)))
+      (let [installer (fn [[cmd _ namespace] body]
+                        (case cmd
+                          "get" (reply {:items [{:metadata meta}]})
+                          "apply" (do (is (= fx/namespace-name namespace))
+                                      (reset! bound? (= (json/generate-string (manifests/pod-access-binding namespace {"app.kubernetes.io/managed-by" manifests/managed-by})) body))
+                                      (fx/result 0 ""))))]
+        (is (nil? (access/backfill-failure installer)))))
+    (observe)))
 
 (deftest ^{:stratum 1} recovery-installation
   (let [dir (Files/createTempDirectory "pinned-" (make-array FileAttribute 0))
@@ -122,7 +141,7 @@
      #(Files/delete dir))))
 
 (deftest ^{:stratum 1} guarded-submission
-  (doseq [scenario [:withdraw :distrust :timeout :unreadable]]
+  (doseq [scenario [:withdraw :distrust :timeout :wrong :generation :uid :pod-uid :unreadable]]
     (let [dir (Files/createTempDirectory "submit-" (make-array FileAttribute 0))
           root (.toPath (.getCanonicalFile (.toFile dir)))
           cluster (random-uuid)
@@ -137,9 +156,13 @@
                                     (swap! creates conj (:kind manifest))
                                     (if (= scenario :timeout)
                                       (anomaly/anomaly :timeout "No reply" {})
-                                      (reply (assoc-in manifest [:metadata :uid] (str (random-uuid))))))
+                                      (reply (cond-> (assoc-in manifest [:metadata :uid] (str (random-uuid)))
+                                               (= scenario :wrong) (assoc :kind "Pod")
+                                               (= scenario :generation) (assoc-in [:metadata :labels :miniforge.ai/lease-generation] "99")
+                                               (= scenario :uid) (assoc-in [:metadata :uid] "invalid")
+                                               (and (= scenario :pod-uid) (= "Pod" (:kind manifest))) (update :metadata dissoc :uid)))))
                   ["wait" "--for=condition=Ready"] (fx/result 0 "")
-                  ["get" "pod"] fx/unreachable))
+                  ["get" "pod"] (do (is (= scenario :unreadable)) fx/unreachable)))
           provider (kube/guard-acquisition (kube/create-provider (fx/settings) run) cluster
                                            #(not= :withdraw @revoked) root (hash/content-hash transport)
                                            (fn [_ _] (not= :distrust @revoked)))
@@ -157,7 +180,7 @@
                (do (is (empty? @creates))
                    (is (realized? pending))
                    (is (= protocol/not-submitted @pending)))
-               (do (is (= (if (= scenario :timeout) ["Namespace"] ["Namespace" "RoleBinding" "Pod"]) @creates))
+               (do (is (= (if (#{:pod-uid :unreadable} scenario) ["Namespace" "RoleBinding" "Pod"] ["Namespace"]) @creates))
                    (is (not= protocol/not-submitted @pending))
                    (is (true? (:provision/reconcile? @pending)))
                    (is (= :outcome/uncertain (:step/outcome (last (:provision/steps @pending))))))))))
@@ -175,14 +198,19 @@
        (testing "given loss of endpoint trust after namespace lookup → no readiness conclusion"
          (is (= :anomalies.agent-environment-kubernetes/kubectl-unavailable (anomaly/subtype (observe :withdraw)))))
        (testing "given a failed or mismatched read → recovery remains pending"
-         (doseq [response [:no-uid :invalid-uid fx/unreachable fx/not-found (fx/result 0 "{") (reply {}) (named (assoc pod :kind "List"))
+         (doseq [response [:wrong-list :wrong-item :no-uid :invalid-uid fx/unreachable fx/not-found (fx/result 0 "{") (reply {}) (named (assoc pod :kind "List"))
                            (named (assoc pod :spec {}))
+                           (named (update pod :status dissoc :containerStatuses))
                            (named (assoc-in pod [:status :conditions] [{:type "Ready"}]))
                            (named (assoc-in pod [:status :containerStatuses] [{:name "workload"}]))
                            (named (assoc-in pod [:metadata :namespace] "other"))
                            (reply (assoc-in pod [:metadata :name] "other"))
                            (named (update pod :metadata dissoc :uid))]]
            (is (anomaly/anomaly? (observe response)))))
+       (testing "given a crash before pod access → require independent installer backfill before retry"
+         (let [result (observe :before-binding)]
+           (is (string? (:observed/uid result)))
+           (is (false? (:observed/ready? result)))))
        (testing "given confirmed absence or a real readiness result → report that state"
          (is (contains? (observe :missing) :observed/uid))
          (is (nil? (:observed/uid (observe :missing))))

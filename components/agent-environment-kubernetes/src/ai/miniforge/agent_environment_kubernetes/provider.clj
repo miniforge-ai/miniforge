@@ -176,6 +176,8 @@
                     (guard/allowed? settings run target known pod identify))]
     (cond
       (anomaly/anomaly? pod) pod
+      (and guarded? (:pod/uid pod) (:target/workload-uid target)
+           (not= (:target/workload-uid target) (:pod/uid pod))) (cluster/unreadable {})
       (and guarded? (anomaly/anomaly? ready?)) ready?
       :else {:observed/uid environment-uid :observed/generation (:namespace/generation known) :observed/ready? (true? ready?)})))
 
@@ -319,17 +321,19 @@
   (let [run (runner-for provider (deadline-ms settings (:kubernetes/ready-timeout-seconds settings)) :operation)
         isolation (:environment/isolation request)
         profile (handle/profile-hash settings isolation)
-        cluster-uid (:cluster/uid (cluster/namespace-identity run (:target/namespace target)))
         {:keys [cluster allowed?] :as guard} (::acquisition provider)
+        identify (if guard cluster/guarded-identity cluster/namespace-identity)
+        cluster-uid (:cluster/uid (identify run (:target/namespace target)))
         refused? (and guard (not (and (= cluster cluster-uid) (true? (allowed?)))))
         created (when (and cluster-uid (not refused?))
                   (cluster/create! run (manifests/namespace-manifest target request profile)))
-        uid (some-> created cluster/parsed :metadata :uid)
+        uid (if guard
+              (when created (cluster/created-namespace created (:target/namespace target) (:target/generation target)))
+              (some-> created cluster/parsed :metadata :uid))
         placed (when uid (assoc target :target/uid uid :target/cluster-uid cluster-uid
                                 :target/placement-id (:environment/placement-id request)))
         environment-uid (when uid (handle/environment-uid cluster-uid uid))
-        read-pod (if guard cluster/observe-pod cluster/pod-state)
-        pending (when placed (workload/start! settings run isolation placed request clock read-pod))
+        pending (when placed (workload/start! settings run isolation placed request clock (some? guard)))
         first-step (step/named :step/namespace (namespace-outcome created uid))]
     (if (or refused? (and guard (cluster/unsent? created)))
       (doto (delay protocol/not-submitted) force)

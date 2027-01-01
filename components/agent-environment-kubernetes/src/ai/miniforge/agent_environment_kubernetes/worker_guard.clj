@@ -29,15 +29,20 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} install! [settings run placed]
+(defn ^{:stratum 1} install! [settings run placed guarded?]
   (let [expected (policy/manifest settings placed)
         created (cluster/create! run expected)
         uid (get-in (cluster/parsed created) [:metadata :uid])
-        verified? (and uid (policy/verified? run expected uid)
-                       (current? settings placed (cluster/namespace-identity run (:target/namespace placed))))]
+        identify (if guarded? cluster/guarded-identity cluster/namespace-identity)
+        result (when uid
+                 (anomaly/let-ok [verified (policy/verify run expected uid)
+                                  known (when verified (identify run (:target/namespace placed)))]
+                   (and verified (current? settings placed known))))]
     {:policy/uid uid
      :policy/steps [(step/named :step/worker-policy (cluster/created-outcome created))
-                    (step/checked :step/worker-policy-verified verified?)]}))
+                    (if (and guarded? (anomaly/anomaly? result))
+                      (step/named :step/worker-policy-verified :outcome/uncertain)
+                      (step/checked :step/worker-policy-verified (true? result)))]}))
 
 (defn ^{:stratum 1} allowed?
   "Read the namespace again after the policy list to fence namespace reuse."

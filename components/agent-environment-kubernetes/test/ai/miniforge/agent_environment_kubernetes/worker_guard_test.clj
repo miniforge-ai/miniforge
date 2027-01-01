@@ -43,6 +43,25 @@
         result (protocol/provision! provider (assoc fx/target :target/uid nil) (assoc fx/request :environment/placement-id placement))]
     {:objects objects :calls calls :change change :provider provider :result result}))
 
+(deftest ^{:stratum 1} guarded-policy-installation
+  (doseq [failure [:list :namespace :mismatch]]
+    (let [cluster (str (random-uuid)) uid (str (random-uuid))
+          objects (atom {})
+          original (runner objects (atom []) (atom (if (= failure :mismatch) (constantly []) identity)))
+          run (fn [config [cmd resource :as args] stdin]
+                (let [answer (original config args stdin)]
+                  (if (and (= "get" cmd) (get @objects "NetworkPolicy")
+                           (= resource (case failure :list "--raw" :namespace "namespace" nil)))
+                    fx/unreachable
+                    (update answer :kubectl/out #(-> % (.replace fx/cluster-uid cluster) (.replace fx/uid uid))))))
+          provider (assoc (kubernetes/create-provider settings run) ::provider/acquisition {:cluster cluster :allowed? (constantly true)})
+          result (protocol/provision! provider (fx/target-with nil) (assoc fx/request :environment/placement-id placement))]
+      (is (contains? @objects "NetworkPolicy"))
+      (is (not (contains? @objects "Pod")))
+      (is (= (not= failure :mismatch) (true? (:provision/reconcile? result))))
+      (is (= (if (= failure :mismatch) :outcome/failed :outcome/uncertain)
+             (:step/outcome (last (:provision/steps result))))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-no-pod-before-verification
@@ -77,7 +96,7 @@
     (is (false? (ready? target)))))
 
 (deftest ^{:stratum 2} guarded-placement-observation
-  (let [{:keys [provider result]} (provision settings identity)
+  (let [{:keys [provider result change objects]} (provision settings identity)
         cluster (str (random-uuid))
         uid (str (random-uuid))
         target (assoc fx/target :target/uid (str cluster "/" uid) :target/placement-id placement
@@ -94,4 +113,10 @@
                  (protocol/observe (assoc provider ::provider/acquisition {:cluster cluster} :runner run) target)))]
     (is (true? (:observed/ready? (seen nil))))
     (is (anomaly/anomaly? (seen :policy)))
-    (is (anomaly/anomaly? (seen :namespace)))))
+    (is (anomaly/anomaly? (seen :namespace)))
+    (reset! change (constantly [{}]))
+    (is (anomaly/anomaly? (seen nil)))
+    (reset! change (constantly []))
+    (is (false? (:observed/ready? (seen nil))))
+    (swap! objects assoc-in ["Pod" :metadata :uid] "different")
+    (is (anomaly/anomaly? (seen nil)))))
