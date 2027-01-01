@@ -30,7 +30,7 @@
    [ai.miniforge.sandbox-http.worker :as worker]
    [ai.miniforge.sandbox-lifecycle.interface.cancellation :as cancel]
    [slingshot.slingshot :refer [try+]])
-  (:import (java.nio.file LinkOption Path)
+  (:import (java.nio.file Files LinkOption Path)
            (java.util.concurrent.locks ReentrantLock)))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -38,8 +38,15 @@
 (defn- ^{:stratum 0} disjoint? [{:keys [^Path credentials ^Path transport-directory]}]
   (when (and (instance? Path credentials) (instance? Path transport-directory))
     (try+
-      (let [links (make-array LinkOption 0) a (.toRealPath credentials links) b (.toRealPath transport-directory links)]
-        (not (or (.startsWith a b) (.startsWith b a))))
+      ;; POSIX isSameFile compares device and inode across mount aliases.
+      ;; A descendant alias would require at least one child directory.
+      (let [links (into-array LinkOption [LinkOption/NOFOLLOW_LINKS])
+            flat? (fn [^Path root]
+                    (and (Files/isDirectory root links)
+                         (with-open [items (Files/newDirectoryStream root)]
+                           (every? #(Files/isRegularFile % links) (seq items)))))]
+        (and (not (Files/isSameFile credentials transport-directory))
+             (flat? credentials) (flat? transport-directory)))
       (catch java.io.IOException _ false)
       (catch SecurityException _ false))))
 

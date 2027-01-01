@@ -84,8 +84,11 @@ never log it. Supply the approved digest as `:transport-hash` when
 signing and reopening the admission. A changed transport requires
 new approval. Verify the digest before either live probe. Install a static identity and
 a dedicated mode 0700 POSIX runtime directory with protected ancestry.
-Pass the directory as `:transport-directory`. Neither directory may
-contain the other. Keep the runtime directory local to a single host
+Pass the directory as `:transport-directory`. Use separate, flat POSIX
+directories containing only regular files. Keep ancestry and mount
+topology fixed. The worker checks directory identity across bind mounts
+and refuses child directories, links and unreadable entries.
+Keep the runtime directory local to a single host
 and PID namespace. Each worker reaps abandoned configurations before
 use. After staging the namespace command, check approval again before
 starting the runner.

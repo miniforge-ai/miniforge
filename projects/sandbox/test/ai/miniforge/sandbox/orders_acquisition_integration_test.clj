@@ -325,7 +325,11 @@
               absent (.resolveSibling parent (str (random-uuid)))
               nested (Files/createTempDirectory parent "nested-" (make-array FileAttribute 0))]
           (doseq [[a b] [[parent parent] [parent nested] [nested parent] [parent absent] [absent parent]]]
-            (is (= :blocked (launch/acquire! (assoc launch :credentials a :transport-directory b) id))))))
+            (is (= :blocked (launch/acquire! (assoc launch :credentials a :transport-directory b) id))))
+          (is (not (#'launch/disjoint? launch)))
+          (Files/delete nested)
+          (is (not (#'launch/disjoint? (assoc launch :transport-directory (.resolve parent ".")))))
+          (is (#'launch/disjoint? launch))))
       (let [result (launch/acquire! (assoc-in (assoc launch :authorized? (fn [_] @enabled) :exclusive-endpoint? trust! :session-until! session!) [:ports :clock] #(deref now)) id)]
         (case scenario
           (:withdraw :retarget :unsafe :expired :backend :late) (do (is (= :failed result))
@@ -373,11 +377,10 @@
     (let [reopen #(ledger/pin-store (ledger/file-ledger (:leases (:runtime launch))) (:expected (:runtime launch)))
           entry #(-> (reopen) store/entries first :ledger/entry)
           before (entry)
-          reviewed (assoc review :approval (handoff/under-fence! fence #(approval/confirm! cfg basis false)))
+          later (assoc ports :clock (constantly (.plusSeconds w/epoch 901)))
           installation (update (:installation launch) :ledger (fn [_] (ledger/file-ledger (get-in launch [:installation :directory]))))
-          setup (assoc launch :principal (:principal signed) :installation installation
-                       :approved! (constantly reviewed) :clock (:clock ports))
-          fresh (handoff/under-fence! fence #(runtime/prepare! setup basis))
+          pin (handoff/under-fence! fence #(#'runtime/binding! (assoc launch :installation installation) basis))
+          fresh (#'runtime/install review basis pin)
           read! (if lost? (script cluster :absent calls (atom true) transport) run)
           provider (kube/guard-acquisition (build (:settings (:provider fresh)) read!) cluster (constantly false)
                                            transport-directory pin-hash exclusive-endpoint?)
@@ -387,12 +390,13 @@
           authorized (assoc base :authorize-recovery? (fn [who asked] (and (= who (:acting base)) (= asked scope))))
           recover! (fn [rt]
                      (if lost?
-                       (let [later (assoc ports :clock (constantly (.plusSeconds w/epoch 901)))
-                             c (#'acquisition/connect later rt)]
+                       (let [c (#'acquisition/connect later rt)]
                          (handoff/under-fence! fence #(get-in (env/reconcile-stale! c (:acting rt)) [:sweep/settled 0])))
-                       (worker/recover! (dissoc (attach config rt) :start! :observe!) id)))
+                       (worker/recover! (dissoc (attach (assoc config :ports later) rt) :start! :observe!) id)))
           checkpoint @calls]
-      (is (= signed (:approval reviewed)))
+      (is (map? pin))
+      (is (.isAfter ((:clock later)) ((:session-until! launch) (:session fx/context))))
+      (is (nil? (handoff/under-fence! fence #(approval/confirm! (assoc cfg :ports later) basis false))))
       (is (= (if lost? :state/provisioning :state/provisioned) (:entry/state before)))
       (is (= lost? (nil? (:entry/environment before))))
       (is (= (:binding scope) (provider/recovery-binding provider)))
