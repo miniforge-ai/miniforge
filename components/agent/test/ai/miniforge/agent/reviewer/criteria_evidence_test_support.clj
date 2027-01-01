@@ -30,6 +30,10 @@
 
 (def ^{:stratum 0} doc-path "docs/x.md")
 
+(def ^{:stratum 0} deleted-path
+  "A doc the change deleted: `changed` holds it empty, as `file-artifacts` reads a deletion."
+  "docs/old.md")
+
 (def ^{:stratum 0} script-path "scripts/check.py")
 
 (def ^{:stratum 0} tests-dir-path "projects/x/tests/check_client.py")
@@ -40,6 +44,24 @@
 
 (def ^{:stratum 0} live-call "(run-checks ctx :strict)")
 
+(def ^{:stratum 0} old-fn "old-fn")
+
+(def ^{:stratum 0} old-call "(old-fn ctx)")
+
+(def ^{:stratum 0} changed-var-call "(core/run-checks ctx)")
+
+(def ^{:stratum 0} nested-call "(core/nested-fn ctx)")
+
+(def ^{:stratum 0} keyword-call "(:x/run-checks ctx)")
+
+(def ^{:stratum 0} method-call "(core/stop job)")
+
+(def ^{:stratum 0} conditional-method-call "(core/halt job)")
+
+(def ^{:stratum 0} spliced-method-call "(core/pause job)")
+
+(def ^{:stratum 0} helper-call "(core/helper ctx)")
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} changed
@@ -47,9 +69,17 @@
                     ";; (run-checks ctx :loose)\n"
                     "(defn- ^{:stratum 0} run-checks [ctx]\n  (check/all ctx))\n\n"
                     "(defn run! [ctx]\n  (run-checks\n    ctx\n    :strict))\n\n"
-                    "(comment (run-checks {} :strict))\n")
+                    "(do #?@(:clj [(defn nested-fn [ctx] ctx)]))\n"
+                    "(extend-type String check/Runner (stop [s] s) #?(:clj (halt [s] s)) #?@(:cljs [(pause [s] s)]))\n"
+                    "(def registry (do (defn helper [x] (default-of old-fn x)) {}))\n"
+                    "(comment (run-checks {} :strict) (defn old-fn [ctx] ctx))\n"
+                    "(clojure.core/comment (defn old-fn [ctx] ctx))\n")
    test-path   "(ns ai.x.core-test)\n\n(deftest run-checks-test\n  (is (core/run! {})))\n;; (deftest ghost-test)\n"
    doc-path    "# X\n"
+   deleted-path ""
    script-path "def run_checks(ctx):\n    return check_all(ctx)\n"
    tests-dir-path "def check_client():\n    run_checks(client)\n"
    broken-path "(defn f ["})
+
+(def ^{:stratum 1} unchanged
+  {unchanged-path (str "(ns ai.y.main)\n\n(defn main [ctx]\n  " old-call "\n  " changed-var-call "\n  " nested-call "\n  " keyword-call "\n  " method-call "\n  " conditional-method-call "\n  " spliced-method-call "\n  " helper-call ")\n")})

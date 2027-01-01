@@ -56,6 +56,11 @@
    method's name."
   #{"reify" "defrecord" "deftype" "defprotocol" "definterface" "extend-type" "extend-protocol" "proxy"})
 
+(def ^{:stratum 0} definition-heads
+  "The core heads whose form defines the name after the head. Inside another
+   form, a call whose head starts with def, as `(default-opts x)`, defines nothing."
+  #{"def" "defn" "defn-" "defmacro" "defonce" "defmulti" "defmethod" "defprotocol" "defrecord" "deftype" "definterface"})
+
 (defn- ^{:stratum 0} located [{:keys [obj loc]}]
   (cond
     (symbol? obj)  (with-meta obj loc)
@@ -79,9 +84,12 @@
   (when (and (seq? form) (symbol? (first form)) (symbol? (second form)))
     (when (str/starts-with? (name (first form)) "def") [(first form) (second form)])))
 
-(defn- ^{:stratum 0} branches [conditional]
-  (let [chosen (take-nth 2 (rest (:form conditional)))]
-    (if (:splicing? conditional) (apply concat chosen) chosen)))
+(defn- ^{:stratum 0} branches [form]
+  (let [chosen (take-nth 2 (rest (:form form)))]
+    (cond
+      (not (reader-conditional? form)) [form]
+      (:splicing? form)                (apply concat chosen)
+      :else                            chosen)))
 
 (defn- ^{:stratum 0} core-form? [heads form]
   (let [head (when (seq? form) (first form))]
@@ -132,6 +140,12 @@
   [path]
   (contains? clojure-extensions (last (str/split (str path) #"\."))))
 
+(defn ^{:stratum 1} defined-methods
+  "`[head method]` symbols for each method FORM names when it defines, reifies, proxies or extends a type or protocol,
+   a method a reader conditional holds among them."
+  [form]
+  (when (core-form? type-heads form) (for [part (mapcat branches (rest form)) :when (scope/method-spec? part)] [(first form) (first part)])))
+
 (defn- ^{:stratum 1} top-level [form]
   (if (reader-conditional? form) (mapcat top-level (branches form)) [form]))
 
@@ -164,7 +178,7 @@
     (core-form? fn-heads form)                                 (scope/fn-walks local mode form)
     (and (core-form? #{"letfn"} form) (vector? (second form))) (letfn-walks local mode form)
     (core-form? local-heads form)                              (scope/local-walks local mode form)
-    (core-form? type-heads form)                               (type-walks local mode form)
+    (core-form? type-heads form)                               (type-walks local mode (mapcat branches form))
     :else                                                      (scope/walks mode form)))
 
 ;------------------------------------------------------------------------------ Layer 2

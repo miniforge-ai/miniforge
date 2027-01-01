@@ -88,4 +88,6 @@
     (is (= [[1 16]] (places "(let [run 1 y (a/run 2) z (run 3)] (run y))" "run"))))
   (testing "a defmethod's target is a use of its multimethod, and a method body does not bind its method's name"
     (is (= [[1 12]] (places "(defmethod api/run :k [x] x)" "api/run")))
-    (is (= [[1 28]] (places "(extend-type T P (run [x] (run x)))" "run")))))
+    (is (= [[1 28]] (places "(extend-type T P (run [x] (run x)))" "run"))))
+  (testing "a method a reader conditional holds, spliced or not, is a method and not a call of it"
+    (is (empty? (places "(extend-type T P #?(:clj (run [x] x)) #?@(:cljs [(run [y] y)]))" "run")))))

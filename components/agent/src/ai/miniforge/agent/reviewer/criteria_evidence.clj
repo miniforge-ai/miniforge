@@ -17,10 +17,9 @@
 ;; limitations under the License.
 (ns ai.miniforge.agent.reviewer.criteria-evidence
   "Checks the evidence a review cites for each acceptance criterion against
-   the files the change touched. Every citation names one of them: a file
-   the change left alone cannot run the change's new code, and changed
-   behavior of code that already had callers is shown by a test in the
-   change."
+   the text of each file it cites: the change's copy, or the repository's for a file it
+   left alone. That file shows only a criterion met before the change, so may not cite a
+   use of a var or method a changed file defines: a test in the change shows that."
   (:require [ai.miniforge.agent.reviewer.source-forms :as forms]
             [ai.miniforge.agent.reviewer.source-text :as text]
             [ai.miniforge.agent.scope-paths :as paths]
@@ -46,6 +45,16 @@
       (boolean (some #(text/within? spans (text/offsets starts %)) (forms/uses parsed (symbol cited)))))
     (boolean (some (fn [[from to]] (text/word-in? (subs content from to) cited)) spans))))
 
+(defn- ^{:stratum 0} definitions
+  ([form] (definitions any? form))
+  ([defines? form]
+   (let [found (when (some-> (forms/definition form) first name defines?) (forms/definition form))
+         inner (if (and (seq? form) (not= 'do (first form))) forms/definition-heads defines?)]
+     (cond
+       (reader-conditional? form)                                                          (mapcat #(definitions defines? %) (:form form))
+       (and (seq? form) (contains? #{'comment 'clojure.core/comment 'quote} (first form))) nil
+       (coll? form)                                                                        (concat (some-> found vector) (forms/defined-methods form) (mapcat #(definitions inner %) (cond->> form found (drop 2))))))))
+
 (defn- ^{:stratum 0} criterion-finding [n entries check]
   (let [problems (map check entries)]
     (cond
@@ -54,24 +63,32 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} defined-names [texts]
+  (set (for [[path content] texts
+             :when (forms/clojure-path? path)
+             [_ bound] (mapcat definitions (forms/read-forms content))]
+         (name bound))))
+
 (defn- ^{:stratum 1} entry-problem
-  [changed {:keys [met? kind file] :or {kind :behavior} :as entry}]
-  (let [content (get changed file)
+  [changed unchanged defined {:keys [met? kind file] :or {kind :behavior} :as entry}]
+  (let [content (or (get changed file) (get unchanged file))
         clj?    (forms/clojure-path? file)
         parsed  (when (and content clj?) (forms/read-forms content))
         cited   (some-> (:name entry) str str/trim)
+        redef?  (and (not (contains? changed file)) (not (str/starts-with? (str cited) ":")) (some-> cited not-empty symbol name defined))
         spans   (text/spans content (:quote entry))
         code?   (= :code kind)]
     (cond
       (false? met?)                                         :criterion/unmet
       (not (contains? required-keys kind))                  :evidence/unknown-kind
       (not-every? (comp given? entry) (required-keys kind)) :evidence/incomplete
-      (nil? content)                                        :evidence/file-not-in-change
-      (= :file kind)                                        nil
+      (nil? content)                                        :evidence/file-not-found
+      (= :file kind)                                        (when (str/blank? (get changed file)) :evidence/not-edited)
       (and clj? (nil? parsed))                              :evidence/unreadable
       (and code? (not (paths/test-path? file)))             :evidence/not-a-test
       code?                                                 (when-not (test-shown? content parsed cited) :evidence/test-not-in-file)
       (paths/test-path? file)                               :evidence/test-caller
+      redef?                                                :evidence/changed-definition
       (empty? spans)                                        :evidence/quote-not-in-file
       (not (live-use? content parsed spans cited))          :evidence/no-live-use)))
 
@@ -82,7 +99,8 @@
    acceptance criteria that no entry of ENTRIES shows met, numbered from 1
    as the review's list numbers them; a cited criterion's finding carries
    its first entry as `:entry`. CHANGED maps each path the change touched
-   to its text, and an entry's `:file` must be one of them. A criterion is
+   to its text, UNCHANGED each cited file it left alone to the repository's
+   text, and an entry's `:file` must be a key of one. A criterion is
    met when any one of its entries shows it, as when a review split into
    sessions cites it more than once.
 
@@ -94,15 +112,15 @@
      file is matched as text, where `:name` need only be a whole word of
      the quote.
    - `:code`: `:name`, a `deftest` in `:file`, a test file.
-   - `:file`: `:file` itself."
-  [criterion-count entries changed]
+   - `:file`: `:file` itself, a file the change added or edited, not deleted."
+  [criterion-count entries changed unchanged]
   (let [cited (group-by :criterion entries)
-        check (partial entry-problem changed)]
+        check (partial entry-problem changed unchanged (defined-names changed))]
     (vec (keep #(criterion-finding % (get cited %) check) (range 1 (inc criterion-count))))))
 
 ;; Rich comment
 (comment
   (findings 1 [{:criterion 1 :met? true :file "src/a.clj" :quote "(b/run x)" :name "run"}]
-            {"src/a.clj" "(defn go [x] (b/run x))"})   ; => []
+            {"src/a.clj" "(defn go [x] (b/run x))"} {})   ; => []
   (findings 1 [{:criterion 1 :met? true :file "src/a.clj" :quote "(b/run x)" :name "run"}]
-            {"src/a.clj" ";; (b/run x)"}))  ; => [{:criterion 1 :problem :evidence/no-live-use ...}]
+            {"src/a.clj" ";; (b/run x)"} {}))  ; => [{:criterion 1 :problem :evidence/no-live-use ...}]
