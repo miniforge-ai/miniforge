@@ -105,7 +105,8 @@
 
       (or (= :failed (:effect/state settled)) (acquisition/unsent? settled)) {:operation-id id :outcome :failed}
       (acquisition/acquisition settled (:effect/observed settled))
-      {:operation-id id :outcome :acquired :observation (:effect/observed settled)}
+      (cond-> {:operation-id id :outcome :acquired :observation (:effect/observed settled)}
+        (:worker locator) (assoc :owner (get-in settled [:effect/proposal :sandbox/intent :actor :principal])))
       :else (registry/refusal :unavailable :unavailable))))
 
 (defn ^{:stratum 2} commit! [ports prepared inspect! final! start! observe!]
