@@ -28,6 +28,8 @@
 
 (def ^{:stratum 0} unchanged-script-path "scripts/app.py")
 
+(def ^{:stratum 0} unchanged-native-path "native/app.cpp")
+
 (def ^{:stratum 0} test-path "components/x/test/ai/x/core_test.clj")
 
 (def ^{:stratum 0} doc-path "docs/x.md")
@@ -82,6 +84,12 @@
 
 (def ^{:stratum 0} dotted-script-call "check.run_checks(ctx)")
 
+(def ^{:stratum 0} global-native-call "::run_checks(ctx);")
+
+(def ^{:stratum 0} dotted-call "(ai.x.core.run-checks ctx)")
+
+(def ^{:stratum 0} constructor-call "(Job. ctx)")
+
 (def ^{:stratum 0} helper-call "(core/helper ctx)")
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -97,6 +105,7 @@
                     "(defn #?(:clj guard :cljs browser-guard) [ctx] ctx)\n"
                     "(extend-type Long check/Runner #?@(:clj #?(:clj [(drain [n] n)])) (reset #?(:clj [n] :cljs [m]) n))\n"
                     "(def registry (do (defn helper [x] (default-of old-fn x)) (defstruct layout :id) (definline twice [x] x) {}))\n"
+                    "(defrecord Job [ctx])\n"
                     "(comment (run-checks {} :strict) (defn old-fn [ctx] ctx))\n"
                     "(clojure.core/comment (defn old-fn [ctx] ctx))\n")
    test-path   "(ns ai.x.core-test)\n\n(deftest run-checks-test\n  (is (core/run! {})))\n;; (deftest ghost-test)\n"
@@ -107,5 +116,6 @@
    broken-path "(defn f ["})
 
 (def ^{:stratum 1} unchanged
-  {unchanged-path (str "(ns ai.y.main)\n\n(defn main [ctx]\n  " old-call "\n  " changed-var-call "\n  " nested-call "\n  " keyword-call "\n  " method-call "\n  " conditional-method-call "\n  " spliced-method-call "\n  " helper-call "\n  " nested-method-call "\n  " spliced-nested-method-call "\n  " conditional-name-call "\n  " spliced-conditional-method-call "\n  " conditional-params-method-call "\n  " struct-call "\n  " inline-call "\n  " broken-call ")\n")
-   unchanged-script-path (str script-call "\n" dotted-script-call "\n")})
+  {unchanged-path (str "(ns ai.y.main)\n\n(defn main [ctx]\n  " old-call "\n  " changed-var-call "\n  " nested-call "\n  " keyword-call "\n  " method-call "\n  " conditional-method-call "\n  " spliced-method-call "\n  " helper-call "\n  " nested-method-call "\n  " spliced-nested-method-call "\n  " conditional-name-call "\n  " spliced-conditional-method-call "\n  " conditional-params-method-call "\n  " struct-call "\n  " inline-call "\n  " broken-call "\n  " dotted-call "\n  " constructor-call ")\n")
+   unchanged-script-path (str script-call "\n" dotted-script-call "\n")
+   unchanged-native-path (str "int main() {\n  " global-native-call "\n}\n")})

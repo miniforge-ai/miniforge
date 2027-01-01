@@ -20,8 +20,10 @@
    the text of each file it cites: the change's copy, or the repository's for a file it
    left alone. That file shows only a criterion met before the change, so may not cite a
    use of a var or method a changed file defines: a test in the change shows that. A
-   changed file not read as Clojure forms counts as defining each whole word it holds,
-   and so a name qualified with `.` or `::`, as `core.run_checks`, whose last part it holds."
+   name qualified with `.` or `::`, as `core.run_checks`, `::run` or `a.core.run`, or a
+   record's constructor, as `Job.`, counts as its last part, and a changed file not read
+   as Clojure forms as defining each whole word it holds. Only in a Clojure file does a
+   leading `:` mark a keyword, which names no definition."
   (:require [ai.miniforge.agent.reviewer.source-forms :as forms]
             [ai.miniforge.agent.reviewer.source-text :as text]
             [ai.miniforge.agent.scope-paths :as paths]
@@ -30,7 +32,8 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} ^:private qualifier
-  "What joins a qualifier to the name it qualifies in other languages."
+  "What joins a qualifier to the name it qualifies, as in `core.run_checks`, `::run`
+   or `a.core.run`, or ends a constructor's name, as in `Job.`."
   #"\.|::")
 
 (def ^{:stratum 0} ^:private required-keys
@@ -72,7 +75,7 @@
   (let [readings (for [[path content] texts] [content (when (forms/clojure-path? path) (forms/read-forms content))])
         names    (set (for [[_ parsed] readings [_ bound] (mapcat definitions parsed)] (name bound)))
         unread   (keep (fn [[content parsed]] (when (nil? parsed) content)) readings)]
-    (fn [cited] (or (contains? names cited) (some #(text/word-in? % (or (last (str/split cited qualifier)) cited)) unread)))))
+    (fn [cited] (let [part (or (last (str/split cited qualifier)) cited)] (or (some names [cited part]) (some #(text/word-in? % part) unread))))))
 
 (defn- ^{:stratum 1} entry-problem
   [changed unchanged defined {:keys [met? kind file] :or {kind :behavior} :as entry}]
@@ -80,7 +83,7 @@
         clj?    (forms/clojure-path? file)
         parsed  (when (and content clj?) (forms/read-forms content))
         cited   (some-> (:name entry) str str/trim)
-        redef?  (and (not (contains? changed file)) (not (str/starts-with? (str cited) ":")) (some-> cited not-empty symbol name defined))
+        redef?  (and (not (contains? changed file)) (not (and clj? (str/starts-with? (str cited) ":"))) (some-> cited not-empty symbol name defined))
         spans   (text/spans content (:quote entry))
         code?   (= :code kind)]
     (cond
