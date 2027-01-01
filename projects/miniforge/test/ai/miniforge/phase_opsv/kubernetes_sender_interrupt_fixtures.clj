@@ -27,10 +27,13 @@
        (finally (deliver closed :closed))))
 
 (defn- ^{:stratum 0} interrupt! [caller closed result operation & args]
-  (let [value (apply operation args)]
+  (let [;; Give a descheduled caller five seconds to withdraw and close the
+        ;; handoff. Bound a stalled test only; do not wait for HTTP completion.
+        caller-withdrawal-ms 5000
+        value (apply operation args)]
     (when-not (identical? caller (Thread/currentThread))
       (.interrupt ^Thread caller)
-      (deliver result (deref closed 5000 :timeout)))
+      (deliver result (deref closed caller-withdrawal-ms :timeout)))
     value))
 
 (defn- ^{:stratum 0} settled! [{:keys [host/runtime request] :as fixture} expected]
@@ -55,7 +58,7 @@
           ;; A turn on the same sender drains the late return, including disposal.
           (is (= ::drained (attempt/recovery! (get-in fixture [:host/runtime :control])
                                               (constantly (constantly ::drained)))))
-          (is (= :closed (deref result 0 :absent)))
+          (is (= :closed (when (realized? result) @result)))
           response)))))
 
 ;------------------------------------------------------------------------------ Layer 2
