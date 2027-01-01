@@ -14,6 +14,10 @@
 
 (def ^{:stratum 0 :private true} environments ["staging"])
 
+(def ^{:stratum 0 :private true} failed-criterion
+  {:criterion/id "latency" :criterion/passed? false :criterion/reason-code :above-limit
+   :criterion/observed {:sample :private} :criterion/expected {:threshold :private}})
+
 (def ^{:stratum 0 :private true} blank-name " ")
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -195,5 +199,45 @@
     (is (nil? (view (assoc legacy :agent/id nil :event/parent-id nil))))
     (is (some? (view (assoc legacy :event/sequence-number 1))))
     (is (some? (view current)))))
+
+(deftest ^{:stratum 2} test-sealed-run-detail-links-the-failed-candidate-without-copying-measurements
+  (let [section (-> fixture/opsv-evidence
+                    (assoc-in [:opsv/verification :passed?] false)
+                    (assoc-in [:opsv/verification :criteria-evaluation] [failed-criterion]))
+        event (planned (first fixture/event-ids) service)
+        detail (evidence/opsv-service-run-detail service (fixture/published-bundle section) [event])
+        run (:run detail)
+        candidate (get-in detail [:service :policy-state/candidates 0])
+        verification (:opsv/verification run)]
+    (is (= service (get-in detail [:service :policy-state/service])))
+    (is (= environments (get-in detail [:service :policy-state/environments])))
+    (is (= :unknown (get-in detail [:service :policy-state/current])))
+    (is (= :failed (:policy-candidate/status candidate)))
+    (is (= fixture/policy-artifact-id (:artifact-id candidate)))
+    (is (= (get-in section [:opsv/policy-proposals 0 :policy-hash]) (:policy-hash candidate)))
+    (is (= fixture/canonical-bundle-id (:evidence-bundle/id run)))
+    (is (= fixture/workflow-id (:evidence-bundle/workflow-id run)))
+    (doseq [field [:opsv/experiment-pack-id :opsv/experiment-pack-hash :opsv/experiment-pack-artifact-id
+                   :opsv/event-refs :opsv/artifact-refs :opsv/diff-artifact-refs :opsv/convergence-iterations]]
+      (is (= (get section field) (get run field)) field))
+    (is (false? (:passed? verification)))
+    (is (= (get-in section [:opsv/verification :confidence]) (:confidence verification)))
+    (is (= [(dissoc failed-criterion :criterion/observed :criterion/expected)] (:criteria-evaluation verification)))
+    (is (not (contains? verification :caveats)))
+    (is (empty? (select-keys run [:opsv/actuation :opsv/grant-refs :opsv/environment-fingerprint :opsv/policy-proposals])))
+    (is (empty? (select-keys candidate [:scaling :resources])))))
+
+(deftest ^{:stratum 2} test-run-detail-refuses-ambiguous-or-unsealed-sources-and-isolates-run-verification
+  (let [bundle (fixture/published-bundle fixture/opsv-evidence)
+        event (planned (first fixture/event-ids) service)
+        shared (update-in event [:opsv/targets :services] conj other-service)
+        detail (evidence/opsv-service-run-detail service bundle [shared])]
+    (is (= :verified (get-in (evidence/opsv-service-run-detail service bundle [event])
+                             [:service :policy-state/candidates 0 :policy-candidate/status])))
+    (is (true? (get-in detail [:run :opsv/verification :passed?])))
+    (is (= :proposed (get-in detail [:service :policy-state/candidates 0 :policy-candidate/status])))
+    (is (nil? (evidence/opsv-service-run-detail service bundle [event shared])))
+    (is (nil? (evidence/opsv-service-run-detail other-service bundle [event])))
+    (is (nil? (evidence/opsv-service-run-detail service (dissoc bundle :evidence/content-hash) [event])))))
 
 (comment (clojure.test/run-tests 'ai.miniforge.evidence-bundle.opsv-service-policy-view-test))

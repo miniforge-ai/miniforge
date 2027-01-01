@@ -33,6 +33,7 @@
    [ai.miniforge.evidence-bundle.opsv-assembly :as opsv-assembly]
    [ai.miniforge.evidence-bundle.opsv-finalization :as opsv-finalization]
    [ai.miniforge.evidence-bundle.interface.opsv-policy :as opsv-policy]
+   [ai.miniforge.evidence-bundle.opsv-run-detail :as run-detail]
    [ai.miniforge.evidence-bundle.opsv-sealed-validation :as opsv-sealed-validation]
    [ai.miniforge.evidence-bundle.opsv-sealed-restoration :as opsv-sealed-restoration]
    [ai.miniforge.evidence-bundle.publication-validation :as publication-validation]
@@ -237,6 +238,15 @@
    verdict. Verified does not mean deployed; current remains unknown.
    This query makes no authenticity or authority claim."
   opsv-policy/service-state)
+
+(defn ^{:stratum 0} opsv-service-run-detail
+  "Return service policy labels and separate run-level verification and links,
+   or nil under the same conditions as opsv-service-policy-state. Supply a
+   sealed bundle and finite positioned events from an authorized source.
+   Link IDs do not prove availability, event order, or deployment."
+  [service bundle events]
+  (when-let [state (opsv-policy/service-state service bundle events)]
+    (run-detail/project state (:evidence/opsv bundle))))
 
 (defn ^{:stratum 0} export-bundle
   "Export a valid, sealed evidence bundle to canonical EDN.
