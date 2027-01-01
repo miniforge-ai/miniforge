@@ -61,9 +61,10 @@
                      (and (= subject scope) (= claims (:identity/claims signed)) (approved?)))
         prepare! (fn [owner claims snapshots]
                    (let [handoff (prepare-launch! owner claims snapshots)]
-                     (if (fn? handoff)
-                       (fn [] (if (approved?) (handoff) (refused)))
-                       (refused))))]
+                     (cond
+                       (anomaly/any-anomaly? handoff) handoff
+                       (fn? handoff) (fn [] (if (approved?) (handoff) (refused)))
+                       :else (refused))))]
     (assoc host :identity-verifier controller
            :read-run! (fn [id] (when (= id (:workflow/id job)) {:subject subject :envelope signed}))
            :authorize-start? authorize? :prepare-launch! prepare!)))

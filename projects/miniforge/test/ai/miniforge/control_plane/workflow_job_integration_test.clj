@@ -99,4 +99,22 @@
              (is (some? @recorded))
              (is (empty? @submitted)))))))))
 
+(deftest ^{:stratum 1} ^:integration preserve-preparation-errors-after-committing-the-start
+  (native/call-with-root
+   (fn [root]
+     (let [failure (anomaly/anomaly :unavailable "Reconcile the retained start" {:reference (random-uuid)})]
+       (doseq [reply [failure true]]
+         (support/with-directory
+           (fn [dir]
+             (let [{:keys [claim control recorded submitted]} (claim! root dir)
+                   run! (job/launcher (assoc control :prepare-launch! (constantly reply)))
+                   result (run! (:workflow/id claim))
+                   [owner receipt] @recorded]
+               (if (= failure reply)
+                 (is (= failure result))
+                 (is (= :unauthorized (:anomaly/type result))))
+               (is (= :workflow/started (:event/type receipt)))
+               (is (journal/verified? (:controller control) owner receipt))
+               (is (empty? @submitted))))))))))
+
 (comment ::job-start)
