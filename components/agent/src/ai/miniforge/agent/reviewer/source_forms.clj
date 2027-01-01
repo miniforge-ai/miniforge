@@ -78,8 +78,8 @@
 (defn- ^{:stratum 0} keyword-of [form]
   (if (and (symbol? form) (str/starts-with? (str form) ":")) (keyword (subs (str form) 1)) form))
 
-(defn- ^{:stratum 0} literal-quote [form]
-  (list (with-meta 'quote {:quoted true}) form))
+(def ^{:stratum 0} ^:private prefix-heads
+  {:quote 'quote :syntax-quote 'syntax-quote :unquote 'clojure.core/unquote :unquote-splicing 'clojure.core/unquote-splicing :var 'var :deref 'clojure.core/deref})
 
 (defn ^{:stratum 0} definition
   "`[head bound]` symbols when FORM is a definition, `(defn f ...)` or any
@@ -97,7 +97,7 @@
     (and (symbol? head) (contains? heads (name head)) (contains? #{nil "clojure.core" "cljs.core"} (namespace head)))))
 
 (defn- ^{:stratum 0} quoted? [form]
-  (and (seq? form) (= 'quote (first form)) (some? (meta (first form)))))
+  (and (seq? form) (= 'quote (first form))))
 
 (defn- ^{:stratum 0} letfn-walks [local mode [_ specs & body]]
   (let [specs (filter seq? specs)
@@ -124,19 +124,20 @@
 
 (def ^{:stratum 1} ^:private read-opts
   "edamame options that read any Clojure source: every syntax, reader
-   conditionals kept, each `#_` kept as `platforms/discarded` marks it,
-   tagged literals and `::` aliases unresolved, and each
-   symbol given its place as `{:row :col :end-row :end-col}` metadata. A
-   keyword reads as the symbol of its text, `:a/b` as `:a/b`, so it has a
-   place too. A quote's head carries metadata, which the `quote` a
-   syntax-quote expands to lacks."
-  {:all          true
-   :read-cond    :preserve
-   :uneval       platforms/discarded
-   :auto-resolve unresolved
-   :readers      (fn [tag] #(tagged-literal tag %))
-   :quote        literal-quote
-   :postprocess  located})
+   conditionals kept, each `#_` kept as `platforms/discarded` marks it and
+   each quote, syntax-quote, unquote, `#'`, `@` and tag as
+   `platforms/prefixed` does, tagged literals and `::` aliases unresolved,
+   and each symbol given its place as `{:row :col :end-row :end-col}`
+   metadata. A keyword reads as the symbol of its text, `:a/b` as `:a/b`,
+   so it has a place too. A syntax-quote stays unexpanded, as
+   `(syntax-quote FORM)`, so its template is code."
+  (merge (update-vals prefix-heads (fn [head] (platforms/prefixed #(list head %))))
+         {:all          true
+          :read-cond    :preserve
+          :uneval       platforms/discarded
+          :auto-resolve unresolved
+          :readers      (fn [tag] (platforms/prefixed #(tagged-literal tag %)))
+          :postprocess  located}))
 
 (defn ^{:stratum 1} clojure-path?
   "True when PATH names Clojure source or data, by its extension."

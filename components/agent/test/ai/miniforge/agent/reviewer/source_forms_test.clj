@@ -36,6 +36,10 @@
     (is (= '[(f (h))] (forms/read-forms "(f #_#?@(:clj []) (g) (h))")))
     (is (= '[(f) (i) (h) (i)] (forms/read-forms "#?(:clj (f)) #_#_ #?(:cljs (x)) (g) (h) (i)")))
     (is (= '[[a]] (forms/read-forms "[a #_b]"))))
+  (testing "a discard before a conditional's key leaves the key, and a reader prefix takes the next form a platform reads"
+    (is (= '[(a) (c) (b) (d)] (forms/read-forms "#?(#_:x :clj (a) :cljs (b)) #?(:clj (c) :cljs (d))")))
+    (is (= '[(quote (f)) (quote (run x))] (forms/read-forms "'#?(:clj (f)) #?(:cljs (run x))")))
+    (is (= ['(f) (tagged-literal 'x '(g)) (tagged-literal 'x '(y)) '(g)] (forms/read-forms "#?(:clj (f)) #x #?(:cljs (y)) (g)"))))
   (testing "a file's kind comes from its extension"
     (is (forms/clojure-path? "src/a/b.cljc"))
     (is (not (forms/clojure-path? "scripts/check.py")))))
@@ -69,11 +73,13 @@
     (is (= [[1 49]] (places "(ns a.b (:require #?(:clj [c.d :as d]))) (def x ::k)" ":a.b/k")))
     (is (= [[1 76]] (places "(ns a.b (:require #?(:clj [c.d :as d] :cljs [e.f :as d]))) #?(:cljs (def x ::d/k))" ":e.f/k")))
     (is (empty? (places "(ns a.b (:require #?(:clj [c.d :as d] :cljs [e.f :as d]))) #?(:cljs (def x ::d/k))" ":c.d/k")))
+    (is (= [[1 62]] (places "(ns a.b (:require #?(#_:x :clj [c.d :as d]))) #?(:clj (def x ::d/k))" ":c.d/k")))
     (is (= [[1 25]] (places "(ns a.b) (def x [::e/k (run)])" "run"))))
   (testing "a quote holds no symbol use, though a keyword in it counts and a syntax-quote's template is code"
     (is (empty? (places "(def a '(run ctx)) (def b (quote (run ctx)))" "run")))
     (is (= [[1 10]] (places "(def a '[:config/key])" ":config/key")))
-    (is (= [[1 19]] (places "(defmacro m [x] `(run ~x))" "run"))))
+    (is (= [[1 19]] (places "(defmacro m [x] `(run ~x))" "run")))
+    (is (empty? (places "(defmacro m [ctx] `(do #_(run ~ctx) nil))" "run"))))
   (testing "a skipped head may be qualified with clojure.core or cljs.core, and a definition holds no use wherever it sits"
     (is (empty? (places "(clojure.core/comment (run ctx)) (do (defn run [ctx] (run ctx)))" "run")))
     (is (empty? (places "(cljs.core/comment (run ctx)) (cljs.core/let [run inc] (run 1))" "run"))))

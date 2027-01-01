@@ -56,12 +56,14 @@
     (is (= :evidence/unreadable (problem (caller "(defn f" "f" :file change/broken-path))))))
 
 (deftest ^{:stratum 1} quote-must-match-live-code-test
-  (testing "a quote that matches only a comment, a definition, a rich comment block or a form every platform discards shows no use"
+  (testing "a quote that matches only a comment, a definition, a rich comment block, a form every platform discards or quotes, or a discarded form in a syntax-quote shows no use"
     (is (= :evidence/no-live-use (problem (caller "(run-checks ctx :loose)" change/new-fn))))
     (is (= :evidence/no-live-use (problem (caller "(defn- ^{:stratum 0} run-checks [ctx]" change/new-fn))))
     (is (= :evidence/no-live-use (problem (caller "run-checks [ctx]" change/new-fn))))
     (is (= :evidence/no-live-use (problem (caller "(run-checks {} :strict" change/new-fn))))
-    (is (= :evidence/no-live-use (problem (caller "(run-checks ctx :dropped)" change/new-fn)))))
+    (is (= :evidence/no-live-use (problem (caller "(run-checks ctx :dropped)" change/new-fn))))
+    (is (= :evidence/no-live-use (problem (caller "(run-checks ~ctx :macro)" change/new-fn))))
+    (is (= :evidence/no-live-use (problem (caller "(run-checks ctx :quoted)" change/new-fn)))))
   (testing "the name must be a symbol the quote holds, of the alias given, outside the ns form"
     (is (= :evidence/no-live-use (problem (caller change/live-call "run"))))
     (is (= :evidence/no-live-use (problem (caller "(check/all ctx" "other/all"))))

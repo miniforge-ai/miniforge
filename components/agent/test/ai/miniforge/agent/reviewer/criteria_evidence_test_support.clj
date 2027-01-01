@@ -116,6 +116,8 @@
                     "(cljs.core/extend-type Long check/Runner (settle [n] n))\n"
                     "#_#?@(:clj []) (defn dropped-fn [ctx] ctx)\n"
                     "(defn skip [ctx] #_#?@(:clj []) (run-checks ctx :dropped))\n"
+                    "(defmacro later [ctx] `(do #_(run-checks ~ctx :macro) nil))\n"
+                    "(def quoted '#?(:clj (f)) #?(:cljs (run-checks ctx :quoted)))\n"
                     "(comment (run-checks {} :strict) (defn old-fn [ctx] ctx))\n"
                     "(clojure.core/comment (defn old-fn [ctx] ctx))\n"
                     "(cljs.core/comment (defn old-fn [ctx] ctx))\n")
