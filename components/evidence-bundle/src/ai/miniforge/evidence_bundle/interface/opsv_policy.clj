@@ -6,13 +6,9 @@
             [ai.miniforge.evidence-bundle.opsv-plan-replay :as replay]
             [ai.miniforge.evidence-bundle.opsv-policy-view :as view]
             [ai.miniforge.evidence-bundle.publication-validation :as publication]
-            [ai.miniforge.evidence-bundle.schema.opsv-policy-view :as schema]
-            [ai.miniforge.evidence-bundle.schema.semver :as semver]
-            [malli.core :as m]))
+            [ai.miniforge.evidence-bundle.schema.opsv-policy-view :as schema]))
 
 ;------------------------------------------------------------------------------ Layer 0
-
-(def ^{:stratum 0 :private true} supported-plan-major 1)
 
 (defn- ^{:stratum 0} sealed-opsv? [bundle]
   (let [evidence (:evidence/opsv bundle)]
@@ -20,19 +16,24 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} valid-plan? [plan]
-  (and (m/validate schema/ExperimentPlan plan)
-       (= supported-plan-major (-> plan :event/version semver/parse :core first))))
+(defn- ^{:stratum 1} linked-target [bundle events]
+  (when (and (sequential? events) (sealed-opsv? bundle))
+    (let [plans (replay/linked-plans bundle events)]
+      (when (every? schema/valid-plan? plans)
+        (replay/unique-target bundle events plans)))))
 
 (defn ^{:stratum 1} run-state [bundle]
   (when (sealed-opsv? bundle) (view/project bundle)))
 
 ;------------------------------------------------------------------------------ Layer 2
 
+(defn ^{:stratum 2} run-services [bundle events]
+  (when-let [target (linked-target bundle events)]
+    (into [] (filter schema/service?) (sort (distinct (:services target))))))
+
 (defn ^{:stratum 2} service-state [service bundle events]
-  (when (and (m/validate schema/ServiceLookup [service events]) (sealed-opsv? bundle))
-    (let [plans (replay/linked-plans bundle events)]
-      (when (every? valid-plan? plans)
-        (view/for-service service (view/project bundle) (replay/targets bundle events plans))))))
+  (when (schema/service? service)
+    (when-let [target (linked-target bundle events)]
+      (view/for-service service (view/project bundle) target))))
 
 (comment (run-state nil))

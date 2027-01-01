@@ -14,6 +14,8 @@
 
 (def ^{:stratum 0 :private true} environments ["staging"])
 
+(def ^{:stratum 0 :private true} blank-name " ")
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} planned [id target]
@@ -29,6 +31,7 @@
   (let [bundle (fixture/published-bundle fixture/opsv-evidence)
         event (planned (first fixture/event-ids) service)
         view (evidence/opsv-service-policy-state service bundle [event event])]
+    (is (= [service] (evidence/opsv-run-services bundle (list event event))))
     (is (= service (:policy-state/service view)))
     (is (= environments (:policy-state/environments view)))
     (is (= (evidence/opsv-policy-state bundle) (dissoc view :policy-state/service :policy-state/environments)))
@@ -45,7 +48,9 @@
                     [(assoc event :event/id (random-uuid))]
                     [(assoc event :opsv/experiment-pack-hash "sha256:other-pack")]
                     [(dissoc event :event/sequence-number)]]]
+      (is (nil? (evidence/opsv-run-services bundle replay)) (pr-str replay))
       (is (nil? (evidence/opsv-service-policy-state service bundle replay)) (pr-str replay)))
+    (is (nil? (evidence/opsv-run-services (dissoc bundle :evidence/content-hash) [event])))
     (is (nil? (evidence/opsv-service-policy-state service (dissoc bundle :evidence/content-hash) [event])))))
 
 (deftest ^{:stratum 2} test-valid-plans-for-one-pack-cannot-disagree-on-targets
@@ -57,6 +62,7 @@
         replay [first-plan second-plan]]
     (is (some? (view service [first-plan])))
     (is (some? (view other-service [second-plan])))
+    (is (nil? (evidence/opsv-run-services bundle replay)))
     (doseq [target [service other-service]]
       (is (nil? (view target replay))))))
 
@@ -65,9 +71,24 @@
         event (planned (first fixture/event-ids) service)
         view #(evidence/opsv-service-policy-state %1 bundle %2)]
     (is (some? (view service (list event))))
+    (is (nil? (evidence/opsv-run-services bundle event)))
+    (is (nil? (evidence/opsv-run-services bundle [(assoc-in event [:opsv/targets :services] service)])))
     (is (nil? (view service event)))
     (is (nil? (view :catalog [event])))
     (is (nil? (view service [(assoc-in event [:opsv/targets :services] service)])))))
+
+(deftest ^{:stratum 2} test-service-navigation-uses-lookup-names-without-narrowing-the-run-verdict
+  (let [bundle (fixture/published-bundle fixture/opsv-evidence)
+        event (planned (first fixture/event-ids) other-service)
+        services [:opsv/targets :services]
+        shared (assoc-in event services [other-service service other-service])
+        with-blank (assoc-in event services [service blank-name])
+        view (evidence/opsv-service-policy-state service bundle [with-blank])]
+    (is (= [service other-service] (evidence/opsv-run-services bundle [shared shared])))
+    (is (= [service] (evidence/opsv-run-services bundle [with-blank])))
+    (is (nil? (evidence/opsv-service-policy-state blank-name bundle [with-blank])))
+    (is (= :proposed (get-in view [:policy-state/candidates 0 :policy-candidate/status])))
+    (is (= [] (evidence/opsv-run-services bundle [(assoc-in event services [])])))))
 
 (deftest ^{:stratum 2} test-multi-service-run-verdict-does-not-become-a-per-service-verdict
   (let [bundle (fixture/published-bundle fixture/opsv-evidence)
@@ -86,6 +107,7 @@
                        (assoc :scope/type :workflow :event/version "1.5.0" :opsv/new-optional-field true)
                        (assoc-in [:opsv/targets :optional-metadata] {:enabled? true}))]
     (is (some? (view compatible)))
+    (is (= [service] (evidence/opsv-run-services bundle [compatible])))
     (is (some? (view (assoc compatible :org/id nil :auth/context nil))))
     (is (some? (evidence/opsv-service-policy-state
                 service bundle [event (assoc compatible :event/id (second fixture/event-ids) :event/sequence-number 1)])))
@@ -95,6 +117,7 @@
                      (assoc event :scope/type :repo)
                      (assoc event :event/version "2.0.0")
                      (assoc event :event/version "1.five.0")]]
+      (is (nil? (evidence/opsv-run-services bundle [invalid])) (pr-str invalid))
       (is (nil? (view invalid)) (pr-str invalid)))))
 
 (deftest ^{:stratum 2} test-conflicting-replay-records-for-one-event-id-cannot-verify-a-service
@@ -138,6 +161,7 @@
                        :opsv/experiment-pack-hash "sha256:earlier-pack")
         final-plan (assoc (planned (second fixture/event-ids) service) :event/sequence-number 1)
         replay [earlier final-plan]]
+    (is (= [service] (evidence/opsv-run-services bundle replay)))
     (is (some? (evidence/opsv-service-policy-state service bundle replay)))
     (is (nil? (evidence/opsv-service-policy-state other-service bundle replay)))))
 

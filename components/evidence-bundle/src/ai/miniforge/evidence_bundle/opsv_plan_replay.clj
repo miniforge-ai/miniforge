@@ -58,12 +58,14 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} targets [bundle replay plans]
+(defn ^{:stratum 2} unique-target [bundle replay plans]
   (let [link (workflow-link bundle)
         pack (get-in bundle [:evidence/opsv :opsv/experiment-pack-hash])]
     (when (and (unambiguous-positions? bundle link replay)
                (every? (partial matches-lineage? bundle link) plans))
-      (into #{} (comp (filter #(= pack (:opsv/experiment-pack-hash %)))
-                      (map projected-targets) (distinct) (take 2)) plans))))
+      (let [matches (comp (filter #(= pack (:opsv/experiment-pack-hash %)))
+                          (map projected-targets) (distinct) (take 2))
+            [target conflict] (into [] matches plans)]
+        (when-not conflict target)))))
 
-(comment (targets {} [] []))
+(comment (unique-target {} [] []))

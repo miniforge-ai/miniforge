@@ -223,6 +223,13 @@
    this query does not observe deployment, establish authenticity, or grant authority."
   opsv-policy/run-state)
 
+(def ^{:stratum 0} opsv-run-services
+  "List distinct, sorted service names available to policy lookup for a sealed
+   run and its finite positioned replay. Missing or conflicting targets return
+   nil. Supply an authorized source for the entire run. Names identify plan
+   targets, not repository names, deployment observations or permissions."
+  opsv-policy/run-services)
+
 (def ^{:stratum 0} opsv-service-policy-state
   "Scope the sealed run view to a service using its linked N3 planned event.
    Supply finite positioned replay events from the authorized run. Missing or
