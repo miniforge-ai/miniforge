@@ -320,16 +320,18 @@
     (with-redefs [acquisition/attach capture kube/create-provider #(build % run) staging/invoke! staged!]
       (when (= :success scenario)
         (is (= :blocked (launch/acquire! (assoc launch :exclusive-endpoint? (constantly false)) id)))
+        (with-redefs-fn {#'runtime/flat? (fn [_] (throw (RuntimeException. (java.io.IOException. "iteration"))))}
+          #(is (= :blocked (launch/acquire! launch id))))
         (is (empty? @calls))
         (let [parent (:credentials launch)
               absent (.resolveSibling parent (str (random-uuid)))
               nested (Files/createTempDirectory parent "nested-" (make-array FileAttribute 0))]
           (doseq [[a b] [[parent parent] [parent nested] [nested parent] [parent absent] [absent parent]]]
             (is (= :blocked (launch/acquire! (assoc launch :credentials a :transport-directory b) id))))
-          (is (not (#'launch/disjoint? launch)))
+          (is (not (runtime/separate-directories? launch)))
           (Files/delete nested)
-          (is (not (#'launch/disjoint? (assoc launch :transport-directory (.resolve parent ".")))))
-          (is (#'launch/disjoint? launch))))
+          (is (not (runtime/separate-directories? (assoc launch :transport-directory (.resolve parent ".")))))
+          (is (runtime/separate-directories? launch))))
       (let [result (launch/acquire! (assoc-in (assoc launch :authorized? (fn [_] @enabled) :exclusive-endpoint? trust! :session-until! session!) [:ports :clock] #(deref now)) id)]
         (case scenario
           (:withdraw :retarget :unsafe :expired :backend :late) (do (is (= :failed result))
@@ -360,7 +362,7 @@
 
 (defn- ^{:stratum 1} restart! [review scenario pin-hash {:keys [fence ports] :as config} id events]
   (let [[cfg basis launch] (settings config id review pin-hash)
-        {:keys [cluster exclusive-endpoint? transport-directory]} launch
+        cluster (:cluster launch)
         calls (atom [])
         run (script cluster scenario calls (atom true) transport)
         build kube/create-provider
@@ -379,11 +381,10 @@
           before (entry)
           later (assoc ports :clock (constantly (.plusSeconds w/epoch 901)))
           installation (update (:installation launch) :ledger (fn [_] (ledger/file-ledger (get-in launch [:installation :directory]))))
-          pin (handoff/under-fence! fence #(#'runtime/binding! (assoc launch :installation installation) basis))
-          fresh (#'runtime/install review basis pin)
+          recovered (assoc launch :installation installation :ports later)
           read! (if lost? (script cluster :absent calls (atom true) transport) run)
-          provider (kube/guard-acquisition (build (:settings (:provider fresh)) read!) cluster (constantly false)
-                                           transport-directory pin-hash exclusive-endpoint?)
+          provider (with-redefs [kube/create-provider #(build % read!)]
+                     (handoff/under-fence! fence #(runtime/recovery-provider! recovered basis review (:entry/recovery-binding before))))
           base (assoc (:runtime launch) :provider provider)
           scope {:grant-id (:entry/grant-id before) :generation 1 :request (:entry/request before)
                  :binding (:entry/recovery-binding before)}
@@ -394,7 +395,7 @@
                          (handoff/under-fence! fence #(get-in (env/reconcile-stale! c (:acting rt)) [:sweep/settled 0])))
                        (worker/recover! (dissoc (attach (assoc config :ports later) rt) :start! :observe!) id)))
           checkpoint @calls]
-      (is (map? pin))
+      (is (some? provider))
       (is (.isAfter ((:clock later)) ((:session-until! launch) (:session fx/context))))
       (is (nil? (handoff/under-fence! fence #(approval/confirm! (assoc cfg :ports later) basis false))))
       (is (= (if lost? :state/provisioning :state/provisioned) (:entry/state before)))

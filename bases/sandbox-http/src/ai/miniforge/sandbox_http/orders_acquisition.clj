@@ -30,25 +30,9 @@
    [ai.miniforge.sandbox-http.worker :as worker]
    [ai.miniforge.sandbox-lifecycle.interface.cancellation :as cancel]
    [slingshot.slingshot :refer [try+]])
-  (:import (java.nio.file Files LinkOption Path)
-           (java.util.concurrent.locks ReentrantLock)))
+  (:import (java.util.concurrent.locks ReentrantLock)))
 
 ;------------------------------------------------------------------------------ Layer 0
-
-(defn- ^{:stratum 0} disjoint? [{:keys [^Path credentials ^Path transport-directory]}]
-  (when (and (instance? Path credentials) (instance? Path transport-directory))
-    (try+
-      ;; POSIX isSameFile compares device and inode across mount aliases.
-      ;; A descendant alias would require at least one child directory.
-      (let [links (into-array LinkOption [LinkOption/NOFOLLOW_LINKS])
-            flat? (fn [^Path root]
-                    (and (Files/isDirectory root links)
-                         (with-open [items (Files/newDirectoryStream root)]
-                           (every? #(Files/isRegularFile % links) (seq items)))))]
-        (and (not (Files/isSameFile credentials transport-directory))
-             (flat? credentials) (flat? transport-directory)))
-      (catch java.io.IOException _ false)
-      (catch SecurityException _ false))))
 
 (defn- ^{:stratum 0} clear? [config id]
   (= :clear (cancel/state! config id)))
@@ -103,7 +87,7 @@
   (try+
     (let [{:keys [fence ports runtime current! review! authorized? session-until! exclusive-endpoint?]} (when (response/plain? config) config)
           ready? (and (uuid? id) (uuid? (:cluster config)) (instance? ReentrantLock fence) (not (.isHeldByCurrentThread ^ReentrantLock fence))
-                      (disjoint? config)
+                      (runtime/separate-directories? config)
                       (response/plain? runtime) (not (contains? runtime :provider))
                       (every? fn? [current! review! authorized? session-until! exclusive-endpoint? (:clock ports)]))
           pair (when ready?

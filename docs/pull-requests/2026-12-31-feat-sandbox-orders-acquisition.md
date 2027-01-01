@@ -120,8 +120,17 @@ The reservation stores a digest of the signed cluster, approved
 transport and workload profiles before submission. Keep the original
 image, services, probes and runtime placements. A changed profile
 cannot authorize adoption or removal. Loss of endpoint trust before
-a staged invocation returns a typed refusal without running kubectl. After a crash, reopen the same approved installation
-with `guard-acquisition` and a submission check that always returns false.
+a staged invocation returns a typed refusal without running kubectl.
+
+After a crash, call `orders-runtime/recovery-provider!` under the
+recovery fence. Supply the original trusted worker configuration,
+admission basis, authenticated review input and settings. Read the
+recovery binding from the pinned reservation. Restore the
+installation and credential paths, target, tenant, approved cluster,
+transport hash, private transport directory and endpoint check. The
+builder restores the generated services and PROBE_DIGEST and disables
+namespace submission. Do not use the review settings alone. A missing
+provider or a failed read leaves the operation pending.
 Supply a separate `:authorize-recovery?` to `create-stored-controller`
 and hold the recovery authority lock through reconciliation. Confirm
 the binding, request, grant and generation even if launch permission
