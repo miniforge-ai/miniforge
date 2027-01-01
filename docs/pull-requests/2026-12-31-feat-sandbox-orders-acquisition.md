@@ -106,13 +106,19 @@ considering dispatch. Legacy approvals without a cluster UID require
 a separate reviewed admission. A blocked request cannot prove the
 absence of an earlier submission.
 
-The reservation stores a digest of the signed cluster and transport
-before submission. After a crash, reopen the same approved installation
+The reservation stores a digest of the signed cluster, approved
+transport and workload profiles before submission. Keep the original
+image, services, probes and runtime placements. A changed profile
+cannot authorize adoption or removal. Loss of endpoint trust before
+a staged invocation returns a typed refusal without running kubectl. After a crash, reopen the same approved installation
 with `guard-acquisition` and a submission check that always returns false.
 Supply a separate `:authorize-recovery?` to `create-stored-controller`
 and hold the recovery authority lock through reconciliation. Confirm
 the binding, request, grant and generation even if launch permission
-expired or the UID is missing. Keep mismatched reservations pending.
+expired or the UID is missing. Pass the separate decision to the worker
+runtime as well. A restart after the lease has been stored still needs
+the binding and recovery decision from #3825. Keep mismatched
+reservations pending.
 
 Handle a late acquisition under separate containment and cleanup
 authority. Require independent seed verification and an access

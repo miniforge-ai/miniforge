@@ -50,7 +50,7 @@
                        (let [fixed (assoc settings :kubernetes/kubeconfig (str file) :kubernetes/disable-kuberc? true)]
                          (if (and (true? (exclusive?)) (or (not submit?) (true? (allowed?))))
                            (runner fixed args stdin)
-                           ::refused))))))
+                           (staging/unavailable)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

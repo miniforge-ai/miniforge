@@ -264,9 +264,21 @@
                                                  (= 2 (count (filter #(= :probe (first %)) @calls))))
                                         (if (= :expired scenario) (reset! now (:expires-at cfg)) (reset! exclusive? false)))
                                       (invoke! file))))
+        attach acquisition/attach
+        capture (fn [worker runtime]
+                  (let [bound (attach worker runtime)
+                        check! (fn [{:keys [pending grant-id proposal] :as handle}]
+                                 (when (:environment/lease @pending)
+                                   (let [probe! (fn [rt] ((:probe! (attach worker rt)) grant-id proposal))
+                                         granted (assoc runtime :authorize-recovery? (fn [_ scope] (= grant-id (:grant-id scope))))]
+                                     (is (nil? (probe! runtime)))
+                                     (is (nil? (probe! (update-in granted [:provider :settings] dissoc :kubernetes/services))))
+                                     (is (some? (probe! granted)))))
+                                 ((:observe! bound) handle))]
+                    (assoc bound :observe! check!)))
         build kube/create-provider]
     (is (map? (handoff/under-fence! (:fence cfg) #(approval/confirm! cfg basis true))))
-    (with-redefs [kube/create-provider #(build % run) staging/invoke! staged!]
+    (with-redefs [acquisition/attach capture kube/create-provider #(build % run) staging/invoke! staged!]
       (when (= :success scenario)
         (is (= :blocked (launch/acquire! (assoc launch :exclusive-endpoint? (constantly false)) id)))
         (is (empty? @calls))
@@ -307,9 +319,12 @@
    (fn [directory]
      (let [cluster (random-uuid)
            run (script cluster :wrong (atom []) (atom true) transport)
-           runtime (kube/guard-acquisition (kube/create-provider (:settings (review)) run) cluster (constantly true) directory approved (constantly true))
+           trusted? (atom true)
+           runtime (kube/guard-acquisition (kube/create-provider (:settings (review)) run) cluster (constantly false) directory approved (fn [_ _] @trusted?))
            seen (provider/observe runtime {:target/namespace "orders" :target/generation 1 :target/uid nil})]
-       (is (= (hash/content-hash [:kubernetes/cluster-uid cluster approved]) (provider/recovery-binding runtime)))
+       (is (not= (provider/recovery-binding runtime) (provider/recovery-binding (assoc-in runtime [:settings :kubernetes/image] "other"))))
+       (reset! trusted? false)
+       (is (anomaly/anomaly? (provider/observe runtime {:target/namespace "orders" :target/generation 1 :target/uid nil})))
        (is (= :anomalies.agent-environment-kubernetes/cluster-mismatch (anomaly/subtype seen)))))))
 
 (deftest ^{:stratum 2} test-one-permit-through-the-signed-approval-and-provider

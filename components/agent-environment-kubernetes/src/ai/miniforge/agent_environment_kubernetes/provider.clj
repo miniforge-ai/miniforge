@@ -26,7 +26,6 @@
    container; a cancel also deletes the check pods."
   (:require
    [ai.miniforge.agent-environment-kubernetes.boundary.kubectl :as kubectl]
-   [ai.miniforge.agent-environment-kubernetes.boundary.transport :as transport]
    [ai.miniforge.agent-environment-kubernetes.check-pod :as check-pod]
    [ai.miniforge.agent-environment-kubernetes.checks :as checks]
    [ai.miniforge.agent-environment-kubernetes.cluster :as cluster]
@@ -318,16 +317,15 @@
         cluster-uid (:cluster/uid (cluster/namespace-identity run (:target/namespace target)))
         {:keys [cluster allowed?] :as guard} (::acquisition provider)
         refused? (and guard (not (and (= cluster cluster-uid) (true? (allowed?)))))
-        result (when (and cluster-uid (not refused?))
-                 (cluster/create! run (manifests/namespace-manifest target request profile)))
-        created (when-not (= ::transport/refused result) result)
+        created (when (and cluster-uid (not refused?))
+                  (cluster/create! run (manifests/namespace-manifest target request profile)))
         uid (some-> created cluster/parsed :metadata :uid)
         placed (when uid (assoc target :target/uid uid :target/cluster-uid cluster-uid
                                 :target/placement-id (:environment/placement-id request)))
         environment-uid (when uid (handle/environment-uid cluster-uid uid))
         pending (when placed (workload/start! settings run isolation placed request clock))
         first-step (step/named :step/namespace (namespace-outcome created uid))]
-    (if (or refused? (= ::transport/refused result) (and guard (cluster/unsent? created)))
+    (if (or refused? (and guard (cluster/unsent? created)))
       (doto (delay protocol/not-submitted) force)
       (delay
         (let [pod (when pending @pending)]
@@ -371,7 +369,8 @@
   protocol/RecoveryBinding
   (recovery-binding [this]
     (if-let [{:keys [cluster transport-hash]} (::acquisition this)]
-      (hash/content-hash [:kubernetes/cluster-uid (parse-uuid cluster) transport-hash])
+      (hash/content-hash [:kubernetes/cluster-uid (parse-uuid cluster) transport-hash
+                          (into (sorted-map) (for [level (keys (:kubernetes/runtimes settings))] [level (handle/profile-hash settings level)]))])
       :recovery/unbound))
 
   protocol/WorkloadInput
