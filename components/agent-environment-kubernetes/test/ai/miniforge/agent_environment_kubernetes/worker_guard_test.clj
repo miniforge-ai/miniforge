@@ -2,7 +2,8 @@
 ;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.agent-environment-kubernetes.worker-guard-test
-  (:require [ai.miniforge.agent-environment-kubernetes.fixtures :as fx]
+  (:require [ai.miniforge.agent-environment-kubernetes.provider :as provider]
+            [ai.miniforge.agent-environment-kubernetes.fixtures :as fx]
             [ai.miniforge.agent-environment-kubernetes.interface :as kubernetes]
             [ai.miniforge.agent-environment.interface.protocol :as protocol]
             [ai.miniforge.anomaly.interface :as anomaly]
@@ -42,6 +43,28 @@
         result (protocol/provision! provider (assoc fx/target :target/uid nil) (assoc fx/request :environment/placement-id placement))]
     {:objects objects :calls calls :change change :provider provider :result result}))
 
+(deftest ^{:stratum 1} guarded-policy-installation
+  (doseq [failure [:list :namespace :mismatch :partial :foreign]]
+    (let [cluster (str (random-uuid)) uid (str (random-uuid))
+          objects (atom {})
+          original (runner objects (atom []) (atom (if (= failure :mismatch) (constantly []) identity)))
+          run (fn [config [cmd resource :as args] stdin]
+                (let [answer (original config args stdin)]
+                  (cond
+                    (and (= "get" cmd) (get @objects "NetworkPolicy")
+                         (= resource (case failure :list "--raw" :namespace "namespace" nil))) fx/unreachable
+                    (and (= "create" cmd) (get @objects "NetworkPolicy") (= failure :partial)) (fx/result 0 "{}")
+                    (and (= "create" cmd) (get @objects "NetworkPolicy") (= failure :foreign))
+                    (update answer :kubectl/out #(.replace % fx/namespace-name "another"))
+                    :else (update answer :kubectl/out #(-> % (.replace fx/cluster-uid cluster) (.replace fx/uid uid))))))
+          provider (assoc (kubernetes/create-provider settings run) ::provider/acquisition {:cluster cluster :allowed? (constantly true)})
+          result (protocol/provision! provider (fx/target-with nil) (assoc fx/request :environment/placement-id placement))]
+      (is (contains? @objects "NetworkPolicy"))
+      (is (not (contains? @objects "Pod")))
+      (is (= (not= failure :mismatch) (true? (:provision/reconcile? result))))
+      (is (= (if (= failure :mismatch) :outcome/failed :outcome/uncertain)
+             (:step/outcome (last (:provision/steps result))))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-no-pod-before-verification
@@ -74,3 +97,33 @@
     (swap! objects update-in ["Pod" :spec] dissoc :hostNetwork)
     (swap! objects assoc-in ["Pod" :metadata :uid] "replacement")
     (is (false? (ready? target)))))
+
+(deftest ^{:stratum 2} guarded-placement-observation
+  (let [{:keys [provider result change objects]} (provision settings identity)
+        cluster (str (random-uuid))
+        uid (str (random-uuid))
+        target (assoc fx/target :target/uid (str cluster "/" uid) :target/placement-id placement
+                      :target/workload-uid (:provision/workload-uid result))
+        seen (fn [failure]
+               (let [reads (atom 0)
+                     run (fn [config [cmd resource :as args] stdin]
+                           (let [reply ((:runner provider) config args stdin)]
+                             (if (and (= cmd "get")
+                                      (or (and (= resource "--raw") (= :policy failure))
+                                          (and (= resource "namespace") (= 2 (swap! reads inc)) (= :namespace failure))))
+                               fx/unreachable
+                               (update reply :kubectl/out #(-> % (.replace fx/cluster-uid cluster) (.replace fx/uid uid))))))]
+                 (protocol/observe (assoc provider ::provider/acquisition {:cluster cluster} :runner run) target)))]
+    (let [binding-of #(protocol/recovery-binding (assoc provider ::provider/acquisition {:cluster cluster} :settings %))]
+      (is (not= (binding-of settings) (binding-of (assoc-in settings [:kubernetes/worker-egress :gateway 0 :port] 8443)))))
+    (is (true? (:observed/ready? (seen nil))))
+    (is (anomaly/anomaly? (seen :policy)))
+    (is (anomaly/anomaly? (seen :namespace)))
+    (reset! change #(assoc-in % [0 :metadata :namespace] "another"))
+    (is (anomaly/anomaly? (seen nil)))
+    (reset! change (constantly [{}]))
+    (is (anomaly/anomaly? (seen nil)))
+    (reset! change (constantly []))
+    (is (false? (:observed/ready? (seen nil))))
+    (swap! objects assoc-in ["Pod" :metadata :uid] "different")
+    (is (anomaly/anomaly? (seen nil)))))

@@ -35,6 +35,11 @@ The recorded observation must match the protected published artifact and
 carry an acknowledged evidence reference. A missing acknowledgement must
 leave the observation unresolved.
 
+Inject timeouts and I/O failures into each physical-root check. Retain a
+sanitized failure with the same plan and workflow lineage, never a partial
+Pod observation. Direct and wrapped interruptions and fatal errors must
+escape instead. Admission and publication remain outside this conversion.
+
 ## Deployment Plan
 
 Read-only cluster access in the implementation; no live access is authorized.

@@ -98,8 +98,29 @@
              :target/uid (:environment/uid environment)
              :target/generation (:entry/generation entry)}
       (:environment/placement-id request)
-      (assoc :target/placement-id (:environment/placement-id request)
-             :target/workload-uid (:environment/workload-uid environment)))))
+      (assoc :target/placement-id (:environment/placement-id request))
+      (or (:environment/placement-id request) (:environment/workload-uid environment))
+      (assoc :target/workload-uid (:environment/workload-uid environment))
+      (= :state/provisioning (:entry/state entry))
+      (merge (select-keys (get-in entry [:entry/claim :claim/created]) [:target/uid :target/workload-uid])))))
+
+(defn ^{:stratum 0} retain-created!
+  "Retain create evidence on this claim without publishing a lease.
+   A late receipt may enrich only a matching adopted environment."
+  [c request generation created]
+  (let [retain (fn [entry]
+                 (cond
+                   (or (not= request (:entry/request entry))
+                       (not= generation (:entry/generation entry))) entry
+                   (not= :state/provisioning (:entry/state entry)) (lease/retain-workload-uid entry created)
+                   (and (= (:controller/id c) (get-in entry [:entry/claim :claim/controller-id]))
+                        (nil? (get-in entry [:entry/claim :claim/created])))
+                   (assoc-in entry [:entry/claim :claim/created]
+                             (cond-> {:target/uid (:environment/uid created)}
+                               (:environment/workload-uid created)
+                               (assoc :target/workload-uid (:environment/workload-uid created))))
+                   :else entry))]
+    (ledger/change! (:controller/ledger c) (lease/request-key request) retain)))
 
 (defn- ^{:stratum 0} claimed
   "The entry a claim leaves: a reservation under `claim` when `request` has

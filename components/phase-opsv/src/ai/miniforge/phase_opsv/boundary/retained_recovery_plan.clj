@@ -13,15 +13,12 @@
             [ai.miniforge.phase-opsv.recovery-plan-material :as material]
             [ai.miniforge.phase-opsv.recovery-plan-material-schema :as schema]
             [ai.miniforge.phase-opsv.retained-preparation :as original]
-            [ai.miniforge.phase-opsv.retained-preparation-schema :as retained]
             [malli.core :as m]
             [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0 :private true} valid-arguments? (m/validator schema/ReadArguments))
-
-(def ^{:stratum 0 :private true} valid-assembly? (m/validator retained/Assembly))
 
 (defn- ^{:stratum 0} refused [category]
   (anomaly/anomaly category (msg/ts :recovery/retained-plan-required) {}))
@@ -40,7 +37,7 @@
     (cond
       (= :fatal (:anomaly/type value)) (refused :fatal)
       (or (nil? value) (anomaly/anomaly? value)) (refused :unavailable)
-      (and (valid-assembly? assembly) (original/acknowledged? ctx assembly id)
+      (and (original/acknowledged? ctx assembly id)
            (material/valid? ctx admitted id value))
       (material/reference id (:artifact/content value))
       :else (refused :conflict))))

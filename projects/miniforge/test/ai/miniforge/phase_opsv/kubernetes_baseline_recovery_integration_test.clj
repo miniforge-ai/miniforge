@@ -17,10 +17,12 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} check-unacknowledged [fixture]
-  (let [[result calls] (with-redefs [evidence/accumulate-opsv-evidence! (constantly nil)]
+(defn- ^{:stratum 0} check-unacknowledged [change fixture]
+  (let [acknowledge! (if change (comp change evidence/accumulate-opsv-evidence!) (constantly nil))
+        [result calls] (with-redefs [evidence/accumulate-opsv-evidence! acknowledge!]
                          (fixtures/verify fixture (get-in fixture [:native :routes])))]
     (is (anomaly/anomaly? result))
+    (is (uuid? (get-in result [:anomaly/data :artifact/id])))
     (is (seq calls))
     (is (empty? (get-in result [:anomaly/data :opsv/phase-output :opsv/phase-produced-artifact-refs])))))
 
@@ -174,7 +176,13 @@
   (fixtures/with-input fail-publication))
 
 (deftest ^{:stratum 1} published-artifact-without-assembly-acknowledgement-is-not-verification-success-test
-  (fixtures/with-input check-unacknowledged))
+  (doseq [change [nil
+                  #(assoc % :evidence-bundle/id (random-uuid))
+                  #(assoc % :evidence-bundle/workflow-id (random-uuid))
+                  #(dissoc % :opsv.assembly/status)
+                  #(assoc % :opsv/artifact-refs #{})
+                  #(update % :opsv/artifact-refs (fn [ids] (zipmap ids (repeat true))))]]
+    (fixtures/with-input (partial check-unacknowledged change))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

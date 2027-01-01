@@ -4,6 +4,7 @@
 (ns ai.miniforge.phase-opsv.boundary.kubernetes-load-quiescence-retention
   "API surface class 1: protected native observation retention, not recovery authorization."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.phase-opsv.boundary.kubernetes-acquisition :as acquisition]
             [ai.miniforge.phase-opsv.boundary.kubernetes-load-recovery-observation :as observation]
             [ai.miniforge.phase-opsv.boundary.native-report-publication :as publication]
             [ai.miniforge.phase-opsv.boundary.retained-recovery-plan :as retained]
@@ -22,14 +23,20 @@
 (defn- ^{:stratum 0} refused [category]
   (anomaly/anomaly category (msg/ts :load/quiescence-retention-refused) {}))
 
-(defn- ^{:stratum 0} observe-and-publish! [ctx input admitted]
-  (let [observed (observation/observe! ctx input (:recovery/plan admitted))
-        report (material/report input admitted observed)]
-    (publication/publish! ctx material/material report)))
+(defn- ^{:stratum 0} observe! [ctx input plan]
+  (try+ (observation/observe! ctx input plan)
+        (catch Object _ (acquisition/failed! (:throwable &throw-context)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} retain! [ctx input]
+(defn- ^{:stratum 1} observe-and-publish! [ctx input admitted]
+  (let [observed (observe! ctx input (:recovery/plan admitted))
+        report (material/report input admitted observed)]
+    (publication/publish! ctx material/material report)))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} retain! [ctx input]
   (try+
     (anomaly/let-ok [_bounded (reporting/admit input)]
       (if-not (valid-arguments? [ctx input])

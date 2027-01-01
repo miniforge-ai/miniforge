@@ -22,6 +22,7 @@
    [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
    [ai.miniforge.agent-environment.lease :as lease]
+   [ai.miniforge.agent-environment.lifecycle.provisioning :as provisioning]
    [ai.miniforge.agent-environment.ledger :as ledger]
    [ai.miniforge.agent-environment.ledger-faults :as faults]
    [ai.miniforge.anomaly.interface :as anomaly]
@@ -32,16 +33,21 @@
 
 (def ^{:private true :stratum 0} pin (apply str (repeat 64 "a")))
 
-(defn- ^{:stratum 0} provider [binding observe!]
+(defn- ^{:stratum 0} provider [binding observe! & [delete!]]
   (reify
     protocol/RecoveryBinding
     (recovery-binding [_] binding)
+    protocol/StagedProvision
+    (start-provision! [_ _ _]
+      (delay {:provision/uid "cluster/namespace" :provision/workload-uid "pod"
+              :provision/reconcile? true
+              :provision/steps [{:step/name :step/pod-ready :step/outcome :outcome/uncertain}]}))
     protocol/EnvironmentProvider
     (capabilities [_] {})
     (probe [_ _] [])
     (observe [_ target] (observe! target))
     (provision! [_ _ _] (throw (AssertionError. "unexpected provision")))
-    (deprovision! [_ _] (throw (AssertionError. "unexpected delete")))
+    (deprovision! [_ target] (if delete! (delete! target) (throw (AssertionError. "unexpected delete"))))
     (cancel! [_ _] (throw (AssertionError. "unexpected cancel")))
     (exec! [_ _ _] (throw (AssertionError. "unexpected command")))
     (read-file [_ _ _] (throw (AssertionError. "unexpected read")))
@@ -109,5 +115,95 @@
     (is (= :state/provisioning (:entry/state (ledger/entry (open!) key))))
     (is (= :state/released (get-in (env/reconcile-stale! (restart current) a) [:sweep/settled 0 :stale/state])))
     (is (= :state/released (:entry/state (ledger/entry (open!) key))))))
+
+(deftest ^{:stratum 1} retain-created-identity-until-authorized-adoption
+  (doseq [placement [nil (apply str (repeat 64 "b"))]]
+    (let [{:keys [a c inner] :as world} (faults/outage-world)
+          req (cond-> (fx/request world a) placement (assoc :environment/placement-id placement))
+          entry #(ledger/entry inner (lease/request-key req))
+          id (faults/grant-id world)
+          seen (atom "replacement")
+          calls (atom [])
+          service (provider pin (fn [target]
+                                  (swap! calls conj target)
+                                  {:observed/uid @seen :observed/generation 1 :observed/ready? true}))
+          launch (assoc c :controller/provider service)
+          restart (faults/controller-over world inner {:provider service :clock faults/later
+                                                       :authorize-recovery? (constantly true)})]
+      (is (= :new (:decision/kind (controller/claim! launch req id true))))
+      (let [result @(provisioning/provision launch a req 1 true)]
+        (is (anomaly/anomaly? result))
+        (is (nil? (get-in result [:anomaly/data :environment/lease])))
+        (is (empty? @calls))
+        (is (nil? (:entry/environment (entry))))
+        (is (= :state/provisioning (:entry/state (entry)))))
+      (is (anomaly/anomaly? (get-in (env/reconcile-stale! restart a) [:sweep/settled 0 :stale/anomaly])))
+      (is (= :state/provisioning (:entry/state (entry))))
+      (reset! seen "cluster/namespace")
+      (is (= :state/provisioned (get-in (env/reconcile-stale! restart a) [:sweep/settled 0 :stale/state])))
+      (is (= 2 (count @calls)))
+      (doseq [target @calls]
+        (is (= ["cluster/namespace" "pod" placement] (mapv target [:target/uid :target/workload-uid :target/placement-id]))))
+      (is (= "pod" (get-in (entry) [:entry/environment :environment/workload-uid])))
+      (is (nil? (:entry/claim (entry)))))))
+
+(deftest ^{:stratum 1} late-or-unrecorded-create-never-grants-a-lease
+  (doseq [scenario [:unavailable :released]]
+    (let [{:keys [a c faults inner] :as world} (faults/outage-world)
+          req (fx/request world a)
+          launch (assoc c :controller/provider (provider pin (fn [_] (throw (AssertionError. "unexpected read")))))]
+      (is (= :new (:decision/kind (controller/claim! launch req (faults/grant-id world) true))))
+      (let [pending (provisioning/provision launch a req 1 true)]
+        (case scenario
+          :released (faults/abandon! world req)
+          :unavailable (swap! faults assoc :writes 0))
+        (is (anomaly/anomaly? @pending))
+        (let [receipt (last (faults/receipts-of world :environment/acquire))
+              data (:anomaly/data @pending)]
+          (is (= ["cluster/namespace" 1] (mapv receipt [:receipt/environment-uid :receipt/lease-generation])))
+          (is (= [(:receipt/id receipt)] (:receipt/ids data)))
+          (is (= ["cluster/namespace" "pod"] (mapv data [:environment/uid :environment/workload-uid])))
+          (is (not (contains? data :environment/lease))))
+        (let [entry (ledger/entry inner (lease/request-key req))]
+          (is (= (if (= scenario :released) :state/released :state/provisioning) (:entry/state entry)))
+          (is (nil? (get-in entry [:entry/claim :claim/created])))
+          (is (nil? (lease/current-lease entry))))))))
+
+(deftest ^{:stratum 1} retain-late-workload-evidence-without-reopening
+  (doseq [state [:state/cancelled :state/releasing :state/released]]
+    (let [{:keys [a c inner] :as world} (faults/outage-world)
+          req (fx/request world a)
+          launch (assoc c :controller/provider (provider pin identity))
+          uid "cluster/namespace"
+          env {:environment/request req :environment/uid uid :environment/namespace (lease/namespace-name req)
+               :environment/lease (lease/lease-for req uid 1)}]
+      (is (= :new (:decision/kind (controller/claim! launch req (faults/grant-id world) true))))
+      (let [pending (provisioning/provision launch a req 1 true)
+            settled (:ledger/after (controller/settle-provision! launch req 1 state env))]
+        (is (anomaly/anomaly? @pending))
+        (is (= (cond-> settled (not= state :state/released) (assoc-in [:entry/environment :environment/workload-uid] "pod"))
+               (ledger/entry inner (lease/request-key req))))))))
+
+(deftest ^{:stratum 1} retain-created-identity-across-cleanup-retries
+  (doseq [[placement binding] [[nil :recovery/unbound] [nil pin] [(apply str (repeat 64 "b")) pin]]]
+    (let [{:keys [a c inner] :as world} (faults/outage-world)
+          req (cond-> (fx/request world a) placement (assoc :environment/placement-id placement))
+          entry #(ledger/entry inner (lease/request-key req))
+          calls (atom [])
+          observe! (fn [target]
+                     (swap! calls conj target)
+                     {:observed/uid "cluster/namespace" :observed/generation 1 :observed/ready? false})
+          delete! (fn [target] (swap! calls conj target) {:deprovision/steps []})
+          service (provider binding observe! delete!)
+          launch (assoc c :controller/provider service)
+          restart #(faults/controller-over world inner {:provider service :clock % :authorize-recovery? (constantly true)})]
+      (is (= :new (:decision/kind (controller/claim! launch req (faults/grant-id world) true))))
+      (is (anomaly/anomaly? @(provisioning/provision launch a req 1 true)))
+      (doseq [clock [faults/later faults/much-later]]
+        (is (= :state/cleanup-uncertain (get-in (env/reconcile-stale! (restart clock) a) [:sweep/settled 0 :stale/state])))
+        (is (= "pod" (get-in (entry) [:entry/environment :environment/workload-uid])))
+        (is (= 3 (count @calls)))
+        (is (every? #(= ["cluster/namespace" "pod" 1] (mapv % [:target/uid :target/workload-uid :target/generation])) @calls))
+        (reset! calls [])))))
 
 (comment (invalid-binding-never-reserves))
