@@ -55,19 +55,19 @@ jobs:
           RETRY: ${{ inputs.retry_id }}
           FRESH: ${{ inputs.fresh_after_id }}
         run: '[[ "$PROPOSAL" =~ ^[0-9a-f]{40}$ && "$RETRY" =~ [^[:space:]] && -z "$FRESH" ]]'
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           path: source
           fetch-depth: 0
           submodules: true
           persist-credentials: false
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           ref: oss-catalog-state
           path: state
           persist-credentials: false
       - uses: ./source/.github/actions/setup-catalog-runtime
-      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e
         id: app
         with:
           client-id: ${{ vars.OSS_IMPROVEMENT_APP_CLIENT_ID }}
@@ -115,7 +115,7 @@ jobs:
     timeout-minutes: 55
     steps:
       # The two pinned actions fetch only the tool. Revoke before checking out Miniforge.
-      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e
         id: reader
         with:
           client-id: Iv23liQUf79NZq0mGIr1
@@ -190,19 +190,19 @@ jobs:
       head_commit: ${{ steps.publication.outputs.head_commit }}
       experiment_passed: ${{ steps.publication.outputs.experiment_passed }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           path: source
           fetch-depth: 0
           submodules: true
           persist-credentials: false
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           ref: oss-catalog-state
           path: state
           persist-credentials: false
       - uses: ./source/.github/actions/setup-catalog-runtime
-      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e
         id: app
         with:
           client-id: ${{ vars.OSS_IMPROVEMENT_APP_CLIENT_ID }}
@@ -249,11 +249,11 @@ jobs:
       matrix:
         variant: [baseline, candidate]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           path: source
           persist-credentials: false
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           path: product
           ref: ${{ matrix.variant == 'baseline' && (needs.open-pr.outputs.baseline_commit || needs.cycle.outputs.baseline_commit) || (needs.open-pr.outputs.head_commit || needs.cycle.outputs.head_commit) }}
@@ -292,13 +292,13 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           path: source
           fetch-depth: 0
           submodules: true
           persist-credentials: false
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           ref: oss-catalog-state
           path: state
@@ -307,7 +307,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
-      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e
         id: app
         with:
           client-id: ${{ vars.OSS_IMPROVEMENT_APP_CLIENT_ID }}

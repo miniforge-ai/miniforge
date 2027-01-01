@@ -37,7 +37,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
 
       - name: Set up Java
         uses: actions/setup-java@v6.3.0
@@ -85,7 +85,7 @@ jobs:
     needs: [structure]
     steps:
       - name: Checkout code
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
 
       - name: Set up Java
         uses: actions/setup-java@v6.3.0
@@ -192,7 +192,7 @@ jobs:
         suite: [polylith, opsv, authority, remaining]
     steps:
       - name: Checkout code
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
         # Full history + tags so Polylith can resolve the stable baseline for
         # PR-scoped tests. When no stable tag is present,
         # `bb test:since-stable` falls back to a full Polylith test sweep
@@ -352,7 +352,7 @@ jobs:
     needs: [structure]
     steps:
       - name: Checkout code
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
 
       - name: Set up Java
         uses: actions/setup-java@v6.3.0
@@ -437,7 +437,7 @@ jobs:
         shell: pwsh
 
       - name: Checkout code
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
 
       - name: Set up Java
         uses: actions/setup-java@v6.3.0
@@ -510,7 +510,7 @@ jobs:
     needs: [lint, test]
     steps:
       - name: Checkout code
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
 
       - name: Set up Java
         uses: actions/setup-java@v6.3.0
