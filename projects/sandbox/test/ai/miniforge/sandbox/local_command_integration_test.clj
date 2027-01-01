@@ -91,7 +91,7 @@
         serve! (fn [server]
                  (let [task (future (connection/serve-one! config (.accept server)))]
                    (try
-                     (and (check!) (true? (deref task 5000 :stalled)))
+                     (and (check! task) (true? (deref task 5000 :stalled)))
                      (finally (future-cancel task)))))]
     (try
       (true? (listener/run-bound! endpoint 2 serve!))
@@ -119,7 +119,7 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} exchange! [dir secret verb]
-  (let [check! (fn []
+  (let [check! (fn [_]
                  (let [{:keys [exit stdout]} (execute! dir verb)
                        result (get (json/parse-string stdout) "result")]
                    (is (zero? exit))
@@ -183,7 +183,7 @@
 
 (defn ^{:stratum 2} -main [jar]
   (let [check! (fn [home dir]
-                 (when-not (with-service! dir #(doctor! jar home))
+                 (when-not (with-service! dir (fn [_] (doctor! jar home)))
                    (throw (ex-info "Packaged Sandbox doctor failed" {}))))]
     (cleanup/finish! #(enrolled! check!) shutdown-agents)))
 
@@ -201,8 +201,12 @@
                           (check-path! (apply str (repeat 40 "界")))))))
 
 (deftest ^{:stratum 2} abandon-waiting-service
-  (enrolled! (fn [_ dir]
-               (is (false? (with-service! dir (constantly false))))
-               (is (not (Files/exists (.resolve dir "service.sock") (make-array LinkOption 0)))))))
+  (let [worker (atom nil)
+        abandon! (fn [task] (reset! worker task) false)]
+    (enrolled! (fn [_ dir]
+                 (is (false? (with-service! dir abandon!)))
+                 (is (some? @worker))
+                 (is (and @worker (future-cancelled? @worker)))
+                 (is (not (Files/exists (.resolve dir "service.sock") (make-array LinkOption 0))))))))
 
 (comment (test-local-command))
