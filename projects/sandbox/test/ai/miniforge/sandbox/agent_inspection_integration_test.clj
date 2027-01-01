@@ -19,6 +19,7 @@
   (:require
    [ai.miniforge.relation-checker.interface :as relation]
    [ai.miniforge.sandbox-mcp.inspection :as inspection]
+   [ai.miniforge.sandbox-mcp.session :as session]
    [ai.miniforge.sandbox.service-fixtures :as fx]
    [clojure.test :refer [deftest is]])
   (:import (java.time Instant)
@@ -100,3 +101,97 @@
                  (update-in facts [:snapshot :assignments] dissoc [:agent-instance (:principal holder)])]]
       (reset! live bad)
       (is (nil? (invoke! read holder cmd))))))
+
+(deftest ^{:stratum 1} fresh-through-delivery
+  (let [[ports scope live facts now] (fixture)
+        holder (:recipient scope)
+        cmd [:inspect (str (:environment scope))]
+        at (atom now)
+        {:keys [guard! client!]} (inspection/bind (assoc ports :clock #(deref at)) scope)]
+    (is (fn? guard!))
+    (when guard!
+      (doseq [change! [#(reset! live nil) #(reset! at (:until facts)) #(reset! at (.minusSeconds now 1))
+                       #(swap! live update-in [:snapshot :revision] inc)]]
+        (reset! at now)
+        (reset! live facts)
+        (is (false? (guard! holder (fn [current?]
+                                     (is (current?))
+                                     (is (= :read (:outcome (client! holder cmd))))
+                                     (change!)
+                                     (current?)))))
+        (is (not (.isLocked (:fence ports))))))))
+
+(deftest ^{:stratum 1} expiry-does-not-roll-forward
+  (let [[ports scope live facts now] (fixture)
+        samples (atom [now now (.minusSeconds now 1) now])
+        rolling (assoc ports :clock #(or (ffirst (swap-vals! samples next)) now))
+        holder (:recipient scope)
+        cmd [:inspect (str (:environment scope))]]
+    (is (nil? (invoke! (inspection/bind rolling scope) holder cmd)))
+    (doseq [bad [(assoc scope :owner (:principal holder))
+                 (assoc scope :session (:session holder))
+                 (assoc scope :action :sandbox/exec)
+                 (assoc scope :host true)
+                 (assoc-in scope [:lease :lease/generation] 0)
+                 (assoc-in scope [:lease :lease/environment-uid] "  ")
+                 (assoc-in scope [:lease :other] true)]]
+      (is (nil? (inspection/bind ports bad))))
+    (let [at (atom now)
+          read (inspection/bind (assoc ports :clock #(deref at)) scope)]
+      (is (true? ((:guard! read) holder
+                                 (fn [current?]
+                                   (swap! live assoc :until (.plusSeconds now 30))
+                                   (is (true? (current?)))
+                                   (swap! live assoc :until (.plusSeconds now 3))
+                                   (is (true? (current?)))
+                                   (reset! live facts)
+                                   (reset! at (.plusSeconds now 3))
+                                   (is (false? (current?)))
+                                   (reset! at now)
+                                   (is (false? (current?)))
+                                   true)))))))
+
+(deftest ^{:stratum 1} guarded-agent-session
+  (let [[ports scope live] (fixture)
+        holder (:recipient scope)
+        {:keys [client! guard!]} (inspection/bind ports scope)
+        handle! (session/open holder client!)
+        ask (fn [message]
+              (let [out (atom nil)]
+                (guard! holder (fn [current?]
+                                 (let [reply (when (current?) (handle! message))]
+                                   (when (current?) (reset! out reply) true))))
+                @out))
+        hello {"jsonrpc" "2.0" "id" 1 "method" "initialize" "params" {"protocolVersion" "2025-06-18"
+                                                                      "capabilities" {} "clientInfo" {"name" "plain" "version" "1"}}}
+        message {"jsonrpc" "2.0" "id" 2 "method" "tools/call"
+                 "params" {"name" "sandbox_inspect" "arguments" {"environmentId" (str (:environment scope))}}}]
+    (is (some? (:result (ask hello))))
+    (is (nil? (ask {"jsonrpc" "2.0" "method" "notifications/initialized"})))
+    (let [reply (ask message)]
+      (is (= "read" (get-in reply [:result :structuredContent "outcome"])))
+      (is (= "Orders" (get-in reply [:result :structuredContent "result" "name"])))
+      (is (not (.contains (str reply) "private")))
+      (is (not (.contains (str reply) "leaseGeneration"))))
+    (reset! live nil)
+    (is (nil? (ask message)))))
+
+(deftest ^{:stratum 1} release-on-failure
+  (let [[{:keys [fence] :as ports} scope] (fixture)
+        holder (:recipient scope)
+        cmd [:inspect (str (:environment scope))]
+        {:keys [client! guard!] :as read} (inspection/bind ports scope)
+        fail! (fn [_] (throw (java.io.IOException. "lookup")))]
+    (is (thrown? java.io.IOException (guard! holder fail!)))
+    (is (not (.isLocked fence)))
+    (.lock fence)
+    (try
+      (is (= {:outcome :refused} (client! holder cmd)))
+      (finally (.unlock fence)))
+    (is (thrown? java.io.IOException (invoke! (inspection/bind (assoc ports :current! fail!) scope) holder cmd)))
+    (is (not (.isLocked fence)))
+    (is (true? (guard! holder (fn [current?]
+                                (is (false? (guard! holder fail!)))
+                                (is (current?))
+                                true))))
+    (is (= :read (:outcome (invoke! read holder cmd))))))
