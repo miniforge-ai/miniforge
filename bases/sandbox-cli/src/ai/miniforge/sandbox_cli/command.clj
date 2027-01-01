@@ -23,7 +23,7 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:private true :stratum 0} verbs
-  {"capabilities" :capabilities "catalog" :catalog "inspect" :inspect "activity" :activity
+  {"doctor" :doctor "capabilities" :capabilities "catalog" :catalog "inspect" :inspect "activity" :activity
    "list" :list "status" :status "events" :events "plan" :plan "create" :create "cancel" :cancel
    "clone" :clone "reset" :reset "destroy" :destroy "exec" :exec "write-file" :write-file
    "preview" :preview "revoke-preview" :revoke-preview})
@@ -71,7 +71,7 @@
           verb (verbs name)
           env (when (reference arg) [verb arg])]
       (case verb
-        (:capabilities :catalog) (when (= 1 (count args)) [verb])
+        (:doctor :capabilities :catalog) (when (= 1 (count args)) [verb])
         :list (page [verb] (rest args))
         :inspect (when-not (seq more) env)
         :activity (page env more)
