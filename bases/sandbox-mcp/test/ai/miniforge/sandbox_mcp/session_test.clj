@@ -61,8 +61,9 @@
     (when handle!
       (is (nil? (handle! initialized)))
       (is (:error (handle! catalog)))
-      (is (:error (handle! (assoc-in start ["params" "protocolVersion"] "older"))))
-      (is (= "2025-06-18" (get-in (handle! start) [:result :protocolVersion])))
+      (is (:error (handle! (assoc-in start ["params" "protocolVersion"] nil))))
+      (is (= "2025-06-18" (get-in (handle! (assoc-in start ["params" "protocolVersion"] "2025-03-26"))
+                                  [:result :protocolVersion])))
       (is (:error (handle! catalog)))
       (is (nil? (handle! initialized)))
       (is (:error (handle! start)))
@@ -94,5 +95,25 @@
       (is (= -32603 (get-in reply [:error :code])))
       (is (not (.contains (str reply) "private"))))
     (is (= 1 @calls))))
+
+(deftest ^{:stratum 2} metadata-and-optional-arguments
+  (let [calls (atom [])
+        agent (holder)
+        handle! (session/open agent (fn [actor command]
+                                      (swap! calls conj [actor command])
+                                      {:outcome :read :value {"definitions" []}}))
+        meta-only {"_meta" {"progressToken" 0 "session" "ignored"}}
+        params (assoc meta-only "name" "sandbox_list_definitions")]
+    (is (:result (handle! start)))
+    (is (nil? (handle! (assoc initialized "params" {"_meta" nil}))))
+    (is (:error (handle! catalog)))
+    (is (nil? (handle! (assoc initialized "params" meta-only))))
+    (is (= 4 (count (get-in (handle! (rpc 2 "tools/list" meta-only)) [:result :tools]))))
+    (doseq [bad [(assoc params "_meta" nil) (assoc params "_meta" [])
+                 (assoc-in params ["_meta" "progressToken"] false) (assoc params "arguments" nil)
+                 (assoc params "name" "sandbox_inspect") (assoc params "session" "fake")]]
+      (is (= -32602 (get-in (handle! (rpc 3 "tools/call" bad)) [:error :code]))))
+    (is (= "read" (get-in (handle! (rpc 4 "tools/call" params)) [:result :structuredContent "outcome"])))
+    (is (= [[agent [:catalog]]] @calls))))
 
 (comment (no-ambient-session))

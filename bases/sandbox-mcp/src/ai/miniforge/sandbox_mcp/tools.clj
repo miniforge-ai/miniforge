@@ -68,10 +68,10 @@
   "Translate duplicate-free, bounded tools/call params to one Sandbox client command.
    Nil refuses. The service must authorize each invocation for the acting agent."
   [params]
-  (when (closed? params ["name" "arguments"])
+  (when (or (closed? params ["name"]) (closed? params ["name" "arguments"]))
     (let [tool (get params "name")
           required (when (string? tool) (inputs tool))
-          args (get params "arguments")]
+          args (get params "arguments" {})]
       (when (and required (closed? args required) (every? (partial valid? args) required))
         (case tool
           "sandbox_list_definitions" [:catalog]
