@@ -64,7 +64,10 @@
         (doseq [file files :when (orphan? file)] (Files/deleteIfExists file)))
       directory)
     (catch IOException _ nil)
-    (catch SecurityException _ nil)))
+    (catch SecurityException _ nil)
+    ;; DirectoryIteratorException wraps the failure from advancing the stream.
+    ;; Babashka does not expose that class directly.
+    (catch RuntimeException e (when-not (instance? IOException (ex-cause e)) (throw e)))))
 
 (defn- ^{:stratum 1} invoke-staged! [file body invoke!]
   (let [result (volatile! nil)]

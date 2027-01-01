@@ -96,4 +96,21 @@
        (with-redefs [signing/process-owner (constantly nil)]
          (is (nil? (staging/prepare! root))))))))
 
+(deftest ^{:stratum 1} refuse-wrapped-io-during-the-sweep
+  (exercise!
+   (fn [root body]
+     (let [entry (.resolve root "mfs-transport-old.json")
+           failure (RuntimeException. (java.io.IOException. "iteration failed"))
+           inspect! (fn [_] (throw failure))
+           called (atom false)
+           invoke! #(staging/invoke! root body (fn [_] (reset! called true)))]
+       (spit (.toFile entry) "old")
+       (with-redefs-fn {#'staging/orphan? inspect!}
+         (fn []
+           (is (nil? (staging/prepare! root)))
+           (is (cluster/unsent? (invoke!)))))
+       (is (false? @called))
+       (is (= [(.toFile entry)] (seq (.listFiles (.toFile root)))))
+       (is (identical? failure (try+ (staging/invoke! root body inspect!) (catch RuntimeException e e))))))))
+
 (comment (remove-only-orphans))
