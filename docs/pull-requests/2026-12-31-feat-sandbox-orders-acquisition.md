@@ -132,12 +132,13 @@ builder restores the generated services and PROBE_DIGEST and disables
 namespace submission. Do not use the review settings alone. A missing
 provider or a failed read leaves the operation pending.
 Supply a separate `:authorize-recovery?` to `create-stored-controller`
-and hold the recovery authority lock through reconciliation. Confirm
-the binding, request, grant and generation even if launch permission
-expired or the UID is missing. Pass the separate decision to the worker
-runtime as well. A restart after the lease has been stored still needs
-the binding and recovery decision from #3825. Keep mismatched
-reservations pending.
+and the worker runtime. Confirm the binding, request, grant and
+generation even if launch permission expired or the UID is missing.
+Run the stale reservation sweep under the service fence. For a stored
+lease, release the fence before calling `worker/recover!` so the
+worker can acquire operation ownership first. Wrap the attached
+`:probe!` to take the same fence through authorization and observation.
+Keep mismatched reservations pending.
 
 Handle a late acquisition under separate containment and cleanup
 authority. Require independent seed verification and an access

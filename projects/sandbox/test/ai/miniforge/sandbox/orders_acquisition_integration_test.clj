@@ -19,7 +19,6 @@
   (:require
    [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.agent-environment.interface.protocol :as provider]
-   [ai.miniforge.agent-environment-kubernetes.boundary.staging :as staging]
    [ai.miniforge.agent-environment-kubernetes.interface :as kube]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.content-hash.interface :as hash]
@@ -119,7 +118,7 @@
                                       :containerStatuses (mapv ready (get-in pod [:spec :containers]))}]
                           (swap! calls conj [:read-pod server])
                           (if (= :unreadable scenario)
-                            (staging/unavailable)
+                            {:kubectl/exit 1 :kubectl/err "offline" :kubectl/out ""}
                             (ok (json/generate-string (assoc pod :status status)))))
           ["delete" "--raw"] (throw (AssertionError. "unexpected cleanup"))
           ["create" "-f"] (if (#{:success :unreadable} scenario)
@@ -285,18 +284,19 @@
         session! (fn [session]
                    (when (and @staged? (= :late scenario)) (reset! exclusive? false))
                    ((:session-until! launch) session))
-        trust! (fn [uid digest] (and (= uid cluster) (= digest pin-hash) @exclusive?))
-        stage! staging/invoke!
         now (atom w/epoch)
-        staged! (fn [dir bytes invoke!]
-                  (stage! dir bytes (fn [file]
-                                      (when (and (#{:expired :backend :late} scenario) (= :identity (first (peek @calls)))
-                                                 (= 2 (count (filter #(= :probe (first %)) @calls))))
-                                        (case scenario
-                                          :late (reset! staged? true)
-                                          :expired (reset! now (:expires-at cfg))
-                                          :backend (reset! exclusive? false)))
-                                      (invoke! file))))
+        reads #(count (filter (fn [[op]] (= :read-pod op)) @calls))
+        trust! (fn [uid digest]
+                 (when (and (#{:expired :backend :late} scenario) (= :identity (first (peek @calls)))
+                            (= 2 (count (filter #(= :probe (first %)) @calls)))
+                            (with-open [files (Files/newDirectoryStream (:transport-directory launch))]
+                              (boolean (seq files))))
+                   (reset! staged? true)
+                   (case scenario
+                     :late nil
+                     :expired (reset! now (:expires-at cfg))
+                     :backend (reset! exclusive? false)))
+                 (and (= uid cluster) (= digest pin-hash) @exclusive?))
         attach acquisition/attach
         capture (fn [worker runtime]
                   (let [bound (attach worker runtime)
@@ -309,15 +309,18 @@
                                      (let [runner (get-in granted [:provider :runner])
                                            lost (fn [settings args stdin]
                                                   (if (= ["get" "pod"] (take 2 args))
-                                                    (staging/unavailable)
+                                                    {:kubectl/exit 1 :kubectl/err "offline" :kubectl/out ""}
                                                     (runner settings args stdin)))]
                                        (is (nil? (probe! (assoc-in granted [:provider :runner] lost)))))
                                      (is (some? (probe! granted)))))
-                                 ((:observe! bound) handle))]
+                                 (let [before (reads)
+                                       result ((:observe! bound) handle)]
+                                   (when (= :success scenario) (is (= (inc before) (reads))))
+                                   result))]
                     (assoc bound :observe! check!)))
         build kube/create-provider]
     (is (map? (handoff/under-fence! (:fence cfg) #(approval/confirm! cfg basis true))))
-    (with-redefs [acquisition/attach capture kube/create-provider #(build % run) staging/invoke! staged!]
+    (with-redefs [acquisition/attach capture kube/create-provider #(build % run)]
       (when (= :success scenario)
         (is (= :blocked (launch/acquire! (assoc launch :exclusive-endpoint? (constantly false)) id)))
         (with-redefs-fn {#'runtime/flat? (fn [_] (throw (RuntimeException. (java.io.IOException. "iteration"))))}
@@ -344,9 +347,10 @@
           probes (filter #(= :probe (first %)) @calls)]
       (is (= (if (#{:wrong :changed} scenario) 0 2) (count probes)))
       (is (= (not= scenario :withdraw) @enabled))
+      (is (= (boolean (#{:expired :backend :late} scenario)) @staged?))
       (cond
         (= :success scenario) (do (is (= ["Namespace" "RoleBinding" "Pod"] (mapv second creates)))
-                                  (is (<= 2 (count (filter #(= :read-pod (first %)) @calls)))))
+                                  (is (<= 3 (reads))))
         (= :unreadable scenario) (do (is (= ["Namespace" "RoleBinding" "Pod"] (mapv second creates)))
                                      (is (= 1 (count (filter #(= :read-pod (first %)) @calls))))
                                      (is (= :read-pod (first (last @calls)))))
@@ -388,12 +392,15 @@
           base (assoc (:runtime launch) :provider provider)
           scope {:grant-id (:entry/grant-id before) :generation 1 :request (:entry/request before)
                  :binding (:entry/recovery-binding before)}
-          authorized (assoc base :authorize-recovery? (fn [who asked] (and (= who (:acting base)) (= asked scope))))
+          authorized (assoc base :authorize-recovery? (fn [who asked] (and (.isHeldByCurrentThread fence) (= who (:acting base)) (= asked scope))))
           recover! (fn [rt]
                      (if lost?
                        (let [c (#'acquisition/connect later rt)]
                          (handoff/under-fence! fence #(get-in (env/reconcile-stale! c (:acting rt)) [:sweep/settled 0])))
-                       (worker/recover! (dissoc (attach (assoc config :ports later) rt) :start! :observe!) id)))
+                       (let [bound (attach (assoc config :ports later) rt)
+                             probe! (:probe! bound)
+                             locked (fn [grant proposal] (handoff/under-fence! fence #(probe! grant proposal)))]
+                         (worker/recover! (assoc (dissoc bound :start! :observe!) :probe! locked) id))))
           checkpoint @calls]
       (is (some? provider))
       (is (.isAfter ((:clock later)) ((:session-until! launch) (:session fx/context))))
