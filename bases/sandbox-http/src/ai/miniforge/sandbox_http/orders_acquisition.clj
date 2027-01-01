@@ -102,7 +102,7 @@
                         (some-> (runtime/prepare! runtime-config basis) (assoc :basis basis)))))))
           provider (when pair
                      (kube/guard-acquisition (:provider pair) (:cluster config)
-                                             #(available? config id pair) (:transport-directory config)))
+                                             #(available? config id pair) (:transport-directory config) (:transport-hash config)))
           bound (when provider
                   (acquisition/attach (assoc config :resolve! (:resolve! pair)) (assoc runtime :provider provider)))]
       (if (and bound (handoff/under-fence! fence #(available? config id pair))

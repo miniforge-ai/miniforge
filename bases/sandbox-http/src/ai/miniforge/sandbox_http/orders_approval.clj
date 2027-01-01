@@ -62,10 +62,10 @@
                (= {:ledger/revision 1} (store/write-entry! db key nil signature)))
       {:ledger/revision 1 :ledger/entry signature})))
 
-(defn- ^{:stratum 0} statement [{:keys [context ports approval-store cluster]} key approval]
+(defn- ^{:stratum 0} statement [{:keys [context ports approval-store cluster transport-hash]} key approval]
   (cond-> [(:expected approval-store) key 1 (:expected ports) (:session context) (:caller context)
            (get-in context [:snapshot :controllers (:principal approval)]) approval]
-    (some? cluster) (conj [:kubernetes/cluster-uid cluster])))
+    (some? cluster) (conj [:kubernetes/cluster-uid cluster transport-hash])))
 
 (defn- ^{:stratum 0} original? [{:keys [context tenant] :as config} approval]
   (let [fields [:target :policy-revision :policy-hash :expires-at]]
@@ -96,13 +96,15 @@
    absolute expiry, current policy digest and an independent positive check
    for this exact placement, live session, remaining budget and stop state.
    For an orders acquisition supply the independently verified kube-system
-   UUID in :cluster. Legacy statements cannot authorize that acquisition.
+   UUID in :cluster and approved flattened content hash in :transport-hash.
    Pass true once for an explicitly approved decision. Use false to reopen.
    A match still requires revalidation of the plan and the worker grant."
   [config basis record?]
   (try+
     (let [{:keys [tenant fence context ports approval-store authorized?]} (when (response/plain? config) config)
-          ready (and (held? fence) (or (nil? (:cluster config)) (uuid? (:cluster config)))
+          ready (and (held? fence) (or (nil? (:cluster config))
+                                       (and (uuid? (:cluster config)) (string? (:transport-hash config))
+                                            (re-matches #"[a-f0-9]{64}" (:transport-hash config))))
                      (boolean? record?) (fn? authorized?) (fn? (:clock ports))
                      (every? response/plain? [config context ports approval-store basis (:scope basis) (:request basis)]))
           db (when ready (pinned approval-store))

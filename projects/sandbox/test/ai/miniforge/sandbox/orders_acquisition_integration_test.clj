@@ -22,6 +22,7 @@
    [ai.miniforge.agent-environment-kubernetes.boundary.staging :as staging]
    [ai.miniforge.agent-environment-kubernetes.interface :as kube]
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.content-hash.interface :as hash]
    [ai.miniforge.ledger-store.interface.protocol :as store]
    [ai.miniforge.resource-cleanup.interface :as cleanup]
    [ai.miniforge.sandbox-admission.interface :as admission]
@@ -65,25 +66,6 @@
                  :body {"version" "1.0" "arguments" {"operationRevision" 1}}}]
     (is (uuid? (handoff/under-fence! (:fence config) #(cancel/request! config actor request))))))
 
-(defn- ^{:stratum 0} settings [{:keys [ports fence target tenant journal] :as config} id review]
-  (let [root (:directory ports)
-        basis (admission/provision-input! ports fx/context id)
-        scope {:tenant tenant :environment (get-in basis [:scope :environment/task-id]) :operation id
-               :target target :generation 1 :run (get-in basis [:scope :environment/run-id])}
-        credentials (Files/createTempDirectory (.getParent (.toPath (io/file root))) "orders-" (make-array FileAttribute 0))
-        storage #(assoc (w/storage root %) :custody (:custody journal))
-        installation (storage "credentials")
-        pin (handoff/under-fence! fence #(installation/enroll! installation credentials scope))
-        expected (assoc config :ports (assoc ports :gate (Semaphore. 1))
-                        :context fx/context :cluster (or (:cluster config) (random-uuid)) :policy-revision 1 :policy-hash fx/digest
-                        :expires-at (.plusSeconds w/epoch 60) :approval-store (storage "approvals")
-                        :authorized? (constantly true))]
-    (is (map? pin))
-    [expected basis (assoc (dissoc expected :context) :review! (constantly review) :installation installation
-                           :transport-directory (Files/createTempDirectory (.getParent credentials) "transports-" (make-array FileAttribute 0))
-                           :credentials credentials :current! (constantly fx/context)
-                           :runtime (dissoc (checks/controller target (str root "/leases") (atom [])) :provider))]))
-
 (defn- ^{:stratum 0} transport [endpoint]
   (json/generate-string
    {:apiVersion "v1" :kind "Config" :current-context "test"
@@ -97,7 +79,7 @@
     (cleanup/finish! #(f (.toPath (.getCanonicalFile (.toFile path)))) #(Files/delete path))))
 
 (defn- ^{:stratum 0} script [cluster scenario calls enabled render]
-  (let [endpoint (atom "https://first.invalid")
+  (let [endpoint (atom (if (= :changed scenario) "https://second.invalid" "https://first.invalid"))
         probes (atom 0)
         resources (atom {})
         ok #(hash-map :kubectl/exit 0 :kubectl/out % :kubectl/err "")]
@@ -146,12 +128,56 @@
                                 {:kubectl/exit 1 :kubectl/err (if (= :lost scenario) "lost" "(Forbidden)") :kubectl/out ""}))
           {:kubectl/exit 1 :kubectl/err "unexpected" :kubectl/out ""})))))
 
+(defn- ^{:stratum 0} settings [{:keys [ports fence target tenant journal] :as config} id review pin-hash]
+  (let [root (:directory ports)
+        basis (admission/provision-input! ports fx/context id)
+        scope {:tenant tenant :environment (get-in basis [:scope :environment/task-id]) :operation id
+               :target target :generation 1 :run (get-in basis [:scope :environment/run-id])}
+        credentials (Files/createTempDirectory (.getParent (.toPath (io/file root))) "orders-" (make-array FileAttribute 0))
+        storage #(assoc (w/storage root %) :custody (:custody journal))
+        installation (storage "credentials")
+        pin (handoff/under-fence! fence #(installation/enroll! installation credentials scope))
+        expected (assoc config :ports (assoc ports :gate (Semaphore. 1))
+                        :transport-hash pin-hash :context fx/context :cluster (or (:cluster config) (random-uuid)) :policy-revision 1 :policy-hash fx/digest
+                        :expires-at (.plusSeconds w/epoch 60) :approval-store (storage "approvals")
+                        :authorized? (constantly true))]
+    (is (map? pin))
+    [expected basis (assoc (dissoc expected :context) :review! (constantly review) :installation installation
+                           :transport-directory (Files/createTempDirectory (.getParent credentials) "transports-" (make-array FileAttribute 0))
+                           :credentials credentials :current! (constantly fx/context)
+                           :runtime (dissoc (checks/controller target (str root "/leases") (atom [])) :provider))]))
+
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} exercise! [review scenario config id events]
-  (let [[cfg basis launch] (settings config id review)
+(def ^{:private true :stratum 1} approved (hash/content-hash (transport "https://first.invalid")))
+
+(deftest ^{:stratum 1} test-guard-requires-self-contained-transport
+  (staging!
+   (fn [directory]
+     (let [config (json/parse-string (transport "https://first.invalid") true)
+           guard (fn [value directory]
+                   (let [raw (json/generate-string value)
+                         run (fn [_ _ _] {:kubectl/exit 0 :kubectl/out raw :kubectl/err ""})]
+                     (kube/guard-acquisition (kube/create-provider (:settings (review)) run) (random-uuid) (constantly true) directory (hash/content-hash raw))))]
+       (is (some? (guard config directory)))
+       (is (nil? (guard config (.resolve directory "missing"))))
+       (doseq [user [{:username "operator"} {:client-certificate-data "QQ==" :client-key-data "Qg=="}]]
+         (is (some? (guard (assoc-in config [:users 0 :user] user) directory))))
+       (doseq [bad [(assoc-in config [:clusters 0 :cluster :insecure-skip-tls-verify] true)
+                    (update-in config [:clusters 0 :cluster] dissoc :certificate-authority-data)
+                    (assoc-in config [:users 0 :user] {})
+                    (assoc-in config [:users 0 :user :token] "  ")
+                    (assoc-in config [:users 0 :user :client-certificate-data] "QQ==")
+                    (assoc-in config [:users 0 :user :tokenFile] "other")
+                    (assoc-in config [:users 0 :user :exec] {})]]
+         (is (nil? (guard bad directory))))
+       (Files/setPosixFilePermissions directory (PosixFilePermissions/fromString "rwxrwx---"))
+       (is (nil? (guard config directory)))))))
+
+(defn- ^{:stratum 1} exercise! [review scenario pin-hash config id events]
+  (let [[cfg basis launch] (settings config id review pin-hash)
         change? (not= scenario :ready)
-        control (atom :fail)
+        control (atom nil)
         calls (atom 0)
         checked (atom true)
         fence (:fence cfg)
@@ -177,22 +203,18 @@
         fresh! (fn [_] (assoc fx/context :checker (fn [& args] (apply (:checker fx/context) args))))
         guarded (assoc launch :current! fresh! :authorized? (fn [_] @checked) :review! (fn [_] @review-now))]
     (with-redefs [kube/create-provider build
-                  kube/guard-acquisition (fn [provider _ _ _] provider)]
+                  kube/guard-acquisition (fn [provider _ _ _ _] provider)]
       (is (= :blocked (run! launch)))
       (is (map? (handoff/under-fence! fence #(approval/confirm! cfg basis true))))
-      (doseq [bad [(dissoc launch :cluster) (assoc launch :cluster (random-uuid))
+      (doseq [bad [(assoc launch :transport-hash fx/digest) (dissoc launch :cluster) (assoc launch :cluster (random-uuid))
                    (dissoc launch :capacity) (assoc launch :current! (constantly nil))
                    (assoc launch :authorized? (constantly false)) (assoc launch :expires-at w/epoch)
                    (assoc-in launch [:runtime :acting :acting/principal-id] (random-uuid))
                    (assoc launch :current! (constantly (assoc fx/context :session (random-uuid))))]]
         (is (= :blocked (run! bad))))
       (let [attach acquisition/attach
-            withdraw! (fn [worker runtime]
-                        (let [result (attach worker runtime)]
-                          (reset! checked false)
-                          result))]
-        (with-redefs [acquisition/attach withdraw!]
-          (is (= :blocked (run! guarded))))
+            withdraw! (fn [worker runtime] (let [bound (attach worker runtime)] (reset! checked false) bound))]
+        (with-redefs [acquisition/attach withdraw!] (is (= :blocked (run! guarded))))
         (is (false? @checked))
         (reset! checked true))
       (let [current (atom fx/context)
@@ -200,15 +222,13 @@
         (is (= :blocked (run! (assoc guarded :current! (fn [_] @current) :review! reviewed!))))
         (is (= :deny ((:checker @current)))))
       (is (zero? @calls))
-      (is (= :blocked (run! guarded)))
-      (is (= 1 @calls))
-      (reset! control :withdraw)
-      (is (= :blocked (run! guarded)))
-      (is (false? @checked))
-      (is (= 1 (count (events))))
-      (reset! checked true)
-      (reset! control :different)
-      (is (= :blocked (run! guarded)))
+      (doseq [[n mode] (map-indexed vector [:fail :withdraw :different])]
+        (reset! control mode)
+        (is (= :blocked (run! guarded)))
+        (is (= (inc n) @calls))
+        (is (= (not= :withdraw mode) @checked))
+        (is (= 1 (count (events))))
+        (reset! checked true))
       (reset! review-now review)
       (reset! control scenario)
       (is (= (if change? :blocked :acquired) (run! guarded)))
@@ -216,40 +236,9 @@
       (is (= (if change? 1 4) (count (events))))
       (is (= 1 (.availablePermits (get-in launch [:ports :gate])))))))
 
-(deftest ^{:stratum 1} test-guard-requires-self-contained-transport
-  (staging!
-   (fn [directory]
-     (let [config (json/parse-string (transport "https://first.invalid") true)
-           guard (fn [value directory]
-                   (let [run (fn [_ _ _] {:kubectl/exit 0 :kubectl/out (json/generate-string value) :kubectl/err ""})]
-                     (kube/guard-acquisition (kube/create-provider (:settings (review)) run) (random-uuid) (constantly true) directory)))]
-       (is (some? (guard config directory)))
-       (is (nil? (guard config (.resolve directory "missing"))))
-       (doseq [user [{:username "operator"} {:client-certificate-data "QQ==" :client-key-data "Qg=="}]]
-         (is (some? (guard (assoc-in config [:users 0 :user] user) directory))))
-       (doseq [bad [(assoc-in config [:clusters 0 :cluster :insecure-skip-tls-verify] true)
-                    (update-in config [:clusters 0 :cluster] dissoc :certificate-authority-data)
-                    (assoc-in config [:users 0 :user] {})
-                    (assoc-in config [:users 0 :user :token] "  ")
-                    (assoc-in config [:users 0 :user :client-certificate-data] "QQ==")
-                    (assoc-in config [:users 0 :user :tokenFile] "other")
-                    (assoc-in config [:users 0 :user :exec] {})]]
-         (is (nil? (guard bad directory))))
-       (Files/setPosixFilePermissions directory (PosixFilePermissions/fromString "rwxrwx---"))
-       (is (nil? (guard config directory)))))))
-
-(deftest ^{:stratum 1} test-recovery-without-a-namespace-uid
-  (staging!
-   (fn [directory]
-     (let [cluster (random-uuid)
-           run (script cluster :wrong (atom []) (atom true) transport)
-           runtime (kube/guard-acquisition (kube/create-provider (:settings (review)) run) cluster (constantly true) directory)
-           seen (provider/observe runtime {:target/namespace "orders" :target/generation 1 :target/uid nil})]
-       (is (= :anomalies.agent-environment-kubernetes/cluster-mismatch (anomaly/subtype seen)))))))
-
-(defn- ^{:stratum 1} guarded! [review scenario config id _]
+(defn- ^{:stratum 1} guarded! [review scenario pin-hash config id _]
   (let [cluster (random-uuid)
-        [cfg basis launch] (settings (assoc config :cluster cluster) id review)
+        [cfg basis launch] (settings (assoc config :cluster cluster) id review pin-hash)
         calls (atom [])
         enabled (atom true)
         run (script cluster scenario calls enabled transport)
@@ -274,13 +263,13 @@
         (case scenario
           (:withdraw :retarget :unsafe :expired) (do (is (= :failed result))
                                                      (is (= "failed" (:state ((:snapshot! cfg) id)))))
-          :wrong (is (= :blocked result))
+          (:wrong :changed) (is (= :blocked result))
           :success (do (is (= :acquired result))
                        (is (= "seeding" (:state ((:snapshot! cfg) id)))))
           (is (= :unconfirmed result)))))
     (let [creates (filter #(= :create (first %)) @calls)
           probes (filter #(= :probe (first %)) @calls)]
-      (is (= (if (= :wrong scenario) 0 2) (count probes)))
+      (is (= (if (#{:wrong :changed} scenario) 0 2) (count probes)))
       (is (= (not= scenario :withdraw) @enabled))
       (cond
         (= :success scenario) (do (is (= ["Namespace" "RoleBinding" "Pod"] (mapv second creates)))
@@ -297,13 +286,22 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
+(deftest ^{:stratum 2} test-recovery-without-a-namespace-uid
+  (staging!
+   (fn [directory]
+     (let [cluster (random-uuid)
+           run (script cluster :wrong (atom []) (atom true) transport)
+           runtime (kube/guard-acquisition (kube/create-provider (:settings (review)) run) cluster (constantly true) directory approved)
+           seen (provider/observe runtime {:target/namespace "orders" :target/generation 1 :target/uid nil})]
+       (is (= :anomalies.agent-environment-kubernetes/cluster-mismatch (anomaly/subtype seen)))))))
+
 (deftest ^{:stratum 2} test-one-permit-through-the-signed-approval-and-provider
   (let [input (review)
         digest (:digest (data/local-orders (:input input)))]
     (with-redefs [fx/context (assoc-in fx/context [:targets :plan :plan-digest] digest)
                   fx/command (assoc-in fx/command [:mutation :body "arguments" "planDigest"] digest)]
-      (doseq [scenario [:replace :cancel :ready]] (w/exercise! (partial exercise! input scenario)))
-      (doseq [scenario [:wrong :withdraw :retarget :pin :lost :unsafe :expired :success]]
-        (w/exercise! (partial guarded! input scenario))))))
+      (doseq [scenario [:replace :cancel :ready]] (w/exercise! (partial exercise! input scenario approved)))
+      (doseq [scenario [:changed :wrong :withdraw :retarget :pin :lost :unsafe :expired :success]]
+        (w/exercise! (partial guarded! input scenario approved))))))
 
 (comment (test-one-permit-through-the-signed-approval-and-provider))

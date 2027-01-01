@@ -20,6 +20,7 @@
   (:require
    [ai.miniforge.agent-environment-kubernetes.boundary.staging :as staging]
    [ai.miniforge.agent-environment-kubernetes.cluster :as cluster]
+   [ai.miniforge.content-hash.interface :as hash]
    [cheshire.core :as json]
    [clojure.string :as str]))
 
@@ -51,11 +52,12 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} freeze [{:keys [runner settings] :as runtime} directory allowed?]
+(defn ^{:stratum 1} freeze [{:keys [runner settings] :as runtime} directory allowed? expected]
   (let [args ["config" "view" "--minify" "--flatten" "--raw" "-o" "json"]
-        config (when (staging/prepare! directory)
-                 (cluster/parsed (runner (assoc settings :kubernetes/disable-kuberc? true) args nil)))]
+        reply (when (staging/prepare! directory) (runner (assoc settings :kubernetes/disable-kuberc? true) args nil))
+        raw (:kubectl/out reply)
+        config (when (and (string? raw) (= expected (hash/content-hash raw))) (cluster/parsed reply))]
     (when (fixed? config (:kubernetes/context settings))
-      (assoc runtime :runner (partial invoke! runner (.getBytes ^String (json/generate-string config) "UTF-8") directory allowed?)))))
+      (assoc runtime :runner (partial invoke! runner (.getBytes ^String raw "UTF-8") directory allowed?)))))
 
 (comment (fixed? {} "local"))

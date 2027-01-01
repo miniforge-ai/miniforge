@@ -82,12 +82,14 @@
   "Bind a Kubernetes provider to an approved kube-system UID and a
    final permission check for one acquisition. Use a protected installation
    runtime directory (absolute Path) dedicated to this host and PID namespace.
+   Supply the approved content-hash of the exact UTF-8 string returned by
+   config view --minify --flatten --raw -o json with kuberc disabled.
    Keep the authority lock through the call to start-provision!."
-  [runtime cluster allowed? directory]
+  [runtime cluster allowed? directory expected]
   (when (and (instance? ai.miniforge.agent_environment_kubernetes.provider.KubernetesProvider runtime)
              (not (contains? runtime ::provider/acquisition))
              (uuid? cluster) (fn? allowed?))
-    (some-> (transport/freeze runtime directory allowed?) (assoc ::provider/acquisition {:cluster (str cluster) :allowed? allowed?}))))
+    (some-> (transport/freeze runtime directory allowed? expected) (assoc ::provider/acquisition {:cluster (str cluster) :allowed? allowed?}))))
 
 (defn ^{:stratum 0} expected-profile
   "Return the namespace profile hash this trusted provider would write at

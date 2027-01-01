@@ -71,7 +71,14 @@ worker. Supply the registered session resolver, a protected installation
 and a pinned lease store. Use a protected temporary directory and
 a dedicated context with HTTPS, explicit CA data and static credentials.
 Guarded acquisition rejects file tokens, plugins and disabled TLS checks.
-Verify the cluster UUID independently. Install a static identity and
+Verify the cluster UUID independently. During trusted installation
+review the exact UTF-8 output of `kubectl config view --minify --flatten
+--raw -o json` for the selected context with kuberc disabled. Compute
+`ai.miniforge.content-hash.interface/content-hash` on that string,
+including its trailing newline if present. Protect this material and
+never log it. Supply the approved digest as `:transport-hash` when
+signing and reopening the admission. A changed transport requires
+new approval. Verify the digest before either live probe. Install a static identity and
 a dedicated mode 0700 POSIX runtime directory with protected ancestry.
 Pass the directory as `:transport-directory`. Neither directory may
 contain the other. Keep the runtime directory local to a single host
