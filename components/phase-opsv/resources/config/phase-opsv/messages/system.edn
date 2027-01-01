@@ -8,6 +8,7 @@
   :recovery/target-remediation "Declare the matching staging environment and original target in independent recovery-plan admission settings."
   :recovery/invalid-admission "Recovery-plan admission requires valid runtime policy and a separately declared staging approval."
   :recovery/baseline-verification-refused "Baseline recovery verification requires the retained original, current independent plan admission and a matching native target with acknowledged evidence."
+  :verification/native-candidate-refused "Candidate environment verification requires the retained original, current independent plan admission and matching explicit native provider settings."
   :replicas/native-trial-refused "A native replica trial requires valid retained recovery input, an unchanged original baseline, a matching physical target and a distinct bounded trial request."
   :replicas/baseline-unverified "Replica trial stopped before submission: could not confirm an unchanged baseline and exact proposal."
   :replicas/provider-rejected "Replica trial stopped before submission: provider configuration or request binding was rejected."
