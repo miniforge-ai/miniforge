@@ -30,6 +30,7 @@
 
 (def ^{:stratum 0 :private true} transport-interruptions
   [[:prepare [:proposed :committing :failed] 0]
+   [:prepared [:proposed :committing :failed] 0]
    [:start [:proposed :committing :unknown-outcome] 0]
    [:observe [:proposed :committing :unknown-outcome] 1]])
 
@@ -99,7 +100,10 @@
   (letfn [(interrupt! [& _] (throw (InterruptedException.)))]
     (with-redefs [provider/prepare-handoff (if (= :admission stage) interrupt! provider/prepare-handoff)
                   replica/submit! (if (= :reconstruction stage) interrupt! replica/submit!)
-                  http/prepare (if (= :prepare stage) interrupt! http/prepare)
+                  http/prepare (case stage
+                                 :prepare interrupt!
+                                 :prepared (partial launch-fault/interrupt-after-prepare! http/prepare)
+                                 http/prepare)
                   http/start! (if (= :start stage) interrupt! http/start!)
                   http/observe! (if (= :observe stage) interrupt! http/observe!)]
       (faults/capture-interruption! (partial execute fixture)))))

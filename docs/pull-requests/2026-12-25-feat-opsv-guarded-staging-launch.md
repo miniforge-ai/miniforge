@@ -26,6 +26,8 @@ Dispose of late handles and preserve uncertainty if submission cannot be ruled o
 An interruption while preparing or observing restoration used to leave
 the journal at committing even after the transaction had settled. Defer
 restoring the caller's interrupt until settlement, audit and grant cleanup.
+If preparation returns normally with the caller already interrupted, refuse
+before queuing a permit. The sender cannot see the caller's interrupt flag.
 
 Reconstruction returns a launch function. If reconstruction raises a JVM
 error, record a confirmed refusal and revoke the grant before rethrowing.

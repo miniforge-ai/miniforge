@@ -16,6 +16,11 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(defn ^{:stratum 0} interrupt-after-prepare! [prepare settings record]
+  (let [request (prepare settings record)]
+    (.interrupt (Thread/currentThread))
+    request))
+
 (defn- ^{:stratum 0} transfer! [owner]
   (-> owner (update :authority/fence-generation inc) (assoc :workflow/attempt-id (random-uuid))))
 

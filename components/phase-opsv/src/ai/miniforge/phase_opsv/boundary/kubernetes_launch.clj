@@ -54,8 +54,10 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} start! [permit! start!]
-  (let [slot (atom ::waiting)]
-    (try+ (result! slot (permit! (partial submit! slot start!)))
-          (catch Object _ (abandon! slot (:throwable &throw-context))))))
+  ;; The sender runs on another thread. Leave the caller's flag for settlement.
+  (when-not (.isInterrupted (Thread/currentThread))
+    (let [slot (atom ::waiting)]
+      (try+ (result! slot (permit! (partial submit! slot start!)))
+            (catch Object _ (abandon! slot (:throwable &throw-context)))))))
 
 (comment ::a-late-handle-is-released-not-a-retry-or-proof-of-recall)

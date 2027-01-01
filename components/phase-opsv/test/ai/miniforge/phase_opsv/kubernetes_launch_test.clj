@@ -38,6 +38,14 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(deftest ^{:stratum 1} test-interrupted-caller-never-queues-a-launch
+  (let [events (atom [])
+        permit! (fn [submit!] (swap! events conj :queued) (submit!))]
+    (with-redefs [http/start! (fn [_] (swap! events conj :started))]
+      (.interrupt (Thread/currentThread))
+      (is (nil? (start-and-clear! permit!)))
+      (is (empty? @events)))))
+
 (deftest ^{:stratum 1} test-fatal-start-survives-failed-permit-exit
   (let [fatal (AssertionError.)
         failure (java.io.IOException.)
