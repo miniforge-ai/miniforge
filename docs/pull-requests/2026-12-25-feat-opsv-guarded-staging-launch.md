@@ -48,6 +48,13 @@ Combine a fatal start with a worker exit I/O failure. The caller must
 receive the original error, the public reply must report uncertainty,
 and the sender must still accept the next authorized turn.
 
+Run both replica trial and baseline restoration through the durable
+coordinator. Have the sender interrupt the waiting caller before the claim
+and after simulated submission. Expect zero writes and a failed transaction
+before the claim, or one write, an unknown outcome and disposal of the late
+handle after submission. Check interrupt restoration, persisted state, audit
+order and grant revocation before releasing the fixture.
+
 ## Deployment Plan
 
 No live changes or experiment activation. No proof of workload termination,
