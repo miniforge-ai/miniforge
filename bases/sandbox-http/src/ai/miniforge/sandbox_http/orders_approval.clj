@@ -62,9 +62,10 @@
                (= {:ledger/revision 1} (store/write-entry! db key nil signature)))
       {:ledger/revision 1 :ledger/entry signature})))
 
-(defn- ^{:stratum 0} statement [{:keys [context ports approval-store]} key approval]
-  [(:expected approval-store) key 1 (:expected ports) (:session context) (:caller context)
-   (get-in context [:snapshot :controllers (:principal approval)]) approval])
+(defn- ^{:stratum 0} statement [{:keys [context ports approval-store cluster]} key approval]
+  (cond-> [(:expected approval-store) key 1 (:expected ports) (:session context) (:caller context)
+           (get-in context [:snapshot :controllers (:principal approval)]) approval]
+    (some? cluster) (conj [:kubernetes/cluster-uid cluster])))
 
 (defn- ^{:stratum 0} original? [{:keys [context tenant] :as config} approval]
   (let [fields [:target :policy-revision :policy-hash :expires-at]]
@@ -94,12 +95,15 @@
   "Use fresh trusted inputs under the authority fence. Supply the original
    absolute expiry, current policy digest and an independent positive check
    for this exact placement, live session, remaining budget and stop state.
+   For an orders acquisition supply the independently verified kube-system
+   UUID in :cluster. Legacy statements cannot authorize that acquisition.
    Pass true once for an explicitly approved decision. Use false to reopen.
    A match still requires revalidation of the plan and the worker grant."
   [config basis record?]
   (try+
     (let [{:keys [tenant fence context ports approval-store authorized?]} (when (response/plain? config) config)
-          ready (and (held? fence) (boolean? record?) (fn? authorized?) (fn? (:clock ports))
+          ready (and (held? fence) (or (nil? (:cluster config)) (uuid? (:cluster config)))
+                     (boolean? record?) (fn? authorized?) (fn? (:clock ports))
                      (every? response/plain? [config context ports approval-store basis (:scope basis) (:request basis)]))
           db (when ready (pinned approval-store))
           approval (when (ledger/durable? db) (current! config basis))

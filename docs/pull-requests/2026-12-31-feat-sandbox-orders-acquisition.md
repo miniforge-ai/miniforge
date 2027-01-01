@@ -25,6 +25,15 @@ approval under the service lock. Derive the local provider from the
 verified input, explicit settings and installed credential. Recheck
 the live session, signed decision, cancellation and provider binding
 before the readiness probe. Run the read-only probe outside the lock.
+Require the original session data. Recheck each object permission
+with the current checker even when its function instance changes.
+
+Include the approved kube-system namespace UID in the signed statement.
+The guarded provider checks that UID on both live probes and again
+on the pinned API endpoint used for the namespace create. After the
+controller probe and cluster check, reconfirm the approved placement
+under the service lock immediately before submitting the create.
+Other provider installations keep their existing behavior.
 
 During dispatch the issuer validates the original admission under
 its existing permit. The resolver independently checks the pinned
@@ -38,17 +47,22 @@ provider. Refuse missing approvals, stale policy, the wrong session
 and another owner. Withdraw authority while attaching the controller.
 Fail the probe, change the target settings, cancel during the probe
 and replace the signed decision before handoff. Check the journal
-and the available permit after dispatch.
+and the available permit after dispatch. Script the Kubernetes runner
+to change clusters and withdraw authority during the second probe.
+Change the configured endpoint after reading the cluster identity and
+check the create uses the same endpoint as the identity read.
 
 ## Deployment Plan
 
 Keep the entry point internal to the explicitly installed orders
-worker. Supply the registered session resolver, a protected installation,
-a pinned lease store, the original acting context and a trusted review
-lookup. The lookup must verify the input and provider settings against
-the approved installation each time. Recover a prior effect before
-considering dispatch. A blocked request cannot prove the absence of
-an earlier submission.
+worker. Supply the registered session resolver, a protected installation
+and a pinned lease store. Verify the cluster UUID independently.
+Provide the original acting context and a trusted review lookup.
+The lookup must verify the input and provider settings against the
+approved installation each time. Reconcile a prior effect before
+considering dispatch. Legacy approvals without a cluster UID require
+a separate reviewed admission. A blocked request cannot prove the
+absence of an earlier submission.
 
 Handle a late acquisition under separate containment and cleanup
 authority. Require independent seed verification and an access

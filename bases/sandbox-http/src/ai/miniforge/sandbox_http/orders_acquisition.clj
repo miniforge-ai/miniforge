@@ -19,6 +19,7 @@
   "API surface class 1. Run a reviewed local create through the guarded worker."
   (:require
    [ai.miniforge.agent-environment.interface.protocol :as provider]
+   [ai.miniforge.agent-environment-kubernetes.interface :as kube]
    [ai.miniforge.resource-cleanup.interface :as cleanup]
    [ai.miniforge.sandbox-admission.interface :as admission]
    [ai.miniforge.sandbox-http.acquisition :as acquisition]
@@ -72,12 +73,12 @@
 
 (defn ^{:stratum 2} acquire!
   "Trusted worker only. Reconcile prior dispatch first. Call outside the lock with a provider-free
-   runtime, approved policy, credential installation, current! session lookup and read-only review!
-   returning verified input and provider settings. Handle containment and access separately."
+   runtime, approved kube-system UUID in :cluster, approved policy, credential installation,
+   current! session lookup and read-only review! returning verified input and provider settings. Handle containment and access separately."
   [config id]
   (try+
     (let [{:keys [fence ports runtime current! review! authorized?]} (when (response/plain? config) config)
-          ready? (and (uuid? id) (instance? ReentrantLock fence) (not (.isHeldByCurrentThread ^ReentrantLock fence))
+          ready? (and (uuid? id) (uuid? (:cluster config)) (instance? ReentrantLock fence) (not (.isHeldByCurrentThread ^ReentrantLock fence))
                       (response/plain? runtime) (not (contains? runtime :provider))
                       (every? fn? [current! review! authorized? (:clock ports)]))
           pair (when ready?
@@ -88,7 +89,9 @@
                       (let [runtime-config (assoc settings :clock (:clock ports) :principal (:principal original)
                                                   :approved! (partial reviewed! settings original))]
                         (some-> (runtime/prepare! runtime-config basis) (assoc :basis basis)))))))
-          provider (:provider pair)
+          provider (when pair
+                     (kube/guard-acquisition (:provider pair) (:cluster config)
+                                             #(available? config id pair)))
           bound (when provider
                   (acquisition/attach (assoc config :resolve! (:resolve! pair)) (assoc runtime :provider provider)))]
       (if (and bound (handoff/under-fence! fence #(available? config id pair))

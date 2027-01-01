@@ -32,6 +32,7 @@
    [ai.miniforge.sandbox.controller-checks :as checks]
    [ai.miniforge.sandbox.service-fixtures :as fx]
    [ai.miniforge.sandbox.worker-fixtures :as w]
+   [cheshire.core :as json]
    [clojure.java.io :as io]
    [clojure.test :refer [deftest is]])
   (:import
@@ -71,7 +72,7 @@
         installation (storage "credentials")
         pin (handoff/under-fence! fence #(installation/enroll! installation credentials scope))
         expected (assoc config :ports (assoc ports :gate (Semaphore. 1))
-                        :context fx/context :policy-revision 1 :policy-hash fx/digest
+                        :context fx/context :cluster (or (:cluster config) (random-uuid)) :policy-revision 1 :policy-hash fx/digest
                         :expires-at (.plusSeconds w/epoch 60) :approval-store (storage "approvals")
                         :authorized? (constantly true))]
     (is (map? pin))
@@ -79,7 +80,54 @@
                            :credentials credentials :current! (constantly fx/context)
                            :runtime (dissoc (checks/controller target (str root "/leases") (atom [])) :provider))]))
 
+(defn- ^{:stratum 0} script [cluster scenario calls enabled]
+  (let [endpoint (atom "https://first.invalid")
+        probes (atom 0)
+        ok #(hash-map :kubectl/exit 0 :kubectl/out % :kubectl/err "")]
+    (fn [settings [cmd resource & args] _]
+      (let [server (:kubernetes/server settings)
+            replacement? (or (= :wrong scenario)
+                             (and (= :retarget scenario) (= 2 @probes) (not= "-o" (second args))))
+            uid (if replacement? (random-uuid) cluster)]
+        (case [cmd resource]
+          ["config" "view"] (ok @endpoint)
+          ["get" "--raw"] (do (swap! calls conj [:probe server])
+                              (when (= 2 (swap! probes inc))
+                                (case scenario
+                                  :withdraw (reset! enabled false)
+                                  :retarget (reset! endpoint "https://second.invalid")
+                                  nil))
+                              (ok "ok"))
+          ["get" "nodes"] (ok "node/one")
+          ["get" "namespace"] (let [meta {:name "kube-system" :uid (str uid)}]
+                                (swap! calls conj [:identity server])
+                                (when (and (= :pin scenario) (not= "-o" (second args)))
+                                  (reset! endpoint "https://second.invalid"))
+                                (ok (json/generate-string {:metadata meta :items [{:metadata meta}]})))
+          ["create" "-f"] (do (swap! calls conj [:create server])
+                              {:kubectl/exit 1 :kubectl/err "(Forbidden)" :kubectl/out ""})
+          {:kubectl/exit 1 :kubectl/err "unexpected" :kubectl/out ""})))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} guarded! [review scenario config id _]
+  (let [cluster (random-uuid)
+        [cfg basis launch] (settings (assoc config :cluster cluster) id review)
+        calls (atom [])
+        enabled (atom true)
+        run (script cluster scenario calls enabled)
+        build kube/create-provider]
+    (is (map? (handoff/under-fence! (:fence cfg) #(approval/confirm! cfg basis true))))
+    (with-redefs [kube/create-provider #(build % run)]
+      (is (not= :acquired (launch/acquire! (assoc launch :authorized? (fn [_] @enabled)) id))))
+    (let [creates (filter #(= :create (first %)) @calls)
+          probes (filter #(= :probe (first %)) @calls)]
+      (is (= (if (= :wrong scenario) 0 2) (count probes)))
+      (is (= (not= scenario :withdraw) @enabled))
+      (if (= :pin scenario)
+        (do (is (= [[:create "https://first.invalid"]] creates))
+            (is (= [:identity (second (first creates))] (last (butlast @calls)))))
+        (is (empty? creates))))))
 
 (defn- ^{:stratum 1} exercise! [review scenario config id events]
   (let [[cfg basis launch] (settings config id review)
@@ -109,10 +157,12 @@
         run! #(launch/acquire! % id)
         fresh! (fn [_] (assoc fx/context :checker (fn [& args] (apply (:checker fx/context) args))))
         guarded (assoc launch :current! fresh! :authorized? (fn [_] @checked) :review! (fn [_] @review-now))]
-    (with-redefs [kube/create-provider build]
+    (with-redefs [kube/create-provider build
+                  kube/guard-acquisition (fn [provider _ _] provider)]
       (is (= :blocked (run! launch)))
       (is (map? (handoff/under-fence! fence #(approval/confirm! cfg basis true))))
-      (doseq [bad [(dissoc launch :capacity) (assoc launch :current! (constantly nil))
+      (doseq [bad [(dissoc launch :cluster) (assoc launch :cluster (random-uuid))
+                   (dissoc launch :capacity) (assoc launch :current! (constantly nil))
                    (assoc launch :authorized? (constantly false)) (assoc launch :expires-at w/epoch)
                    (assoc-in launch [:runtime :acting :acting/principal-id] (random-uuid))
                    (assoc launch :current! (constantly (assoc fx/context :session (random-uuid))))]]
@@ -154,6 +204,8 @@
         digest (:digest (data/local-orders (:input input)))]
     (with-redefs [fx/context (assoc-in fx/context [:targets :plan :plan-digest] digest)
                   fx/command (assoc-in fx/command [:mutation :body "arguments" "planDigest"] digest)]
-      (doseq [scenario [:replace :cancel :ready]] (w/exercise! (partial exercise! input scenario))))))
+      (doseq [scenario [:replace :cancel :ready]] (w/exercise! (partial exercise! input scenario)))
+      (doseq [scenario [:wrong :withdraw :retarget :pin]]
+        (w/exercise! (partial guarded! input scenario))))))
 
 (comment (test-one-permit-through-the-signed-approval-and-provider))

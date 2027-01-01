@@ -77,6 +77,16 @@
   ([settings runner]
    (or (settings/failure settings) (provider/->KubernetesProvider settings runner provider/system-now))))
 
+(defn ^{:stratum 0} guard-acquisition
+  "Bind a Kubernetes provider to an approved kube-system UID and a
+   final permission check for one acquisition. Use a protected installation
+   and keep the authority lock through the call to start-provision!."
+  [runtime cluster allowed?]
+  (when (and (instance? ai.miniforge.agent_environment_kubernetes.provider.KubernetesProvider runtime)
+             (not (contains? runtime ::provider/acquisition))
+             (uuid? cluster) (fn? allowed?))
+    (assoc runtime ::provider/acquisition {:cluster (str cluster) :allowed? allowed?})))
+
 (defn ^{:stratum 0} expected-profile
   "Return the namespace profile hash this trusted provider would write at
    the given isolation level. Return nil for a different provider, invalid

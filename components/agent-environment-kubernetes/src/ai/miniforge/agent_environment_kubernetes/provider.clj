@@ -108,6 +108,18 @@
                   timeout-ms (assoc :kubernetes/command-timeout-ms timeout-ms))]
      (if (anomaly/anomaly? endpoint) (constantly endpoint) (partial runner pinned)))))
 
+(defn- ^{:stratum 0} approved-cluster? [provider run]
+  (if-let [{:keys [cluster]} (::acquisition provider)]
+    (let [result (cluster/parsed (run ["get" "namespace" handle/cluster-namespace "-o" "json"] nil))
+          metadata (:metadata result)]
+      (and (= handle/cluster-namespace (:name metadata)) (= cluster (:uid metadata))))
+    true))
+
+(defn- ^{:stratum 0} submission-allowed? [provider uid]
+  (if-let [{:keys [cluster allowed?]} (::acquisition provider)]
+    (and (= cluster uid) (true? (allowed?)))
+    true))
+
 (defn- ^{:stratum 0} deadline-ms
   "An operation's budget: a wait of `seconds` plus one ordinary call's
    timeout for all its other calls, which take well under a second each."
@@ -290,6 +302,7 @@
     (cond
       (guard/unavailable? settings request) [:anomalies.agent-environment-kubernetes/invalid-settings]
       (room/unavailable? settings request (clock)) [:anomalies.agent-environment/namespace-key-unavailable]
+      (not (approved-cluster? provider run)) [:anomalies.agent-environment-kubernetes/cluster-mismatch]
       (not (cluster/ok? (run ["get" "--raw" "/readyz"] nil))) [:anomalies.agent-environment-kubernetes/cluster-unreachable]
       (and class (not (cluster/runtime-class? run class))) [:anomalies.agent-environment-kubernetes/runtime-class-missing]
       (not (cluster/placement-available? run runtime)) [:anomalies.agent-environment-kubernetes/no-eligible-nodes]
@@ -306,7 +319,8 @@
         isolation (:environment/isolation request)
         profile (handle/profile-hash settings isolation)
         cluster-uid (:cluster/uid (cluster/namespace-identity run (:target/namespace target)))
-        created (when cluster-uid (cluster/create! run (manifests/namespace-manifest target request profile)))
+        created (when (and cluster-uid (submission-allowed? provider cluster-uid))
+                  (cluster/create! run (manifests/namespace-manifest target request profile)))
         uid (some-> created cluster/parsed :metadata :uid)
         placed (when uid (assoc target :target/uid uid :target/cluster-uid cluster-uid
                                 :target/placement-id (:environment/placement-id request)))
