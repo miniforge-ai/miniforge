@@ -24,6 +24,7 @@
    [clojure.string :as str]
    [ai.miniforge.tui-views.messages :as msg]
    [ai.miniforge.tui-views.palette :as palette]
+   [ai.miniforge.tui-views.view.project.evidence :as evidence]
    [ai.miniforge.tui-views.view.project.helpers :as helpers]
    [ai.miniforge.tui-views.view.project.tree-sections :as sections]))
 
@@ -73,46 +74,13 @@
          (msg/t :risk/factor-weight
                 {:weight (int (* 100 weight)) :score (int (* 100 (or score 0)))}))))
 
-(defn ^{:stratum 0} intent-nodes
-  "Build intent section nodes for evidence tree."
-  [evidence]
-  [{:label (msg/t :evidence/intent) :depth 0 :expandable? true}
-   {:label (or (get-in evidence [:intent :description])
-               (msg/t :evidence/no-intent))
-    :depth 1 :expandable? false}])
+(def ^{:stratum 0} intent-nodes evidence/intent-nodes)
 
-(defn ^{:stratum 0} phase-nodes
-  "Build phase section nodes for evidence tree."
-  [phases]
-  (into [{:label (msg/t :evidence/phases) :depth 0 :expandable? true}]
-        (mapv (fn [{:keys [phase status]}]
-                {:label (str (name phase)
-                             (case status
-                               :running  (msg/t :phase/running)
-                               :success  (msg/t :phase/passed)
-                               :failed   (msg/t :phase/failed)
-                               ""))
-                 :depth 1 :expandable? false})
-              phases)))
+(def ^{:stratum 0} phase-nodes evidence/phase-nodes)
 
-(defn ^{:stratum 0} validation-nodes
-  "Build validation section nodes for evidence tree."
-  [evidence]
-  [{:label (msg/t :evidence/validation) :depth 0 :expandable? true}
-   {:label (if (get-in evidence [:validation :passed?])
-             (msg/t :evidence/all-gates-passed)
-             (msg/t :evidence/error-count
-                    {:count (count (get-in evidence [:validation :errors] []))}))
-    :depth 1 :expandable? false}])
+(def ^{:stratum 0} validation-nodes evidence/validation-nodes)
 
-(defn ^{:stratum 0} policy-evidence-nodes
-  "Build policy section nodes for evidence tree."
-  [evidence]
-  [{:label (msg/t :evidence/policy) :depth 0 :expandable? true}
-   {:label (if (get-in evidence [:policy :compliant?])
-             (msg/t :evidence/policy-compliant)
-             (msg/t :evidence/policy-violations))
-    :depth 1 :expandable? false}])
+(def ^{:stratum 0} policy-evidence-nodes evidence/policy-evidence-nodes)
 
 ;; Composite tree projections (model -> tree nodes)
 (defn ^{:stratum 0} resolve-detail-enrichment
@@ -471,15 +439,7 @@
   [model]
   (let [workflow-id (get-in model [:detail :workflow-id])]
     (if workflow-id
-      (let [detail   (:detail model)
-            evidence (:evidence detail)
-            phases   (:phases detail)]
-        (into []
-              (concat
-               (intent-nodes evidence)
-               (phase-nodes phases)
-               (validation-nodes evidence)
-               (policy-evidence-nodes evidence))))
+      (evidence/detail-nodes (:detail model))
       (aggregate-evidence-nodes (get model :workflows [])))))
 
 (defn ^{:stratum 2} project-readiness-tree

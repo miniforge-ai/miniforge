@@ -1,0 +1,43 @@
+;; Title: Miniforge.ai
+;; Copyright 2025-2027 Christopher Lester. Licensed under Apache 2.0.
+(ns ai.miniforge.tui-views.view.evidence-test
+  (:require [ai.miniforge.tui-views.messages :as msg]
+            [ai.miniforge.tui-views.view.project :as project]
+            [ai.miniforge.tui-views.views.evidence :as viewer]
+            [clojure.test :refer [deftest is]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} evidence-screen [evidence]
+  {:detail {:workflow-id (random-uuid)
+            :phases [{:phase :opsv/verify :status :running}]
+            :evidence evidence}})
+
+(defn- ^{:stratum 0} verdicts [validation policy]
+  {:validation {:passed? validation} :policy {:compliant? policy}})
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} check-results [evidence validation policy]
+  (let [model (evidence-screen evidence)
+        nodes ((project/get-projection :project/evidence-tree) model)
+        labels (mapv :label nodes)]
+    (is (= nodes (viewer/build-evidence-tree model)))
+    (is (= [0 1 0 1 0 1 0 1] (mapv :depth nodes)))
+    (is (= [(msg/t :evidence/validation) validation (msg/t :evidence/policy) policy]
+           (vec (take-last 4 labels))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} absent-verdicts-do-not-claim-zero-errors-or-policy-violations-test
+  (doseq [evidence [nil {} {:validation {:results [{:passed? true}]}} (verdicts :unknown :unknown)]]
+    (check-results evidence (msg/t :evidence/no-validation) (msg/t :evidence/no-policy))))
+
+(deftest ^{:stratum 2} validation-and-policy-are-independent-test
+  (check-results (verdicts true nil) (msg/t :evidence/all-gates-passed) (msg/t :evidence/no-policy))
+  (check-results (verdicts nil false) (msg/t :evidence/no-validation) (msg/t :evidence/policy-violations))
+  (check-results (verdicts false true) (msg/t :evidence/validation-failed) (msg/t :evidence/policy-compliant))
+  (check-results (assoc-in (verdicts false false) [:validation :errors] [:blocked])
+                 (msg/t :evidence/error-count {:count 1}) (msg/t :evidence/policy-violations)))
+
+(comment (clojure.test/run-tests 'ai.miniforge.tui-views.view.evidence-test))
