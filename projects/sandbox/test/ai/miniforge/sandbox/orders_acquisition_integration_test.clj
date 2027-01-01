@@ -1,0 +1,154 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.sandbox.orders-acquisition-integration-test
+  (:require
+   [ai.miniforge.agent-environment.interface :as env]
+   [ai.miniforge.agent-environment.interface.protocol :as provider]
+   [ai.miniforge.agent-environment-kubernetes.interface :as kube]
+   [ai.miniforge.ledger-store.interface.protocol :as store]
+   [ai.miniforge.sandbox-admission.interface :as admission]
+   [ai.miniforge.sandbox-data.interface :as data]
+   [ai.miniforge.sandbox-http.acquisition :as acquisition]
+   [ai.miniforge.sandbox-http.handoff :as handoff]
+   [ai.miniforge.sandbox-http.orders-acquisition :as launch]
+   [ai.miniforge.sandbox-http.orders-approval :as approval]
+   [ai.miniforge.sandbox-http.orders-installation :as installation]
+   [ai.miniforge.sandbox-lifecycle.interface.cancellation :as cancel]
+   [ai.miniforge.sandbox.controller-checks :as checks]
+   [ai.miniforge.sandbox.service-fixtures :as fx]
+   [ai.miniforge.sandbox.worker-fixtures :as w]
+   [clojure.java.io :as io]
+   [clojure.test :refer [deftest is]])
+  (:import
+   (java.nio.file Files)
+   (java.nio.file.attribute FileAttribute)
+   (java.util.concurrent Semaphore)))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} review []
+  (let [settings (assoc (kube/default-settings) :kubernetes/context "test"
+                        :kubernetes/kubectl "/private/bin/kubectl" :kubernetes/kubeconfig "/private/config")
+        capabilities (provider/capabilities (kube/create-provider settings))]
+    {:settings settings
+     :input {:limits {:bytes 4096 :depth 12 :lifetime-seconds 3600}
+             :text (slurp (io/resource "config/sandbox-definition/orders.edn"))
+             :image (str "localhost:5000/sbx/orders@sha256:" (apply str (repeat 64 "a")))
+             :target {:capabilities capabilities :policy-revision 1 :verified-isolation #{:isolation/shared-kernel}
+                      :egress :none :service-graph? true :preview? false :access :private}}}))
+
+(defn- ^{:stratum 0} stop! [config id]
+  (let [actor {:tenant fx/tenant :session (:session fx/context) :principal fx/actor :caller "operator"
+               :clock (constantly w/epoch) :read! (constantly :allow)
+               :control! (constantly {:decision (random-uuid) :policy-revision 1
+                                      :project (get-in fx/context [:targets :project :id])})}
+        request {:path (str "/v1/operations/" id "/cancel") :key "stop-before-dispatch"
+                 :body {"version" "1.0" "arguments" {"operationRevision" 1}}}]
+    (is (uuid? (handoff/under-fence! (:fence config) #(cancel/request! config actor request))))))
+
+(defn- ^{:stratum 0} settings [{:keys [ports fence target tenant journal] :as config} id review]
+  (let [root (:directory ports)
+        basis (admission/provision-input! ports fx/context id)
+        scope {:tenant tenant :environment (get-in basis [:scope :environment/task-id]) :operation id
+               :target target :generation 1 :run (get-in basis [:scope :environment/run-id])}
+        credentials (Files/createTempDirectory (.getParent (.toPath (io/file root))) "orders-" (make-array FileAttribute 0))
+        storage #(assoc (w/storage root %) :custody (:custody journal))
+        installation (storage "credentials")
+        pin (handoff/under-fence! fence #(installation/enroll! installation credentials scope))
+        expected (assoc config :ports (assoc ports :gate (Semaphore. 1))
+                        :context fx/context :policy-revision 1 :policy-hash fx/digest
+                        :expires-at (.plusSeconds w/epoch 60) :approval-store (storage "approvals")
+                        :authorized? (constantly true))]
+    (is (map? pin))
+    [expected basis (assoc (dissoc expected :context) :review! (constantly review) :installation installation
+                           :credentials credentials :current! (constantly fx/context)
+                           :runtime (dissoc (checks/controller target (str root "/leases") (atom [])) :provider))]))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} exercise! [review scenario config id events]
+  (let [[cfg basis launch] (settings config id review)
+        change? (not= scenario :ready)
+        control (atom :fail)
+        calls (atom 0)
+        checked (atom true)
+        fence (:fence cfg)
+        review-now (atom review)
+        probe! (fn [_]
+                 (swap! calls inc)
+                 (case @control
+                   :cancel (stop! cfg id)
+                   :withdraw (reset! checked false)
+                   :different (swap! review-now assoc-in [:settings :kubernetes/context] "different")
+                   :replace (let [key [:sandbox/orders-approval-v1 (:tenant cfg) id]
+                                  db (get-in cfg [:approval-store :ledger])
+                                  prior (store/read-entry db key)]
+                              (is (= {:ledger/revision 2} (store/replace-entry! db key prior {}))))
+                   nil))
+        build (fn [provider-settings]
+                (when-let [services (:kubernetes/services provider-settings)]
+                  (is (= ["db" "api"] (mapv :service/name services))))
+                (env/fake-provider {:fake/capabilities (get-in review [:input :target :capabilities])
+                                    :fake/clock (get-in config [:ports :clock]) :fake/workload-uid (str (random-uuid))
+                                    :fake/probe-fn probe! :fake/probe-failures (if (= :fail @control) [:offline] [])}))
+        run! #(launch/acquire! % id)
+        guarded (assoc launch :authorized? (fn [_] @checked) :review! (fn [_] @review-now))]
+    (with-redefs [kube/create-provider build]
+      (is (= :blocked (run! launch)))
+      (is (map? (handoff/under-fence! fence #(approval/confirm! cfg basis true))))
+      (doseq [bad [(dissoc launch :capacity) (assoc launch :current! (constantly nil))
+                   (assoc launch :authorized? (constantly false)) (assoc launch :expires-at w/epoch)
+                   (assoc-in launch [:runtime :acting :acting/principal-id] (random-uuid))
+                   (assoc launch :current! (constantly (assoc fx/context :session (random-uuid))))]]
+        (is (= :blocked (run! bad))))
+      (let [attach acquisition/attach
+            withdraw! (fn [worker runtime]
+                        (let [result (attach worker runtime)]
+                          (reset! checked false)
+                          result))]
+        (with-redefs [acquisition/attach withdraw!]
+          (is (= :blocked (run! guarded))))
+        (is (false? @checked))
+        (reset! checked true))
+      (is (zero? @calls))
+      (is (= :blocked (run! guarded)))
+      (is (= 1 @calls))
+      (reset! control :withdraw)
+      (is (= :blocked (run! guarded)))
+      (is (false? @checked))
+      (is (= 1 (count (events))))
+      (reset! checked true)
+      (reset! control :different)
+      (is (= :blocked (run! guarded)))
+      (reset! review-now review)
+      (reset! control scenario)
+      (is (= (if change? :blocked :acquired) (run! guarded)))
+      (is (= (if change? "admitted" "seeding") (:state ((:snapshot! cfg) id))))
+      (is (= (if change? 1 4) (count (events))))
+      (is (= 1 (.availablePermits (get-in launch [:ports :gate])))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-one-permit-through-the-signed-approval-and-provider
+  (let [input (review)
+        digest (:digest (data/local-orders (:input input)))]
+    (with-redefs [fx/context (assoc-in fx/context [:targets :plan :plan-digest] digest)
+                  fx/command (assoc-in fx/command [:mutation :body "arguments" "planDigest"] digest)]
+      (doseq [scenario [:replace :cancel :ready]] (w/exercise! (partial exercise! input scenario))))))
+
+(comment (test-one-permit-through-the-signed-approval-and-provider))

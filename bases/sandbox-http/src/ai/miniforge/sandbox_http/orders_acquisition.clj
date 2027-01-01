@@ -1,0 +1,103 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.sandbox-http.orders-acquisition
+  "API surface class 1. Run a reviewed local create through the guarded worker."
+  (:require
+   [ai.miniforge.agent-environment.interface.protocol :as provider]
+   [ai.miniforge.resource-cleanup.interface :as cleanup]
+   [ai.miniforge.sandbox-admission.interface :as admission]
+   [ai.miniforge.sandbox-http.acquisition :as acquisition]
+   [ai.miniforge.sandbox-http.handoff :as handoff]
+   [ai.miniforge.sandbox-http.orders-approval :as approval]
+   [ai.miniforge.sandbox-http.orders-runtime :as runtime]
+   [ai.miniforge.sandbox-http.response :as response]
+   [ai.miniforge.sandbox-http.worker :as worker]
+   [ai.miniforge.sandbox-lifecycle.interface.cancellation :as cancel]
+   [slingshot.slingshot :refer [try+]])
+  (:import (java.util.concurrent.locks ReentrantLock)))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} clear? [config id]
+  (= :clear (cancel/state! config id)))
+
+(defn- ^{:stratum 0} owner? [{:keys [tenant target runtime]} context]
+  (let [actor (:acting runtime)]
+    (and (response/plain? actor) (response/plain? context) (= target (:target runtime))
+         (= tenant (:acting/tenant-id actor) (get-in context [:principal :principal/tenant-id]))
+         (uuid? (:acting/principal-id actor))
+         (= (:acting/principal-id actor) (get-in context [:principal :principal/id])))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} reviewed! [{:keys [review! current! context] :as config} original basis]
+  (let [id (:operation-id basis)
+        valid? #(and (clear? config id) (= context (current! id)) (clear? config id)
+                     (approval/recheck! config original) (clear? config id))
+        review (when (and (= basis (:admission original)) (valid?)) (review! basis))]
+    (when (and (response/plain? review) (= #{:input :settings} (set (keys review))) (valid?))
+      (assoc review :approval original))))
+
+(defn- ^{:stratum 1} prepare! [{:keys [current! ports] :as config} id]
+  (let [context (when (clear? config id) (current! id))
+        cfg (assoc config :context context)
+        basis (when (and (owner? config context) (clear? config id))
+                (admission/provision-input! ports context id))
+        approved (when (and (= id (:operation-id basis)) (clear? config id))
+                   (approval/confirm! cfg basis false))]
+    (when (and approved (clear? config id))
+      {:settings cfg :basis basis :original approved})))
+
+(defn- ^{:stratum 1} available? [config id {:keys [resolve! basis]}]
+  (and (clear? config id) (some? (resolve! basis)) (clear? config id)))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} acquire!
+  "Trusted worker only. Reconcile prior dispatch first. Call outside the lock with a provider-free
+   runtime, approved policy, credential installation, current! session lookup and read-only review!
+   returning verified input and provider settings. Handle containment and access separately."
+  [config id]
+  (try+
+    (let [{:keys [fence ports runtime current! review! authorized?]} (when (response/plain? config) config)
+          ready? (and (uuid? id) (instance? ReentrantLock fence) (not (.isHeldByCurrentThread ^ReentrantLock fence))
+                      (response/plain? runtime) (not (contains? runtime :provider))
+                      (every? fn? [current! review! authorized? (:clock ports)]))
+          pair (when ready?
+                 (handoff/under-fence!
+                  fence
+                  (fn []
+                    (when-let [{:keys [settings basis original]} (prepare! config id)]
+                      (let [runtime-config (assoc settings :clock (:clock ports) :principal (:principal original)
+                                                  :approved! (partial reviewed! settings original))]
+                        (some-> (runtime/prepare! runtime-config basis) (assoc :basis basis)))))))
+          provider (:provider pair)
+          bound (when provider
+                  (acquisition/attach (assoc config :resolve! (:resolve! pair)) (assoc runtime :provider provider)))]
+      (if (and bound (handoff/under-fence! fence #(available? config id pair))
+               (= [] (provider/probe provider {:environment/isolation :isolation/shared-kernel})))
+        (worker/acquire! bound id)
+        :blocked))
+    (catch Object _
+      (let [fatal (cleanup/fatal-cause (:throwable &throw-context))]
+        (cond
+          (instance? Error fatal) (throw fatal)
+          (instance? InterruptedException fatal) (.interrupt (Thread/currentThread))))
+      :unconfirmed)))
+
+(comment (acquire! {} nil))
