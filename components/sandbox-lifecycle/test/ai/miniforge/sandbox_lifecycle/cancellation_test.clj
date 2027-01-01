@@ -23,7 +23,9 @@
    [ai.miniforge.sandbox-lifecycle.cancellation-log :as log]
    [ai.miniforge.sandbox-lifecycle.cursor-test :refer [context]]
    [ai.miniforge.sandbox-lifecycle.fixtures :as event]
+   [ai.miniforge.sandbox-lifecycle.interface.acquisition :as acquisition]
    [ai.miniforge.sandbox-lifecycle.interface.cancellation :as cancel]
+   [ai.miniforge.sandbox-lifecycle.interface.verification :as verification]
    [ai.miniforge.sandbox-lifecycle.interface.operation :as op]
    [ai.miniforge.sandbox-lifecycle.recording :as recording]
    [ai.miniforge.sandbox-lifecycle.service-test :as fx]
@@ -283,6 +285,44 @@
          (is (= :requested (cancel/state! restart target)))
          (is (= ["cancelled" 2 2] ((juxt :state :position :operationRevision) (snapshot context))))
          (is (= ["succeeded" 3 2] ((juxt :state :position :operationRevision) (snapshot scope)))))))))
+
+(deftest ^{:stratum 2} resume-removal-after-a-lost-journal-reply
+  (doseq [lost [7 8 3]]
+    (exercise!
+     (fn [{:keys [journal] :as ports} actor _]
+       (let [at (Instant/parse event/instant)
+             env (random-uuid)
+             attempt (random-uuid)
+             facts {:tenant (:tenant ports) :operation target :event (random-uuid) :request attempt
+                    :producer "controller" :policy "v1" :digest (apply str (repeat 64 "a"))}
+             receipt {:operation-id target :outcome :acquired :environment-id env :generation 1}
+             proof {:verifier (random-uuid) :evidence (random-uuid) :status :passed}
+             save! recording/save!
+             save-lost! (fn [db custody key row item view]
+                          (let [written (save! db custody key row item view)]
+                            (when-not (= lost (get item "position")) written)))
+             settle! #(cancel/settle-removed! % facts env (random-uuid) (.plusSeconds at 2))]
+         (is (true? (cancel/initialize! ports)))
+         (is (= {:ledger/revision 1} (op/start-create! journal facts at)))
+         (is (= {:ledger/revision 2} (op/record-provision-allow! journal facts attempt at)))
+         (is (= {:ledger/revision 3} (op/begin-provision! journal facts attempt at)))
+         (is (= {:ledger/revision 4} (acquisition/record! journal facts attempt receipt at)))
+         (is (= {:ledger/revision 5} (verification/record! journal facts attempt receipt :begin nil at)))
+         (is (= {:ledger/revision 6} (verification/record! journal facts attempt receipt :observe proof at)))
+         (let [id (cancel/request! ports actor (assoc-in request [:body "arguments" "operationRevision"] 4))
+               control (assoc-in context [:stream "operationId"] (str id))
+               snapshot #(op/read! journal % :snapshot (constantly true))
+               restart (assoc-in ports [:journal :gate] (Semaphore. 1))]
+           (is (uuid? id))
+           (is (nil? (cancel/settle-removed! ports facts (random-uuid) (random-uuid) at)))
+           (is (nil? (cancel/settle-removed! ports (assoc facts :event (random-uuid)) env (random-uuid) at)))
+           (is (nil? (cancel/settle-removed! ports facts env (random-uuid) (.minusSeconds at 1))))
+           (with-redefs [recording/save! save-lost!] (is (nil? (settle! ports))))
+           (is (= (if (= 3 lost) "succeeded" "admitted") (:state (snapshot control))))
+           (is (= :cancelled (settle! restart)))
+           (is (= :cancelled (settle! restart)))
+           (is (= ["cancelled" 8 5] ((juxt :state :position :operationRevision) (snapshot context))))
+           (is (= ["succeeded" 3 2] ((juxt :state :position :operationRevision) (snapshot control))))))))))
 
 (deftest ^{:stratum 2} refuse-later-work
   (doseq [[action state] [["create" "provisioning"] ["create" "seeding"] ["reset" "admitted"] ["clone" "admitted"]]]

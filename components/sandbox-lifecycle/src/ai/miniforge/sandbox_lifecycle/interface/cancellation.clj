@@ -21,7 +21,9 @@
    [ai.miniforge.sandbox-lifecycle.cancellation :as cancellation]
    [ai.miniforge.sandbox-lifecycle.cancellation-journal :as journal]
    [ai.miniforge.sandbox-lifecycle.cancellation-log :as log]
-   [ai.miniforge.sandbox-lifecycle.early-stop :as stop]))
+   [ai.miniforge.sandbox-lifecycle.early-stop :as stop]
+   [ai.miniforge.sandbox-lifecycle.removed-stop :as removed]
+   [ai.miniforge.sandbox-lifecycle.start :as start]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -85,3 +87,13 @@
   (if (and (ready? ports) (uuid? target))
     (log/access! ports (partial stop/settle! target))
     :unavailable))
+
+(defn ^{:stratum 2} settle-removed!
+  "Controller only. After independent removal of the protected create
+   under this lock, supply the confirmed allocation, original operation,
+   fresh inventory observation and trusted current time. Never use a
+   cancellation request or a client report as removal evidence."
+  [ports facts environment observation now]
+  (when (and (ready? ports) (start/valid? facts) (= (:tenant ports) (:tenant facts))
+             (uuid? environment) (uuid? observation) (instance? java.time.Instant now))
+    (log/access! ports (partial removed/settle! facts environment observation now))))
