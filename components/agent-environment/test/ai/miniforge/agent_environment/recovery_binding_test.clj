@@ -22,6 +22,7 @@
    [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
    [ai.miniforge.agent-environment.lease :as lease]
+   [ai.miniforge.agent-environment.lifecycle.provisioning :as provisioning]
    [ai.miniforge.agent-environment.ledger :as ledger]
    [ai.miniforge.agent-environment.ledger-faults :as faults]
    [ai.miniforge.anomaly.interface :as anomaly]
@@ -36,6 +37,11 @@
   (reify
     protocol/RecoveryBinding
     (recovery-binding [_] binding)
+    protocol/StagedProvision
+    (start-provision! [_ _ _]
+      (delay {:provision/uid "cluster/namespace" :provision/workload-uid "pod"
+              :provision/reconcile? true
+              :provision/steps [{:step/name :step/pod-ready :step/outcome :outcome/uncertain}]}))
     protocol/EnvironmentProvider
     (capabilities [_] {})
     (probe [_ _] [])
@@ -109,5 +115,53 @@
     (is (= :state/provisioning (:entry/state (ledger/entry (open!) key))))
     (is (= :state/released (get-in (env/reconcile-stale! (restart current) a) [:sweep/settled 0 :stale/state])))
     (is (= :state/released (:entry/state (ledger/entry (open!) key))))))
+
+(deftest ^{:stratum 1} retain-created-identity-until-authorized-adoption
+  (doseq [placement [nil (apply str (repeat 64 "b"))]]
+    (let [{:keys [a c inner] :as world} (faults/outage-world)
+          req (cond-> (fx/request world a) placement (assoc :environment/placement-id placement))
+          entry #(ledger/entry inner (lease/request-key req))
+          id (faults/grant-id world)
+          seen (atom "replacement")
+          calls (atom [])
+          service (provider pin (fn [target]
+                                  (swap! calls conj target)
+                                  {:observed/uid @seen :observed/generation 1 :observed/ready? true}))
+          launch (assoc c :controller/provider service)
+          restart (faults/controller-over world inner {:provider service :clock faults/later
+                                                       :authorize-recovery? (constantly true)})]
+      (is (= :new (:decision/kind (controller/claim! launch req id true))))
+      (let [result @(provisioning/provision launch a req 1 true)]
+        (is (anomaly/anomaly? result))
+        (is (nil? (get-in result [:anomaly/data :environment/lease])))
+        (is (empty? @calls))
+        (is (nil? (:entry/environment (entry))))
+        (is (= :state/provisioning (:entry/state (entry)))))
+      (is (anomaly/anomaly? (get-in (env/reconcile-stale! restart a) [:sweep/settled 0 :stale/anomaly])))
+      (is (= :state/provisioning (:entry/state (entry))))
+      (reset! seen "cluster/namespace")
+      (is (= :state/provisioned (get-in (env/reconcile-stale! restart a) [:sweep/settled 0 :stale/state])))
+      (is (= 2 (count @calls)))
+      (doseq [target @calls]
+        (is (= ["cluster/namespace" "pod" placement] (mapv target [:target/uid :target/workload-uid :target/placement-id]))))
+      (is (= "pod" (get-in (entry) [:entry/environment :environment/workload-uid])))
+      (is (nil? (:entry/claim (entry)))))))
+
+(deftest ^{:stratum 1} late-or-unrecorded-create-never-grants-a-lease
+  (doseq [scenario [:unavailable :released]]
+    (let [{:keys [a c faults inner] :as world} (faults/outage-world)
+          req (fx/request world a)
+          launch (assoc c :controller/provider (provider pin (fn [_] (throw (AssertionError. "unexpected read")))))]
+      (is (= :new (:decision/kind (controller/claim! launch req (faults/grant-id world) true))))
+      (let [pending (provisioning/provision launch a req 1 true)]
+        (case scenario
+          :released (faults/abandon! world req)
+          :unavailable (swap! faults assoc :writes 0))
+        (is (anomaly/anomaly? @pending))
+        (is (seq (get-in @pending [:anomaly/data :receipt/ids])))
+        (let [entry (ledger/entry inner (lease/request-key req))]
+          (is (= (if (= scenario :released) :state/released :state/provisioning) (:entry/state entry)))
+          (is (nil? (get-in entry [:entry/claim :claim/created])))
+          (is (nil? (lease/current-lease entry))))))))
 
 (comment (invalid-binding-never-reserves))

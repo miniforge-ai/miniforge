@@ -29,6 +29,7 @@
    [ai.miniforge.agent-environment.lease :as lease]
    [ai.miniforge.agent-environment.lifecycle.support :as support]
    [ai.miniforge.agent-environment.receipt :as receipt]
+   [ai.miniforge.agent-environment.refusal :as refusal]
    [ai.miniforge.anomaly.interface :as anomaly]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -42,7 +43,8 @@
              (:observed/uid seen)
              (:observed/ready? seen)
              (= (:entry/generation stale) (:observed/generation seen)))
-    (support/environment (:entry/request stale) target (:observed/uid seen))))
+    (cond-> (support/environment (:entry/request stale) target (:observed/uid seen))
+      (:target/workload-uid target) (assoc :environment/workload-uid (:target/workload-uid target)))))
 
 (defn- ^{:stratum 0} doomed
   "The environment a reconcile deletes before the key is reused: the stale
@@ -101,11 +103,16 @@
         existing (:entry/environment stale)
         verified? (cleanup/verified-cleanup? stale (:environment/lease existing))
         seen (recovery/observe! c acting stale target verified?)
+        replaced? (and (get-in stale [:entry/claim :claim/created]) (:observed/uid seen)
+                       (or (not= (:target/uid target) (:observed/uid seen))
+                           (not= (:target/generation target) (:observed/generation seen))))
         adopted (when-not (anomaly/anomaly? seen) (adoptable stale target seen))
         leftover (if verified? existing (when-not (or (anomaly/anomaly? seen) adopted) (doomed stale target seen)))
         subject (support/subject-of acting request (or adopted leftover))]
     (cond
       (anomaly/anomaly? seen) (controller/finish! c subject :environment/reconcile seen)
+      replaced? (controller/finish! c subject :environment/reconcile
+                                    (refusal/reason-anomaly :anomalies.agent-environment/claim-lost {}))
       leftover (controller/finish! c subject :environment/reconcile (leftover-call (cleaned! c subject request stale leftover)))
       :else (controller/finish! c subject :environment/reconcile
                                 (reconcile-call adopted (controller/settle-reconciled! c stale adopted

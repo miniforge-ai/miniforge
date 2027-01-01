@@ -35,7 +35,9 @@
      Returns `{:provision/uid s :provision/steps [Step]}`. Optional
      `:provision/workload-uid` identifies the workload returned by creation,
      never one inferred from later observations by name. A failed step
-     leaves earlier steps applied and later ones unattempted.")
+     leaves earlier steps applied and later ones unattempted. If a step is
+     uncertain, :provision/reconcile? true retains the reservation for
+     authorized recovery without immediate observation or cleanup.")
   (observe [provider target]
     "`{:observed/uid s-or-nil :observed/generation n-or-nil :observed/ready?
      bool}` for `target`; the generation is the one recorded at provision.
