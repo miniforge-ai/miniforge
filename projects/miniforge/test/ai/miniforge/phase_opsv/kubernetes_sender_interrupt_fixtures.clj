@@ -1,7 +1,7 @@
 ;; Title: Miniforge.ai
 ;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 (ns ai.miniforge.phase-opsv.kubernetes-sender-interrupt-fixtures
-  "Interrupt the real ticket waiter on either side of the sender's claim."
+  "Interrupt the real waiter or throw from the sender during transport submission."
   (:require [ai.miniforge.effect-transaction.interface :as effect]
             [ai.miniforge.execution-grant.interface :as grant]
             [ai.miniforge.phase-opsv.boundary.kubernetes-effect-authorization :as authorization]
@@ -13,7 +13,8 @@
             [ai.miniforge.phase-opsv.kubernetes-replica-trial-execution-fault-fixtures :as faults]
             [ai.miniforge.phase-opsv.kubernetes-replica-trial-execution-fixtures :as trial]
             [ai.miniforge.phase-opsv.run-attempt :as attempt]
-            [clojure.test :refer [is]])
+            [clojure.test :refer [is]]
+            [slingshot.slingshot :refer [throw+]])
   (:import [java.util.concurrent CompletableFuture]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -43,13 +44,18 @@
     (is (= [:proposed :committing expected] (mapv :opsv/effect-state (forward/dispositions fixture))))
     (is (some? (:grant/revoked-at issued)))))
 
+(defn- ^{:stratum 0} interrupt-sender! [invoke! stage]
+  (let [interrupted (InterruptedException.)
+        failure (case stage :direct interrupted :wrapped (java.io.IOException. interrupted))]
+    (with-redefs [http/start! (fn [_] (throw+ failure))]
+      (faults/capture-interruption! invoke!))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} exercise! [execute! stage fixture pending]
+(defn- ^{:stratum 1} interrupt-caller! [invoke! stage fixture]
   (let [closed (promise)
         result (promise)
         hook (case stage :prepared #'authorization/prepare-launch! :submitted #'http/start!)
-        invoke! (partial execute! fixture pending (constantly nil))
         bindings {hook (partial interrupt! (Thread/currentThread) closed result @hook)
                   #'launch/start! (partial leave! closed launch/start!)}]
     (with-redefs-fn bindings
@@ -68,9 +74,12 @@
         input (assoc-in fixture [:request provider :kubernetes/timeout-ms]
                         (:kubernetes/timeout-ms (settings/defaults!)))
         submitted? (= :submitted stage)
-        expected (if submitted? :unknown-outcome :failed)]
+        invoke! (partial execute! input pending (constantly nil))
+        expected (if (= :prepared stage) :failed :unknown-outcome)]
     (try
-      (let [[[response calls] restored?] (exercise! execute! stage input pending)]
+      (let [[[response calls] restored?] (if (#{:direct :wrapped} stage)
+                                           (interrupt-sender! invoke! stage)
+                                           (interrupt-caller! invoke! stage input))]
         (is (true? restored?))
         (is (= (if submitted? 1 0) (count (trial/mutations calls))))
         (is (= submitted? (.isCancelled pending)))

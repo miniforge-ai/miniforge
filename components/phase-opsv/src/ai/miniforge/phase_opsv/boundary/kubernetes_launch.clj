@@ -11,14 +11,16 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} capture-start! [start!]
-  ;; The sender's public reply is status only. Transfer fatal failures through
+  ;; The sender's public reply is status only. Transfer critical failures through
   ;; the same private slot as handles, never through a durable record.
-  (try+ (critical/call! start!) (catch Error fatal fatal)))
+  (try+ (critical/call! start!)
+        (catch Error fatal fatal)
+        (catch InterruptedException interrupted interrupted)))
 
 (defn- ^{:stratum 0} relinquish! [value]
   ;; If the caller has already left, the sender still owns the failure.
   (cond
-    (instance? Error value) (cleanup/propagate! value)
+    (instance? Throwable value) (cleanup/propagate! value)
     (::http/pending value) (transport/release! (::http/pending value))))
 
 (defn- ^{:stratum 0} take-handle! [slot]
@@ -41,7 +43,7 @@
 (defn- ^{:stratum 1} result! [slot reply]
   (let [handle (take-handle! slot)]
     (cond
-      (instance? Error handle) (cleanup/propagate! handle)
+      (instance? Throwable handle) (cleanup/propagate! handle)
       (= ::starting handle) ::uncertain
       (= ::waiting handle) (when (= :uncertain (get-in reply [:anomaly/data :launch/outcome])) ::uncertain)
       :else handle)))
