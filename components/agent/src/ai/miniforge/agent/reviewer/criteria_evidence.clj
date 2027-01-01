@@ -82,7 +82,7 @@
       (not (contains? required-keys kind))                  :evidence/unknown-kind
       (not-every? (comp given? entry) (required-keys kind)) :evidence/incomplete
       (nil? content)                                        :evidence/file-not-found
-      (= :file kind)                                        (when-not (contains? changed file) :evidence/file-unchanged)
+      (= :file kind)                                        (when (str/blank? (get changed file)) :evidence/not-edited)
       (and clj? (nil? parsed))                              :evidence/unreadable
       (and code? (not (paths/test-path? file)))             :evidence/not-a-test
       code?                                                 (when-not (test-shown? content parsed cited) :evidence/test-not-in-file)
@@ -112,7 +112,7 @@
      file is matched as text, where `:name` need only be a whole word of
      the quote.
    - `:code`: `:name`, a `deftest` in `:file`, a test file.
-   - `:file`: `:file` itself."
+   - `:file`: `:file` itself, a file the change added or edited, not deleted."
   [criterion-count entries changed unchanged]
   (let [cited (group-by :criterion entries)
         check (partial entry-problem changed unchanged (defined-names changed))]

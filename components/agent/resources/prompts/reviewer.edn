@@ -399,7 +399,7 @@ kind by what the criterion asks for:
   `\":x/entry\"`.
 - `:code`, for what the new code alone does: `:name` is a `deftest` in
   `:file`, a test file.
-- `:file`, for a file the change must add or edit, such as a document.
+- `:file`, for a file the change must add or edit, such as a document. A file the change deletes does not count.
   A criterion that neither the code nor the test results can show is cited
   this way too, by the changed file that carries it.
 

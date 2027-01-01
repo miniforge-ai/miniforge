@@ -1327,18 +1327,15 @@
 
 (deftest ^{:stratum 2} test-spec-review-approval-stands-on-evidence-that-holds
   (testing "given an approval citing evidence that holds → the approval, with no retry"
-    (let [{:keys [result llm-calls]} (invoke-reviewer-with-outputs
-                                      spec-review-input [evidenced-approval])]
+    (let [{:keys [result llm-calls]} (invoke-reviewer-with-outputs spec-review-input [evidenced-approval])]
       (is (= 1 llm-calls))
       (is (= :approved (get-in result [:output :review/decision])))))
   (testing "given an approval citing no evidence, then one citing evidence that holds → the second approval"
-    (let [{:keys [result llm-calls]} (invoke-reviewer-with-outputs
-                                      spec-review-input [unevidenced-approval evidenced-approval])]
+    (let [{:keys [result llm-calls]} (invoke-reviewer-with-outputs spec-review-input [unevidenced-approval evidenced-approval])]
       (is (= 2 llm-calls) "the first call and one evidence retry")
       (is (= :approved (get-in result [:output :review/decision])))))
   (testing "given two approvals citing no evidence → changes requested, naming the criterion"
-    (let [{:keys [result llm-calls]} (invoke-reviewer-with-outputs
-                                      spec-review-input [unevidenced-approval unevidenced-approval])
+    (let [{:keys [result llm-calls]} (invoke-reviewer-with-outputs spec-review-input [unevidenced-approval unevidenced-approval])
           review (:output result)]
       (is (= 2 llm-calls) "the first call and one evidence retry")
       (is (= :changes-requested (:review/decision review)))
@@ -1365,18 +1362,14 @@
       (finally (fs/delete-tree repo)))))
 
 (deftest ^{:stratum 2} test-spec-review-retry-decides-over-a-warnings-only-reading
-  (testing "given a warnings-only rejection citing no evidence, then a rejection
-            naming a blocker → changes requested with that blocker"
-    (let [{:keys [result llm-calls]} (invoke-reviewer-with-outputs
-                                      spec-review-input [warnings-only-rejection ledger-rejection])]
+  (testing "given a warnings-only rejection citing no evidence, then a rejection naming a blocker → changes requested with that blocker"
+    (let [{:keys [result llm-calls]} (invoke-reviewer-with-outputs spec-review-input [warnings-only-rejection ledger-rejection])]
       (is (= 2 llm-calls) "the first call and one evidence retry")
       (is (= :changes-requested (get-in result [:output :review/decision])))
       (is (= [ledger-blocker] (get-in result [:output :review/blocking-issues])))))
-  (testing "given an approval citing no evidence, then a warnings-only rejection
-            citing evidence that holds → a conditional approval"
+  (testing "given an approval citing no evidence, then a warnings-only rejection citing evidence that holds → a conditional approval"
     (let [retry (merged-review evidenced-approval warnings-only-rejection)
-          {:keys [result llm-calls]} (invoke-reviewer-with-outputs
-                                      spec-review-input [unevidenced-approval retry])]
+          {:keys [result llm-calls]} (invoke-reviewer-with-outputs spec-review-input [unevidenced-approval retry])]
       (is (= 2 llm-calls) "the first call and one evidence retry")
       (is (= :conditionally-approved (get-in result [:output :review/decision]))))))
 

@@ -80,8 +80,9 @@
            (problem (caller change/changed-var-call change/new-fn :file change/unchanged-path) change/unchanged)))
     (is (= :evidence/changed-definition
            (problem (caller change/nested-call "nested-fn" :file change/unchanged-path) change/unchanged))))
-  (testing "nor a :file citation, which names a file the change added or edited"
-    (is (= :evidence/file-unchanged (problem {:met? true :kind :file :file change/unchanged-path} change/unchanged)))))
+  (testing "nor a :file citation of a file the change left alone or deleted: it names a file the change added or edited"
+    (is (= :evidence/not-edited (problem {:met? true :kind :file :file change/unchanged-path} change/unchanged)))
+    (is (= :evidence/not-edited (problem {:met? true :kind :file :file change/deleted-path})))))
 
 (deftest ^{:stratum 1} code-and-file-evidence-test
   (testing "a live deftest in a changed test file shows a :code criterion met"

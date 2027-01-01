@@ -35,7 +35,7 @@
    :evidence/unknown-kind       :reviewer.evidence/unknown-kind
    :evidence/incomplete         :reviewer.evidence/incomplete
    :evidence/file-not-found     :reviewer.evidence/file-not-found
-   :evidence/file-unchanged     :reviewer.evidence/file-unchanged
+   :evidence/not-edited         :reviewer.evidence/not-edited
    :evidence/unreadable         :reviewer.evidence/unreadable
    :evidence/not-a-test         :reviewer.evidence/not-a-test
    :evidence/test-not-in-file   :reviewer.evidence/test-not-in-file

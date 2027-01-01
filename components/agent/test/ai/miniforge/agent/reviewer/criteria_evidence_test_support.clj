@@ -30,6 +30,11 @@
 
 (def ^{:stratum 0} doc-path "docs/x.md")
 
+(def ^{:stratum 0} deleted-path
+  "A doc the change deleted: `changed` holds it with empty content, as
+   `file-artifacts` reads a deletion."
+  "docs/old.md")
+
 (def ^{:stratum 0} script-path "scripts/check.py")
 
 (def ^{:stratum 0} tests-dir-path "projects/x/tests/check_client.py")
@@ -62,6 +67,7 @@
                     "(clojure.core/comment (defn old-fn [ctx] ctx))\n")
    test-path   "(ns ai.x.core-test)\n\n(deftest run-checks-test\n  (is (core/run! {})))\n;; (deftest ghost-test)\n"
    doc-path    "# X\n"
+   deleted-path ""
    script-path "def run_checks(ctx):\n    return check_all(ctx)\n"
    tests-dir-path "def check_client():\n    run_checks(client)\n"
    broken-path "(defn f ["})
