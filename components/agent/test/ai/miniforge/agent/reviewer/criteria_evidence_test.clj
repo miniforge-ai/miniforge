@@ -56,11 +56,12 @@
     (is (= :evidence/unreadable (problem (caller "(defn f" "f" :file change/broken-path))))))
 
 (deftest ^{:stratum 1} quote-must-match-live-code-test
-  (testing "a quote that matches only a comment, a definition or a rich comment block shows no use"
+  (testing "a quote that matches only a comment, a definition, a rich comment block or a form every platform discards shows no use"
     (is (= :evidence/no-live-use (problem (caller "(run-checks ctx :loose)" change/new-fn))))
     (is (= :evidence/no-live-use (problem (caller "(defn- ^{:stratum 0} run-checks [ctx]" change/new-fn))))
     (is (= :evidence/no-live-use (problem (caller "run-checks [ctx]" change/new-fn))))
-    (is (= :evidence/no-live-use (problem (caller "(run-checks {} :strict" change/new-fn)))))
+    (is (= :evidence/no-live-use (problem (caller "(run-checks {} :strict" change/new-fn))))
+    (is (= :evidence/no-live-use (problem (caller "(run-checks ctx :dropped)" change/new-fn)))))
   (testing "the name must be a symbol the quote holds, of the alias given, outside the ns form"
     (is (= :evidence/no-live-use (problem (caller change/live-call "run"))))
     (is (= :evidence/no-live-use (problem (caller "(check/all ctx" "other/all"))))
@@ -72,9 +73,10 @@
     (is (= :evidence/file-not-found (problem {:met? true :kind :file :file change/unchanged-path})))))
 
 (deftest ^{:stratum 1} unchanged-file-test
-  (testing "a live use in a file the change left alone shows a criterion met before the change: of a var a changed file defines only in rich comment blocks, bare or qualified, or that a changed file only passes to a call whose head starts with def, or of a keyword; a rich comment block's head may be qualified with clojure.core or cljs.core"
+  (testing "a live use in a file the change left alone shows a criterion met before the change: of a var a changed file defines only in rich comment blocks, bare or qualified, or that a changed file only passes to a call whose head starts with def, or only in a form every platform discards, or of a keyword; a rich comment block's head may be qualified with clojure.core or cljs.core"
     (is (nil? (problem (caller change/old-call change/old-fn :file change/unchanged-path) change/unchanged)))
-    (is (nil? (problem (caller change/keyword-call ":x/run-checks" :file change/unchanged-path) change/unchanged))))
+    (is (nil? (problem (caller change/keyword-call ":x/run-checks" :file change/unchanged-path) change/unchanged)))
+    (is (nil? (problem (caller change/dropped-call "dropped-fn" :file change/unchanged-path) change/unchanged))))
   (testing "but not a use of a var or method a changed file defines, at top level, in a reader conditional inside a do, in a definition's initializer or in an extend-type, directly or in a reader conditional, nested or spliced, or named or given parameters by one, or in an extend's method map, or in a form whose head is qualified with cljs.core, whose changed behavior a test in the change shows; nor of one named by a dotted path or a record's constructor"
     (doseq [[call cited] [[change/changed-var-call change/new-fn] [change/nested-call "nested-fn"] [change/helper-call "helper"] [change/struct-call "layout"] [change/inline-call "twice"]
                           [change/method-call "stop"] [change/conditional-method-call "halt"] [change/spliced-method-call "pause"] [change/nested-method-call "resume"] [change/spliced-nested-method-call "retire"]

@@ -124,13 +124,15 @@
 
 (def ^{:stratum 1} ^:private read-opts
   "edamame options that read any Clojure source: every syntax, reader
-   conditionals kept, tagged literals and `::` aliases unresolved, and each
+   conditionals kept, each `#_` kept as `platforms/discarded` marks it,
+   tagged literals and `::` aliases unresolved, and each
    symbol given its place as `{:row :col :end-row :end-col}` metadata. A
    keyword reads as the symbol of its text, `:a/b` as `:a/b`, so it has a
    place too. A quote's head carries metadata, which the `quote` a
    syntax-quote expands to lacks."
   {:all          true
    :read-cond    :preserve
+   :uneval       platforms/discarded
    :auto-resolve unresolved
    :readers      (fn [tag] #(tagged-literal tag %))
    :quote        literal-quote

@@ -31,6 +31,11 @@
   (testing "a file reads once for each platform its reader conditionals name, a platform without a branch taking the :default one"
     (is (= '[(f) (h) (g) (h)] (forms/read-forms "#?(:clj (f) :cljs (g)) (h)")))
     (is (= '[(f) (h) (g) (h)] (forms/read-forms "#?(:clj (f) :default (g)) (h)"))))
+  (testing "a discard drops the next form a platform reads: after a conditional it reads as nothing, the form that follows"
+    (is (= '[(f) (h) (g) (h)] (forms/read-forms "#?(:clj (f)) #_#?(:cljs (x)) (g) (h)")))
+    (is (= '[(f (h))] (forms/read-forms "(f #_#?@(:clj []) (g) (h))")))
+    (is (= '[(f) (i) (h) (i)] (forms/read-forms "#?(:clj (f)) #_#_ #?(:cljs (x)) (g) (h) (i)")))
+    (is (= '[[a]] (forms/read-forms "[a #_b]"))))
   (testing "a file's kind comes from its extension"
     (is (forms/clojure-path? "src/a/b.cljc"))
     (is (not (forms/clojure-path? "scripts/check.py")))))

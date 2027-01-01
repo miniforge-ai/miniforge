@@ -70,6 +70,13 @@ The checker took a core head only bare or qualified with `clojure.core`.
 So a method a changed `cljs.core/extend-type` defined got past the guard,
 and a var defined only in a `cljs.core/comment` block counted as defined.
 
+Its seventh review asked how `#_` works with reader conditionals. On a
+platform where a conditional gives nothing, Clojure's reader reads no form
+for it. So a `#_` before it discards the form after it. The checker
+dropped the conditional instead. In `(defn go [x] #_#?@(:clj []) (run x))`
+a quote of the call counted as a use, though no platform reads it. A
+`defn` after such a discard counted as a definition.
+
 ## How it works
 
 - **Files the change left alone.** An entry's `:file` is looked up in the
@@ -119,6 +126,11 @@ and a var defined only in a `cljs.core/comment` block counted as defined.
   every use of `run`. Now it hides the use on the `:clj` read only, and
   the `:cljs` read shows it. `uses` lists each place once, though a form
   outside any conditional is read once per platform.
+- **Discards per platform.** `read-forms` keeps each `#_` as a mark that
+  holds the discarded form and the next one. A platform's read drops the
+  next form it reads after each mark. Where the discarded form is a
+  conditional that gives nothing on that platform, that is the form after
+  it, as Clojure's reader does.
 - **Aliases per platform.** Each platform's read resolves `::k` and `::a/k`
   through the `ns` form as that platform reads it. So an alias a reader
   conditional gives resolves to that platform's namespace.
@@ -128,12 +140,12 @@ and a var defined only in a `cljs.core/comment` block counted as defined.
 | File | Change |
 |------|--------|
 | `components/agent/src/ai/miniforge/agent/reviewer/criteria_evidence.clj` | `findings` takes the left-alone map. New `definitions` and `defined-in` collect the names the changed files define, and treat each word of a changed file not read as Clojure as defined. A qualified name or a constructor counts by its last part. `entry-problem` reads a cited file from either map, refuses a left-alone use of a changed definition, skips only a Clojure file's keywords, and refuses a `:file` citation of a file the change did not add or edit. A rich comment block's head is read through `core-form?` |
-| `components/agent/src/ai/miniforge/agent/reviewer/source_platforms.clj` | New. `platforms` gives the platforms the reader conditionals in a file name, and `platform-read` gives forms read with their reader conditionals kept as one platform reads them |
-| `components/agent/src/ai/miniforge/agent/reviewer/source_forms.clj` | New `definition-heads`, the core heads that define a name inside another form, and `defined-methods`, the methods a type, protocol or `extend-type` form names and the keys of an `extend` call's method maps. `read-forms` reads each platform through `platform-read`, with `::` aliases from that platform's `ns` form, in place of `top-level`, which gave a top-level conditional's branches. The walk's reader-conditional clause goes, and `uses` lists each place once. `core-form?` becomes public and takes a head qualified with `cljs.core` too |
+| `components/agent/src/ai/miniforge/agent/reviewer/source_platforms.clj` | New. `platforms` gives the platforms the reader conditionals in a file name, and `platform-read` gives forms read with their reader conditionals kept as one platform reads them. `discarded` marks a `#_`, and a platform's read drops the next form it reads after the mark |
+| `components/agent/src/ai/miniforge/agent/reviewer/source_forms.clj` | New `definition-heads`, the core heads that define a name inside another form, and `defined-methods`, the methods a type, protocol or `extend-type` form names and the keys of an `extend` call's method maps. `read-forms` keeps each `#_` as `discarded` marks it and reads each platform through `platform-read`, with `::` aliases from that platform's `ns` form, in place of `top-level`, which gave a top-level conditional's branches. The walk's reader-conditional clause goes, and `uses` lists each place once. `core-form?` becomes public and takes a head qualified with `cljs.core` too |
 | `components/agent/src/ai/miniforge/agent/reviewer/source_bindings.clj` | `binds?` loses its reader-conditional clause, which no read form holds now |
-| `components/agent/test/ai/miniforge/agent/reviewer/criteria_evidence_test.clj` | A use in a left-alone file holds, unless it names a var or method a changed file defines: at top level, in a reader conditional inside a `do`, in a definition's initializer, or in an `extend-type`, directly or in a reader conditional, nested or spliced, or named or given parameters by one, or in an `extend`'s method map, or in a form whose head is qualified with `cljs.core`, or by a dotted name or a record's constructor. So does a `defstruct` or `definline` in an initializer, and any word of a changed script or a changed Clojure file that does not parse, cited whole or as a qualified name's last part, a C++ `::` name too. A keyword use holds, and so does a use of a var defined only in a `cljs.core/comment` block. A `:file` citation of a left-alone or deleted file does not, and a file in neither map is not found |
-| `components/agent/test/ai/miniforge/agent/reviewer/criteria_evidence_test_support.clj` | The changed file gains the definitions those tests cite, a record, an `extend` and a `cljs.core` form among them, and the change gains a deleted file. Three left-alone files: Clojure, Python and C++ |
-| `components/agent/test/ai/miniforge/agent/reviewer/source_forms_test.clj` | A file reads once per platform, taking `:default` where a platform has no branch. A method a reader conditional holds, or whose parameters one gives, is no call of its name. A conditional binds and names per platform, a use outside any conditional is one place, and `::a/k` resolves through the alias that platform's `ns` form gives. A use inside a `cljs.core/comment` block, or hidden by a `cljs.core/let` local, is none |
+| `components/agent/test/ai/miniforge/agent/reviewer/criteria_evidence_test.clj` | A use in a left-alone file holds, unless it names a var or method a changed file defines: at top level, in a reader conditional inside a `do`, in a definition's initializer, or in an `extend-type`, directly or in a reader conditional, nested or spliced, or named or given parameters by one, or in an `extend`'s method map, or in a form whose head is qualified with `cljs.core`, or by a dotted name or a record's constructor. So does a `defstruct` or `definline` in an initializer, and any word of a changed script or a changed Clojure file that does not parse, cited whole or as a qualified name's last part, a C++ `::` name too. A keyword use holds, and so does a use of a var defined only in a `cljs.core/comment` block or a `defn` every platform discards. A call every platform discards is no use. A `:file` citation of a left-alone or deleted file does not, and a file in neither map is not found |
+| `components/agent/test/ai/miniforge/agent/reviewer/criteria_evidence_test_support.clj` | The changed file gains the definitions those tests cite, a record, an `extend`, a `cljs.core` form and a discarded `defn` and call among them, and the change gains a deleted file. Three left-alone files: Clojure, Python and C++ |
+| `components/agent/test/ai/miniforge/agent/reviewer/source_forms_test.clj` | A file reads once per platform, taking `:default` where a platform has no branch. A method a reader conditional holds, or whose parameters one gives, is no call of its name. A conditional binds and names per platform, a use outside any conditional is one place, and `::a/k` resolves through the alias that platform's `ns` form gives. A use inside a `cljs.core/comment` block, or hidden by a `cljs.core/let` local, is none. A `#_` before a conditional a platform reads as nothing drops the form after it on that platform, once for each `#_` |
 | `docs/pull-requests/2027-01-01-claude-evidence-checker-left-alone.md` | This doc |
 
 ## What this leaves out
@@ -165,7 +177,7 @@ and leaves that change open.
 
 ## Testing
 
-- The checker, source-forms and source-text tests pass: 14 tests with 116
+- The checker, source-forms and source-text tests pass: 14 tests with 122
   assertions and 0 failures. They are `criteria-evidence-test`,
   `source-forms-test` and `source-text-test`, under
   `ai.miniforge.agent.reviewer`.
@@ -201,7 +213,12 @@ and leaves that change open.
   changed `cljs.core/extend-type` defines, is not refused. A left-alone
   use of `old-fn`, defined only in a `cljs.core/comment` block, is. A
   call inside a `cljs.core/comment` block reads as a use.
+- With the reader as 1ea30704a7 has it, the tests for Copilot's seventh
+  review fail 5 assertions. A `#_` before a conditional that gives nothing
+  drops that conditional, not the form after it. So a quote of a call
+  behind such a discard shows a use. A left-alone use of a name only a
+  discarded `defn` defines is refused.
 - Without the new de-duplication in `uses`, a use outside any conditional
   is listed once per platform, and its test fails.
 - clj-kondo, cljfmt and stratum-lint report nothing on the changed files.
-  `bb commit-budget`: 29 of 200 lines for the latest commit.
+  `bb commit-budget`: 69 of 200 lines for the latest commit.
