@@ -563,9 +563,9 @@
                :max-ms max-total-ms}}))
 
 (defn- ^{:stratum 1} invoke-reviewer-with-outputs
-  "Invoke a gate-less reviewer in `context` (default `{}`) on `input`
-   (default `sample-artifact`) whose LLM returns `outputs` in order, one
-   per call. Returns the agent result and the number of LLM calls made."
+  "Invoke a gate-less reviewer on `input` (default `sample-artifact`) whose
+   LLM returns `outputs` in order, one per call. Returns the agent result
+   and the number of LLM calls made. `context` defaults to `{}`."
   ([outputs] (invoke-reviewer-with-outputs sample-artifact outputs))
   ([input outputs] (invoke-reviewer-with-outputs {} input outputs))
   ([context input outputs]
@@ -1352,11 +1352,12 @@
     (try
       (fs/create-dirs (fs/parent (fs/path repo audit-path)))
       (spit (str (fs/path repo audit-path)) (get-in spec-review-input [:task/artifact :code/files 0 :content]))
-      (testing "given an approval citing that file, in the run's worktree → the approval, with no retry"
-        (let [{:keys [result llm-calls]} (invoke-reviewer-with-outputs
-                                          {:execution/worktree-path (str repo)} spec-review-input [approval])]
-          (is (= 1 llm-calls))
-          (is (= :approved (get-in result [:output :review/decision])))))
+      (testing "given an approval citing that file, in the run's worktree under either key → the approval, with no retry"
+        (doseq [worktree-key [:execution/worktree-path :worktree-path]]
+          (let [{:keys [result llm-calls]} (invoke-reviewer-with-outputs
+                                            {worktree-key (str repo)} spec-review-input [approval])]
+            (is (= 1 llm-calls))
+            (is (= :approved (get-in result [:output :review/decision]))))))
       (testing "given the same approvals with no worktree to read it from → changes requested"
         (let [{:keys [result llm-calls]} (invoke-reviewer-with-outputs spec-review-input [approval approval])]
           (is (= 2 llm-calls) "the first call and one evidence retry")

@@ -326,7 +326,7 @@
       (is (= {:tokens 5 :cost-usd 0.5 :usage-unavailable? true :cost-unavailable? true} (spend result))))))
 
 (deftest ^{:stratum 1} a-split-review-asked-for-again-keeps-its-spend-test
-  (testing "given a second rejection that names no finding → no review for the enumeration retry, and what every session spent"
+  (testing "given a second rejection that names no finding → no review, and what every session spent"
     (with-redefs [llm/chat (fn [& _] {:success true :content empty-rejection :tokens 7 :cost-usd 0.25})]
       (is (= {:parsed-content nil :tokens 14 :cost-usd 0.5}
              (select-keys (llm-response/only-well-formed

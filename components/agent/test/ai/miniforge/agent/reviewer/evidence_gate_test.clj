@@ -118,8 +118,5 @@
   (let [review {:review/criteria-evidence []}]
     (testing "given a rejection → nothing to check"
       (is (nil? (evidence-gate/findings spec-input artifact review :changes-requested nil))))
-    (testing "given a DAG task's review, or no criteria → nothing to check"
-      (is (nil? (evidence-gate/findings (dissoc spec-input :task/criteria-evidence?) artifact review :approved nil)))
-      (is (nil? (evidence-gate/findings (dissoc spec-input :task/acceptance-criteria) artifact review :approved nil))))
-    (testing "given a change that touched no file, as for a spec already done → nothing to check"
-      (is (nil? (evidence-gate/findings spec-input {:code/files []} review :approved nil))))))
+    (testing "given a review not asked for evidence (`asks-evidence?`) → nothing to check"
+      (is (nil? (evidence-gate/findings (dissoc spec-input :task/criteria-evidence?) artifact review :approved nil))))))

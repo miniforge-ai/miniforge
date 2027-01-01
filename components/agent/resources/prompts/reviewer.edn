@@ -389,9 +389,9 @@ An approval must show each one met, with an entry for it in
 ```
 
 Cite a file under Code to Review. A criterion the code met before this
-change may instead cite a file the change left alone, as the repository
-has it; read it with `context_read`. Choose the kind by what the criterion
-asks for:
+change may instead cite, by `:behavior` or `:code`, a file the change left
+alone, as the repository has it; read it with `context_read`. Choose the
+kind by what the criterion asks for:
 - `:behavior`, for what the system does: `:quote` is code of `:file`,
   outside tests, that uses `:name`, the var or keyword that does it, other
   than to define it. Quote the code as the file has it, not a comment or a

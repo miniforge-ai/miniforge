@@ -47,11 +47,10 @@
       (boolean (some #(text/within? spans (text/offsets starts %)) (forms/uses parsed (symbol cited)))))
     (boolean (some (fn [[from to]] (text/word-in? (subs content from to) cited)) spans))))
 
-(defn- ^{:stratum 0} defined-names [texts]
-  (set (for [[path content] texts
-             :when (forms/clojure-path? path)
-             [_ bound] (keep forms/definition (forms/read-forms content))]
-         (name bound))))
+(defn- ^{:stratum 0} definitions [form]
+  (if-let [found (forms/definition form)]
+    [found]
+    (when (and (seq? form) (not (contains? #{'comment 'quote} (first form)))) (mapcat definitions (rest form)))))
 
 (defn- ^{:stratum 0} criterion-finding [n entries check]
   (let [problems (map check entries)]
@@ -61,13 +60,19 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} defined-names [texts]
+  (set (for [[path content] texts
+             :when (forms/clojure-path? path)
+             [_ bound] (mapcat definitions (forms/read-forms content))]
+         (name bound))))
+
 (defn- ^{:stratum 1} entry-problem
   [changed unchanged defined {:keys [met? kind file] :or {kind :behavior} :as entry}]
   (let [content (or (get changed file) (get unchanged file))
         clj?    (forms/clojure-path? file)
         parsed  (when (and content clj?) (forms/read-forms content))
         cited   (some-> (:name entry) str str/trim)
-        redef?  (and (not (contains? changed file)) (some-> cited not-empty symbol name defined))
+        redef?  (and (not (contains? changed file)) (not (str/starts-with? (str cited) ":")) (some-> cited not-empty symbol name defined))
         spans   (text/spans content (:quote entry))
         code?   (= :code kind)]
     (cond
@@ -75,7 +80,7 @@
       (not (contains? required-keys kind))                  :evidence/unknown-kind
       (not-every? (comp given? entry) (required-keys kind)) :evidence/incomplete
       (nil? content)                                        :evidence/file-not-found
-      (= :file kind)                                        nil
+      (= :file kind)                                        (when-not (contains? changed file) :evidence/file-unchanged)
       (and clj? (nil? parsed))                              :evidence/unreadable
       (and code? (not (paths/test-path? file)))             :evidence/not-a-test
       code?                                                 (when-not (test-shown? content parsed cited) :evidence/test-not-in-file)

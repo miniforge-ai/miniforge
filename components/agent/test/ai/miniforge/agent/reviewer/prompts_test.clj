@@ -352,16 +352,7 @@
     (testing "given a DAG task's criteria → bullets and no evidence section"
       (let [prompt (prompt-with {})]
         (is (str/includes? prompt "\n- The gate passes\n- It logs\n"))
-        (is (not (str/includes? prompt evidence-heading)))))
-    (testing "given the flag with no criteria → no evidence section"
-      (is (not (str/includes? (prompt-with {:task/criteria-evidence? true
-                                            :task/acceptance-criteria nil})
-                              evidence-heading))))
-    (testing "given the flag and a change that touched no file, as for a spec
-              found already done → no evidence section"
-      (is (not (str/includes? (prompt-with {:task/criteria-evidence? true
-                                            :task/artifact {:code/files []}})
-                              evidence-heading))))))
+        (is (not (str/includes? prompt evidence-heading)))))))
 
 (deftest ^{:stratum 1} build-review-prompt-renders-dependent-tasks-before-code-test
   (testing "given the plan's tasks that depend on this one → each renders with

@@ -91,8 +91,8 @@
     (merge normalized (session/answer-record sessions))))
 
 (defn- ^{:stratum 0} merge-retry-record
-  "The review's result with the retry's spend merged in. When the retry
-   ran, its session's §7.7.2 answers join the review's."
+  "The review's result with a retry's spend merged in. When
+   the retry ran, its session's §7.7.2 answers join the review's."
   [normalized spent retry]
   (cond-> (merge normalized spent)
     retry (merge (session/answer-record [normalized retry]))))
@@ -349,6 +349,7 @@
                     ;; approval. It is decided on the review the reviewer
                     ;; gave, and such a review gets no enumeration retry.
                     gate-blocking (:blocking-issues gate-result)
+                    workdir (or (:execution/worktree-path context) (:worktree-path context))
                     warnings-only? (warnings-only-reading?
                                     gate-blocking normalized initial-llm-decision initial-llm-issues)
 
@@ -367,7 +368,7 @@
                        input artifact llm-review
                        (llm-response/supported-decision
                         warnings-only? initial-llm-decision initial-llm-issues)
-                       (:execution/worktree-path context)))
+                       workdir))
 
                     ;; ENUMERATION VALIDATOR: a rejection without enumerated
                     ;; :blocking findings is malformed — the implementer
@@ -455,7 +456,7 @@
                     evidence-findings (when (empty? gate-blocking)
                                         (evidence-gate/findings
                                          input artifact (or recovered-review llm-review)
-                                         llm-supported-decision (:execution/worktree-path context)))
+                                         llm-supported-decision workdir))
                     ;; The findings join the review's issues, which are the
                     ;; repair feedback the implementer is given.
                     review-issues (into (vec llm-issues) (evidence-gate/blocking-issues evidence-findings))
