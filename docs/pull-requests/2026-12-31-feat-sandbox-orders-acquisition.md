@@ -85,8 +85,9 @@ contain the other. Keep the runtime directory local to a single host
 and PID namespace. Each worker reaps abandoned configurations before
 use. After staging the namespace command, check approval again before
 starting the runner.
-Each guarded call ignores kuberc preferences and removes its temporary
-copy of the approved configuration when the call ends.
+Use an explicit proxy in the reviewed configuration if needed.
+Guarded calls ignore inherited proxy variables and kuberc preferences.
+Each call removes its temporary copy of the approved configuration.
 Provide the original acting context and a trusted review lookup.
 The lookup must verify the input and provider settings against the
 approved installation each time. Reconcile a prior effect before

@@ -79,12 +79,9 @@
    (or (settings/failure settings) (provider/->KubernetesProvider settings runner provider/system-now))))
 
 (defn ^{:stratum 0} guard-acquisition
-  "Bind a Kubernetes provider to an approved kube-system UID and a
-   final permission check for one acquisition. Use a protected installation
-   runtime directory (absolute Path) dedicated to this host and PID namespace.
-   Supply the approved content-hash of the exact UTF-8 string returned by
-   config view --minify --flatten --raw -o json with kuberc disabled.
-   Keep the authority lock through the call to start-provision!."
+  "Pin the approved kube-system UID and final permission check for one acquisition under the authority lock.
+   Use a protected absolute runtime Path dedicated to this host and PID namespace. Supply the approved
+   content-hash of the exact UTF-8 config view --minify --flatten --raw -o json output with kuberc disabled."
   [runtime cluster allowed? directory expected]
   (when (and (instance? ai.miniforge.agent_environment_kubernetes.provider.KubernetesProvider runtime)
              (not (contains? runtime ::provider/acquisition))

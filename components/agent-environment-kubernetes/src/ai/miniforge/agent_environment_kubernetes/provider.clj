@@ -116,11 +116,6 @@
       (and (= handle/cluster-namespace (:name metadata)) (= cluster (:uid metadata))))
     true))
 
-(defn- ^{:stratum 0} submission-allowed? [provider uid]
-  (if-let [{:keys [cluster allowed?]} (::acquisition provider)]
-    (and (= cluster uid) (true? (allowed?)))
-    true))
-
 (defn- ^{:stratum 0} deadline-ms
   "An operation's budget: a wait of `seconds` plus one ordinary call's
    timeout for all its other calls, which take well under a second each."
@@ -320,8 +315,8 @@
         isolation (:environment/isolation request)
         profile (handle/profile-hash settings isolation)
         cluster-uid (:cluster/uid (cluster/namespace-identity run (:target/namespace target)))
-        refused? (and (::acquisition provider)
-                      (not (and cluster-uid (submission-allowed? provider cluster-uid))))
+        {:keys [cluster allowed?] :as guard} (::acquisition provider)
+        refused? (and guard (not (and (= cluster cluster-uid) (true? (allowed?)))))
         result (when (and cluster-uid (not refused?))
                  (cluster/create! run (manifests/namespace-manifest target request profile)))
         created (when-not (= ::transport/refused result) result)
@@ -331,7 +326,7 @@
         environment-uid (when uid (handle/environment-uid cluster-uid uid))
         pending (when placed (workload/start! settings run isolation placed request clock))
         first-step (step/named :step/namespace (namespace-outcome created uid))]
-    (if (or refused? (= ::transport/refused result) (and (::acquisition provider) (cluster/unsent? created)))
+    (if (or refused? (= ::transport/refused result) (and guard (cluster/unsent? created)))
       (doto (delay protocol/not-submitted) force)
       (delay
         (let [pod (when pending @pending)]

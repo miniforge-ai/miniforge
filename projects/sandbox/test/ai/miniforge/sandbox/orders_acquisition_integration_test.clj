@@ -34,6 +34,7 @@
    [ai.miniforge.sandbox-http.orders-installation :as installation]
    [ai.miniforge.sandbox-lifecycle.interface.cancellation :as cancel]
    [ai.miniforge.sandbox.controller-checks :as checks]
+   [ai.miniforge.sandbox.orders-application :as orders]
    [ai.miniforge.sandbox.service-fixtures :as fx]
    [ai.miniforge.sandbox.worker-fixtures :as w]
    [cheshire.core :as json]
@@ -50,12 +51,7 @@
   (let [settings (assoc (kube/default-settings) :kubernetes/context "test"
                         :kubernetes/kubectl "/private/bin/kubectl" :kubernetes/kubeconfig "/private/config")
         capabilities (provider/capabilities (kube/create-provider settings))]
-    {:settings settings
-     :input {:limits {:bytes 4096 :depth 12 :lifetime-seconds 3600}
-             :text (slurp (io/resource "config/sandbox-definition/orders.edn"))
-             :image (str "localhost:5000/sbx/orders@sha256:" (apply str (repeat 64 "a")))
-             :target {:capabilities capabilities :policy-revision 1 :verified-isolation #{:isolation/shared-kernel}
-                      :egress :none :service-graph? true :preview? false :access :private}}}))
+    {:settings settings :input (assoc-in (orders/installation) [:target :capabilities] capabilities)}))
 
 (defn- ^{:stratum 0} stop! [config id]
   (let [actor {:tenant fx/tenant :session (:session fx/context) :principal fx/actor :caller "operator"
@@ -147,6 +143,14 @@
                            :credentials credentials :current! (constantly fx/context)
                            :runtime (dissoc (checks/controller target (str root "/leases") (atom [])) :provider))]))
 
+(deftest ^{:stratum 0} test-expiry-during-final-cancellation-read
+  (let [now (atom w/epoch) end (.plusSeconds w/epoch 1) resolved? (atom false)
+        resolve! (fn [_] (reset! resolved? true) {:expires-at end})
+        read! (fn [& _] (when @resolved? (reset! now end)) :clear)]
+    (with-redefs [cancel/state! read!]
+      (is (not (#'launch/available? {:ports {:clock #(deref now)}} (random-uuid) {:resolve! resolve!})))
+      (is (= end @now)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:private true :stratum 1} approved (hash/content-hash (transport "https://first.invalid")))
@@ -205,6 +209,8 @@
     (with-redefs [kube/create-provider build
                   kube/guard-acquisition (fn [provider _ _ _ _] provider)]
       (is (= :blocked (run! launch)))
+      (doseq [partial [(dissoc cfg :cluster) (dissoc cfg :transport-hash) (assoc cfg :cluster nil)]]
+        (is (nil? (handoff/under-fence! fence #(approval/confirm! partial basis true)))))
       (is (map? (handoff/under-fence! fence #(approval/confirm! cfg basis true))))
       (doseq [bad [(assoc launch :transport-hash fx/digest) (dissoc launch :cluster) (assoc launch :cluster (random-uuid))
                    (dissoc launch :capacity) (assoc launch :current! (constantly nil))

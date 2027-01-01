@@ -78,7 +78,10 @@
   [command args guarded?]
   (try+
     (let [builder (ProcessBuilder. ^java.util.List command)]
-      (when guarded? (.put (.environment builder) "KUBERC" "off"))
+      (when guarded?
+        (.put (.environment builder) "KUBERC" "off")
+        (doseq [key ["HTTP_PROXY" "HTTPS_PROXY" "NO_PROXY" "ALL_PROXY" "http_proxy" "https_proxy" "no_proxy" "all_proxy"]]
+          (.remove (.environment builder) key)))
       (.start builder))
     (catch IOException e
       (anomaly/sub-anomaly :unavailable :anomalies.agent-environment-kubernetes/kubectl-unavailable

@@ -102,10 +102,10 @@
   [config basis record?]
   (try+
     (let [{:keys [tenant fence context ports approval-store authorized?]} (when (response/plain? config) config)
-          ready (and (held? fence) (or (nil? (:cluster config))
-                                       (and (uuid? (:cluster config)) (string? (:transport-hash config))
-                                            (re-matches #"[a-f0-9]{64}" (:transport-hash config))))
-                     (boolean? record?) (fn? authorized?) (fn? (:clock ports))
+          ready (and (held? fence) (boolean? record?) (fn? authorized?) (fn? (:clock ports))
+                     (or (not-any? #(contains? config %) [:cluster :transport-hash])
+                         (and (uuid? (:cluster config)) (string? (:transport-hash config))
+                              (re-matches #"[a-f0-9]{64}" (:transport-hash config))))
                      (every? response/plain? [config context ports approval-store basis (:scope basis) (:request basis)]))
           db (when ready (pinned approval-store))
           approval (when (ledger/durable? db) (current! config basis))
@@ -121,10 +121,8 @@
           (instance? InterruptedException fatal) (.interrupt (Thread/currentThread)))))))
 
 (defn ^{:stratum 2} recheck!
-  "Use inside the worker after confirm! independently verified the
-   admission. Reconfirm the same protected statement and fresh permission
-   without taking a second admission permit. The issuer still checks the
-   original intent under its own permit before claiming and launching."
+  "After confirm!, recheck the signature and permission without acquiring another admission permit.
+   The issuer independently checks the original intent before claiming and launching."
   [{:keys [tenant approval-store fence] :as config} approval]
   (let [key [:sandbox/orders-approval-v1 tenant (get-in approval [:admission :operation-id])]
         db (when (and (held? fence) (original? config approval)) (pinned approval-store))]

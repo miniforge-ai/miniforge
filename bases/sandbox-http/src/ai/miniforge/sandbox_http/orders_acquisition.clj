@@ -76,7 +76,9 @@
       {:settings (assoc cfg :current? current?) :basis basis :original approved})))
 
 (defn- ^{:stratum 1} available? [config id {:keys [resolve! basis]}]
-  (and (clear? config id) (some? (resolve! basis)) (clear? config id)))
+  (let [end (when (clear? config id) (:expires-at (resolve! basis)))
+        now (when (and end (clear? config id)) ((get-in config [:ports :clock])))]
+    (and (instance? java.time.Instant now) (.isBefore ^java.time.Instant now end))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
