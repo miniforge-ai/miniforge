@@ -93,6 +93,7 @@
   :pr/unconfirmed "OPSV PR execution has no confirmed successful outcome."
   :governance/invalid-policy "Runtime-owned OPSV governance policy is invalid."
   :governance/missing-policy "Runtime-owned OPSV governance policy is missing."
+  :governance/preview-check-error "The gate could not be evaluated. Check the host policy and retry the preview."
   :pr/invalid-runtime "OPSV PR runtime configuration is invalid."
   :pr/stopped "OPSV PR execution was stopped before provider mutation."
   :pr/revocation-unconfirmed "OPSV PR disposition is retained, but stop-time grant revocation is unconfirmed."
