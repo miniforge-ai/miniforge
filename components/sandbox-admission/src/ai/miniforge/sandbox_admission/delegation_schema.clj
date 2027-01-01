@@ -18,7 +18,9 @@
 (ns ai.miniforge.sandbox-admission.delegation-schema
   "Input contract for delegated execution."
   (:require
+   [ai.miniforge.agent-environment.interface :as environment]
    [ai.miniforge.sandbox-admission.account :as account]
+   [ai.miniforge.tenancy.interface :as tenancy]
    [malli.core :as m])
   (:import (java.time Instant)))
 
@@ -28,6 +30,17 @@
   (and (map? v) (not (record? v)) (not (sorted? v))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} target?
+  (m/validator [:and [:fn plain?]
+                [:map {:closed true} [:installation :uuid] [:session :uuid] [:environment :uuid]
+                 [:lease [:and [:fn plain?] environment/Lease]]]]))
+
+(defn ^{:stratum 1} identified? [holder principal tenant]
+  (and (plain? principal) (tenancy/valid-principal? principal)
+       (= tenant (:principal/tenant-id principal))
+       (= (:kind holder) (:principal/kind principal))
+       (= (:principal holder) (:principal/id principal))))
 
 (def ^{:stratum 1} valid?
   (let [plain [:fn plain?]
