@@ -45,7 +45,8 @@
 (defn- ^{:stratum 0} execute! [{:keys [acting controller] :as service}
                                {:keys [binding] :as spec} action command]
   (when-let [live (access/current! service spec action)]
-    (env/exec-on-workload! controller acting (:lease binding) command (:pod spec) (:expires-at live))))
+    (env/exec-on-workload! controller acting (:lease binding) command (:pod spec)
+                           (if (contains? service :peer-fence) (get-in service [:authority :deadline]) (:expires-at live)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

@@ -80,7 +80,11 @@
    of the same request reconciles the reservation with what the provider
    holds before submitting anything new. `:current-grant` is the trusted
    grant authority: `(current-grant grant-id)` returns that grant as it
-   stands now, revocation included, nil when absent, or an anomaly. Hosted
+   stands now, revocation included, nil when absent, or an anomaly.
+   Recovery of bound reservations requires the matching immutable provider
+   and a separate (:authorize-recovery? acting scope) callback returning true
+   for the binding, original request, generation and grant ID. Serialize
+   revocation with reconciliation under the authority fence. Hosted
    controllers supply :model-grant-directory and an independently retained
    :model-authority-pin for the physical store and its local lock domain.
    That store supplies every hosted grant read and write. Operators fence

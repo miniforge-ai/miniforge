@@ -51,7 +51,7 @@
 
 (defn- ^{:stratum 0} fixture [id]
   (let [lease {:lease/tenant-id fx/tenant :lease/run-id (random-uuid)
-               :lease/task-id id :lease/environment-uid "private" :lease/generation 1}
+               :lease/task-id (random-uuid) :lease/environment-uid "private" :lease/generation 1}
         project (get-in fx/context [:targets :project :id])]
     {:object {:kind :sandbox/environment :id id :project project :tenant fx/tenant}
      :lease lease :revision 1 :holder fx/actor :lease-id "current" :session (:session fx/context)}))

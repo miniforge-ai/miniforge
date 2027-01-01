@@ -22,6 +22,7 @@
    [ai.miniforge.sandbox-admission.interface :as admission]
    [ai.miniforge.sandbox-lifecycle.interface.cancellation :as cancel])
   (:import (java.time Instant)
+           (java.util.concurrent.atomic AtomicLong)
            (java.util.concurrent.locks ReentrantLock)))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -30,8 +31,18 @@
   (and (instance? ReentrantLock fence) (.isHeldByCurrentThread ^ReentrantLock fence)
        (not (.isInterrupted (Thread/currentThread)))))
 
+(defn ^{:stratum 0} unchanged? [{:keys [authority-revision revision]}]
+  (and (instance? AtomicLong authority-revision) (pos-int? revision)
+       (= revision (.get ^AtomicLong authority-revision))))
+
 (defn ^{:stratum 0} running? [service ticket]
   (= :clear (cancel/state! service (:operation ticket))))
+
+(defn ^{:stratum 0} time-left? [{:keys [source destination deadline]}]
+  (let [timeout (get-in destination [:spec :timeout-ms])]
+    (and (instance? Instant deadline) (pos-int? timeout)
+         (every? #(.isBefore (.plusMillis ^Instant ((get-in % [:service :ports :clock])) timeout) deadline)
+                 [source destination]))))
 
 (defn- ^{:stratum 0} candidate! [{:keys [target tenant live!]} ticket]
   (let [{:keys [operation]} ticket]
@@ -41,13 +52,19 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} permitted? [{:keys [ports fence allowed?] :as service} {:keys [binding pod timeout-ms]} action]
-  (let [ticket (:ticket binding)
-        live (when (and (held? fence) (running? service ticket)) (candidate! service ticket))]
-    (when (and live (held? fence) (= (:operation ticket) (:operation-id live))
-               (= binding (admission/delivery-binding! ports live)) (held? fence)
-               (true? (allowed? action binding pod)) (held? fence)
-               (.isBefore (.plusMillis ^Instant ((:clock ports)) timeout-ms) ^Instant (:expires-at live))
-               (held? fence) (running? service ticket))
+  (let [paired? (contains? service :peer-fence)
+        locked? #(and (held? fence) (or (not paired?) (held? (:peer-fence service)))
+                      (or (and (not paired?) (not (contains? service :authority)))
+                          (unchanged? (:authority service))))
+        ticket (:ticket binding)
+        live (when (and (locked?) (running? service ticket) (locked?)) (candidate! service ticket))
+        deadline (if paired? (get-in service [:authority :deadline]) (:expires-at live))]
+    (when (and live (locked?) (= (:operation ticket) (:operation-id live))
+               (= binding (admission/delivery-binding! ports live)) (locked?)
+               (instance? Instant deadline) (not (.isAfter ^Instant deadline (:expires-at live)))
+               (true? (allowed? action binding pod)) (locked?) (running? service ticket) (locked?)
+               (.isBefore (.plusMillis ^Instant ((:clock ports)) timeout-ms) deadline)
+               (or (not paired?) (time-left? (:authority service))) (locked?))
       live)))
 
 ;------------------------------------------------------------------------------ Layer 2

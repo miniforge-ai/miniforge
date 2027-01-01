@@ -40,7 +40,7 @@
               copy (when (and path (bytes? body) (<= (alength ^bytes body) limit)) (aclone ^bytes body))]
           (when (and copy (not (anomaly/anomaly? (lifecycle/decode-mutation path [(peek (pop command))] limit copy))))
             (conj (pop command) copy)))
-        :list (when (= 1 (count command)) command)
+        (:list :doctor) (when (= 1 (count command)) command)
         (:capabilities :catalog :status :inspect :activity) (when (request/read-path command) command)
         :events (when-let [args (case (count command)
                                   2 command
@@ -64,6 +64,8 @@
 (defn ^{:stratum 2} invoke!
   "Supply trusted enrollment and service pins. The transport must authenticate
    the peer, disable retries and redirects, validate headers and limit bytes.
+   [:doctor] checks compatibility with the configured isolation profile
+   using discovery only. It does not establish readiness or grant access.
    A ready create, reset or clone requires a bounded read of its history.
    Supply :action-receipt! to look up the independently authenticated
    :pins, :operation UUID and :action by service pins and operation UUID.
@@ -76,6 +78,7 @@
     (cond
       (.isInterrupted (Thread/currentThread)) {:outcome :interrupted}
       (not (and (plain? settings) (configured? settings))) {:outcome :configuration}
+      (and (vector? command) (= [:doctor] command) (nil? (:profile settings))) {:outcome :configuration}
       :else (if-let [request (wire (:limit settings) command)]
               (operations/invoke! (assoc settings :sign! client/enrolled-request) command request)
               {:outcome :invalid}))

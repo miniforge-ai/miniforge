@@ -14,7 +14,7 @@
 (defn- ^{:stratum 0} failed [id]
   {:execution/id id :execution/status :failed :execution/error (messages/t :chain/unverified-child)})
 
-(defn- ^{:stratum 0} matches? [controller request expected owner receipt]
+(defn ^{:stratum 0} matches? [controller request expected owner receipt]
   (let [id (:workflow/id request)
         {:keys [identity]} (identity/load-admission controller id)
         claims (:identity/claims identity)]
@@ -22,6 +22,8 @@
          (= id (:workflow/id owner) (:workflow/id claims))
          (= (:step/workflow-id request) (:workflow/definition-id claims))
          (= (:step/workflow-version request) (:workflow/definition-version claims))
+         (or (not (contains? request :step/workflow-digest))
+             (= (:step/workflow-digest request) (:workflow/definition-digest claims)))
          (= expected (:workflow/intent-digest claims))
          (= (:workflow/identity-digest owner) (:identity/digest identity))
          (= :workflow/completed (:event/type receipt))

@@ -264,8 +264,8 @@
 
 (defn ^{:stratum 2} execute-dag-loop
   "Run `tasks-map` batch by batch until it finishes, is cancelled, passes
-   the run's deadline, pauses for a rate limit, or hits the iteration
-   cap. `execute-fn` runs one task: the caller passes
+   the run's deadline, pauses for a rate limit, or reaches the limit
+   on batches without progress. `execute-fn` runs one task: the caller passes
    `#'dag-orchestrator/execute-single-task`, so tests that `with-redefs`
    that var still intercept every task launch."
   [tasks-map context logger execute-fn]
@@ -303,6 +303,7 @@
            all-results {}
            sub-workflow-ids []
            current-backend (get context :current-backend)
+           stalled 0
            iteration 0]
       (let [all-failed (dag-finalize/propagate-failures tasks-map failed-ids)
             ready-tasks (compute-ready-tasks tasks-map completed-ids all-failed)
@@ -336,9 +337,10 @@
                                        sub-workflow-ids iteration logger)
             context tasks-map completed-ids)
 
-          ;; Safety valve
-          (> iteration 100)
-          (dag-plan/dag-execution-error (count completed-ids) (count all-failed) "Max iterations exceeded")
+          ;; A serial plan may need a batch for every task. Keep the existing
+          ;; safety limit for batches that retire no work, including retries.
+          (> stalled 100)
+          (dag-plan/dag-execution-error (count completed-ids) (count all-failed) (messages/t :dag/no-progress))
 
           ;; Execute next batch
           :else
@@ -352,7 +354,10 @@
                 batch-sub-ids (map (fn [[tid _]] (keyword (str "dag-task-" tid))) batch)
                 {:keys [rate-limited-ids other-failed-ids]} (analyze-batch results)
                 new-completed (into completed-ids completed)
-                new-failed (into failed-ids other-failed-ids)]
+                new-failed (into failed-ids other-failed-ids)
+                next-stalled (if (and (= completed-ids new-completed) (= failed-ids new-failed))
+                               (inc stalled)
+                               stalled)]
 
             ;; Register persisted branches BEFORE the rate-limit decision so
             ;; that even on pause the registry reflects what's been written
@@ -382,6 +387,7 @@
                      (merge all-results results)
                      (into sub-workflow-ids batch-sub-ids)
                      current-backend
+                     next-stalled
                      (inc iteration))
 
               (seq rate-limited-ids)
@@ -402,6 +408,7 @@
                          (merge all-results results)
                          (into sub-workflow-ids batch-sub-ids)
                          current-backend
+                         next-stalled
                          (inc iteration))
 
                   ;; Keep the batch's completed and permanently failed
@@ -413,6 +420,7 @@
                                 (select-keys results (concat completed other-failed-ids)))
                          (into sub-workflow-ids batch-sub-ids)
                          (:new-backend decision)
+                         next-stalled
                          (inc iteration))
 
                   :else
@@ -424,4 +432,5 @@
                      (merge all-results results)
                      (into sub-workflow-ids batch-sub-ids)
                      current-backend
+                     next-stalled
                      (inc iteration)))))))))

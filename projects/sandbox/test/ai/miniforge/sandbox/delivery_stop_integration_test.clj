@@ -18,48 +18,31 @@
 (ns ai.miniforge.sandbox.delivery-stop-integration-test
   (:require
    [ai.miniforge.sandbox-http.baseline :as baseline]
-   [ai.miniforge.sandbox-lifecycle.interface.cancellation :as cancel]
    [ai.miniforge.sandbox.baseline-fixtures :as fixtures]
-   [ai.miniforge.sandbox.service-fixtures :as fx]
-   [ai.miniforge.sandbox.worker-fixtures :as w]
    [clojure.test :refer [deftest is]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} stop! [service id]
-  (let [actor {:tenant fx/tenant :session (:session fx/context) :principal fx/actor :caller "operator"
-               :clock (constantly w/epoch) :read! (fn [op _] (when (= op id) :allow))
-               :control! (fn [op _]
-                           (when (= op id)
-                             {:decision (random-uuid) :policy-revision 1
-                              :project (get-in fx/context [:targets :project :id])}))}
-        request {:path (str "/v1/operations/" id "/cancel") :key "stop-seeding"
-                 :body {"version" "1.0" "arguments" {"operationRevision" 3}}}]
-    (is (uuid? (cancel/request! service actor request)))
-    (is (= :requested (cancel/state! service id)))))
-
-;------------------------------------------------------------------------------ Layer 1
-
-(defn- ^{:stratum 1} check! [boundary service spec {:keys [acknowledge? calls]} events]
+(defn- ^{:stratum 0} check! [boundary service spec {:keys [acknowledge? calls]} events]
   (let [id (get-in spec [:binding :ticket :operation])
         armed (atom true)
         authorize! (fn [& args]
-                     (when (compare-and-set! armed true false) (stop! service id))
+                     (when (compare-and-set! armed true false) (fixtures/stop! service id 3))
                      (apply (:allowed? service) args))
         original (events)]
     (reset! acknowledge? true)
     (case boundary
       :missing (is (nil? (baseline/deliver! (dissoc service :capacity) spec)))
       :during (is (nil? (baseline/deliver! (assoc service :allowed? authorize!) spec)))
-      :before (do (stop! service id) (is (nil? (baseline/deliver! service spec))))
+      :before (do (fixtures/stop! service id 3) (is (nil? (baseline/deliver! service spec))))
       :after (do (is (= {:revision 1} (baseline/deliver! service spec)))
-                 (stop! service id)
+                 (fixtures/stop! service id 3)
                  (is (nil? (baseline/verify! service spec)))))
     (is (= (if (= :after boundary) [:seed] []) @calls))
     (is (= original (events)))))
 
-;------------------------------------------------------------------------------ Layer 2
+;------------------------------------------------------------------------------ Layer 1
 
-(deftest ^{:stratum 2} test-stop-at-seeding
+(deftest ^{:stratum 1} test-stop-at-seeding
   (doseq [boundary [:before :during :after :missing]]
     (fixtures/exercise! (partial check! boundary))))

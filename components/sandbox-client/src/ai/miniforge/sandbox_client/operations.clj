@@ -112,12 +112,17 @@
                                                     (dissoc client :profile)
                                                     client)
         {:keys [status body]} (exchange! settings [:capabilities] identity)
-        offer (when (= 200 status) (discovery/negotiate pins (first request) profile limit body))]
+        doctor? (= [:doctor] request)
+        verb (if doctor? :capabilities (first request))
+        offer (when (= 200 status) (discovery/negotiate pins verb profile limit body))]
     (cond
       (= 401 status) {:outcome :unauthenticated}
       (= 403 status) {:outcome :refused}
       (nil? offer) {:outcome :unavailable}
       (and (= :plan (first request)) (empty? (get offer "isolationProfiles"))) {:outcome :unavailable}
+      doctor? {:outcome :read
+               :value {"apiVersion" (get offer "apiVersion") "sandboxEventVersion" "1.0"
+                       "isolationProfile" (name profile) "operations" (get offer "operations")}}
       (= [:capabilities] request) {:outcome :read :value offer}
       :else
       (let [chosen (if profile [(name profile)] (get offer "isolationProfiles"))

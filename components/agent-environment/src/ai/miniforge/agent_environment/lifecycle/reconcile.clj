@@ -25,7 +25,7 @@
   (:require
    [ai.miniforge.agent-environment.controller :as controller]
    [ai.miniforge.agent-environment.lifecycle.cleanup :as cleanup]
-   [ai.miniforge.agent-environment.interface.protocol :as protocol]
+   [ai.miniforge.agent-environment.recovery :as recovery]
    [ai.miniforge.agent-environment.lease :as lease]
    [ai.miniforge.agent-environment.lifecycle.support :as support]
    [ai.miniforge.agent-environment.receipt :as receipt]
@@ -100,7 +100,7 @@
   (let [target (controller/target stale)
         existing (:entry/environment stale)
         verified? (cleanup/verified-cleanup? stale (:environment/lease existing))
-        seen (when-not verified? (protocol/observe (support/provider c) target))
+        seen (recovery/observe! c acting stale target verified?)
         adopted (when-not (anomaly/anomaly? seen) (adoptable stale target seen))
         leftover (if verified? existing (when-not (or (anomaly/anomaly? seen) adopted) (doomed stale target seen)))
         subject (support/subject-of acting request (or adopted leftover))]
