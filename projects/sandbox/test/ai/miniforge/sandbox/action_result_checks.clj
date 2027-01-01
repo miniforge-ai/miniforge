@@ -64,9 +64,33 @@
         receipt (assoc (select-keys observation [:operation :attempt :source :target :digest :evidence :verifier :status])
                        :action (:action item) :request (:task-id item) :pins (:pins settings)
                        :mapping-revision (:mapping-revision item) :revision (:revision item))
-        trusted (assoc settings :action-receipt! (fn [pins id] (when (and (= (:pins settings) pins) (= op id)) receipt)))]
+        lookup! (fn [pins id]
+                  (when (= (:pins settings) pins)
+                    (some-> (action/receipt! ports journal id) (assoc :pins pins))))
+        trusted (assoc settings :action-receipt! lookup!)]
     (is (= op (:operation-id item)))
-    (is (= [3 4 5] (mapv #(action/complete! ports journal row op %) [:begin :observe :finish])))
+    (doseq [[step pos] [[:begin 3] [:observe 4] [:finish 5]]]
+      (is (nil? (lookup! (:pins settings) op)))
+      (is (= pos (action/complete! ports journal row op step))))
+    (is (= receipt (lookup! (:pins settings) op)))
+    (is (nil? (lookup! (:pins settings) (random-uuid))))
+    (is (nil? (action/receipt! (assoc ports :read! (constantly :deny)) journal op)))
+    (is (nil? (action/receipt! (assoc-in ports [:actor :session] (random-uuid)) journal op)))
+    (is (= (dissoc receipt :pins) (action/receipt! (assoc ports :approve! (constantly :deny)) journal op)))
+    (let [fence (:fence ports)
+          release! (fn [_] (.unlock fence) observation)
+          reads (atom 0)
+          withdraw! (fn [_ _] (if (= 1 (swap! reads inc)) :allow :deny))]
+      (is (nil? (action/receipt! (assoc ports :read! withdraw!) journal op)))
+      (is (= 2 @reads))
+      (try
+        (is (nil? (action/receipt! (assoc ports :observe-result! release!) journal op)))
+        (is (not (.isHeldByCurrentThread fence)))
+        (finally (when-not (.isHeldByCurrentThread fence) (.lock fence)))))
+    (doseq [wrong [(assoc observation :attempt (random-uuid)) (assoc observation :operation (random-uuid))
+                   (assoc observation :status :failed) (assoc observation :evidence (random-uuid))
+                   (assoc observation :verifier (random-uuid)) (assoc observation :source (str (random-uuid)))]]
+      (is (nil? (action/receipt! (assoc ports :observe-result! (constantly wrong)) journal op))))
     (let [send! (:send! settings)
           unavailable! (fn [req] (if (.contains ^String (:target req) "/events") {:status 404 :body (byte-array 0)} (send! req)))
           pending (call! [:status op])]
