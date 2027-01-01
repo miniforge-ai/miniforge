@@ -40,13 +40,32 @@
                  0)]
     (mapv (fn [c] (if (= :flex (:width c)) (assoc c :width flex-w) c)) columns)))
 
-(defn ^{:stratum 0} tree-offset
+(def ^{:stratum 0} selection-column {:key :sel :header "   " :width 3})
+
+(defn ^{:stratum 0} mark-selection
+  "Mark selected items in a separate column. Leave group headings alone."
+  [rows ids]
+  (mapv (fn [row]
+          (if (:_header? row)
+            row
+            (let [selected? (contains? ids (or (:_id row) (:id row)))]
+              (assoc row :sel (if selected? "[x]" "[ ]")))))
+        rows))
+
+(defn ^{:stratum 0} selection-offset
+  "Minimum offset needed to display the selected row."
+  [selected visible-count]
+  (max 0 (- (inc (or selected 0)) visible-count)))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} tree-offset
   "Chat pins to the end until scrolled. Evidence follows selection."
   [model data-fn selected node-count rows]
   (let [limit (max 0 (- node-count rows))]
     (case data-fn
       :project/chat-messages (min limit (or (get-in model [:chat :scroll-offset]) limit))
-      :project/evidence-tree (min limit (max 0 (- (inc (or selected 0)) rows)))
+      :project/evidence-tree (min limit (selection-offset selected rows))
       0)))
 
 (comment :leave-this-here)

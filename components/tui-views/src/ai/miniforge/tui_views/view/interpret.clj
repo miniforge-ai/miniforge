@@ -64,29 +64,17 @@
         selected (or mapped-selected (:selected-idx model))
         selected-ids (get model :selected-ids #{})
         show-sel? (and selection-col? (seq selected-ids))
-        sel-w (if show-sel? 3 0)
-        ;; Add selection column to data if needed (skip header rows)
-        data (if show-sel?
-               (mapv (fn [row]
-                       (if (:_header? row)
-                         row
-                         (assoc row :sel
-                                (if (contains? selected-ids
-                                               (or (:_id row) (:id row)))
-                                  "[x]" "[ ]"))))
-                     data-raw)
-               data-raw)
+        sel-w (if show-sel? (:width options/selection-column) 0)
+        data (if show-sel? (options/mark-selection data-raw selected-ids) data-raw)
         resolved-cols (cond-> []
-                        show-sel? (conj {:key :sel :header "   " :width 3})
+                        show-sel? (conj options/selection-column)
                         true (into (options/resolve-columns columns cols sel-w)))]
     (if (empty? data)
       (layout/text [cols rows]
                    (or empty-msg (msg/t :table/empty-default))
                    {:fg (if empty-msg palette/status-info (get theme :fg :default))})
       (let [visible-count (max 0 (- rows 2))
-            sel (or selected 0)
-            offset (if (<= (inc sel) visible-count) 0
-                       (inc (- sel visible-count)))]
+            offset (options/selection-offset selected visible-count)]
         (layout/table [cols rows]
                       {:columns resolved-cols :data data
                        :selected-row (when selectable? selected)
