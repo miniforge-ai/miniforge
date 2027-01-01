@@ -35,5 +35,5 @@
    (if retry
      (list [:p (t :retry/help)]
            (parts/form {:action (:action retry) :csrf csrf :hidden (:fields retry)}
-                       [:button {:data-primary true} (t :retry/send)]))
+                       [:button {:data-primary true} (t (if (= :problem/withdrawn kind) :retry/check :retry/send))]))
      (when (contains? (:operations scope) "list") [:p [:a {:href "/"} (t :nav/environments)]]))))

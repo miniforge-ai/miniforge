@@ -82,7 +82,9 @@
       (and (= :post request-method) (not (and again (seq (:csrf-token session))))) (answers/problem context :problem/forbidden)
       (client/problem scope) (answers/problem context (client/problem scope) again)
       (and again (not= (:caller context) (:caller form))) (answers/problem context :problem/other-caller)
-      (not (contains? (:operations scope) required)) (answers/problem context :problem/not-found)
+      (nil? respond) (answers/problem context :problem/not-found)
+      (not (contains? (:operations scope) required))
+      (answers/problem context (if again :problem/withdrawn :problem/not-found) again)
       (and again (not (request/own-page? origin session req form))) (answers/problem context :problem/session-changed again)
       :else (respond context params))))
 

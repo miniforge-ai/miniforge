@@ -25,8 +25,9 @@ require a status page for accepted changes. Bind forms to target, tenant
 and operator across retries. The service still checks every permission.
 
 Pages keep read-only information visible. Refresh reloads navigation
-when it changes. A request for an unsupported page or operation gets
-the ordinary missing-page response before any object lookup.
+when links or identity IDs change. Unsupported reads stop before any
+object lookup. A paused form preserves the original key and fields.
+An explicit retry checks support again before dispatch.
 
 ## Testing Plan
 

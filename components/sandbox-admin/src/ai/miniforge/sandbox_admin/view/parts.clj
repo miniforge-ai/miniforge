@@ -81,7 +81,7 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} masthead [{:keys [target tenant operator operations]}]
-  [:header.masthead
+  [:header.masthead (when target {:data-target (:id target) :data-tenant (:id tenant) :data-operator (:id operator)})
    [:a.masthead__brand (when (contains? operations "list") {:href "/"}) logo [:strong (t :app/name)] [:span (t :app/product)]]
    (when target
      [:div.masthead__scope

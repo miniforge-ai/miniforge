@@ -97,4 +97,29 @@
       (is (= 404 (:status (browser/send! app (str path "/cancel") fields))))
       (is (empty? (browser/changes store))))))
 
+(deftest ^{:stratum 0} refresh-detects-identity-changes-even-with-the-same-names
+  (doseq [subject [:target :tenant :operator]]
+    (let [[store app] (browser/opened)
+          header #(re-find #"<header[^>]*>" (:body (browser/visit app "/")))
+          original (header)]
+      (swap! store assoc-in [:capabilities subject :id] "another")
+      (is (not= original (header)) subject))))
+
+(deftest ^{:stratum 0} a-withdrawn-create-keeps-the-original-intent
+  (let [[store app] (browser/opened)
+        review (browser/send! app "/plans" (browser/hidden-fields (browser/visit app "/catalog")))
+        fields (browser/hidden-fields review)
+        send! #(browser/send! app "/environments" (browser/hidden-fields %))]
+    (swap! store assoc :lost-reply true)
+    (let [lost (send! review)]
+      (swap! store #(-> % (dissoc :lost-reply) (assoc-in [:capabilities :operations] ["status"])))
+      (let [paused (send! lost)]
+        (is (= 404 (:status paused)))
+        (is (= fields (browser/hidden-fields paused)))
+        (is (browser/shows? paused "Check availability"))
+        (is (= 2 (count (browser/changes store))))
+        (swap! store update-in [:capabilities :operations] conj "create")
+        (is (= 303 (:status (send! paused))))
+        (is (= 1 (count (:operations @store))))))))
+
 (comment (listing-only-has-no-unsupported-links))
