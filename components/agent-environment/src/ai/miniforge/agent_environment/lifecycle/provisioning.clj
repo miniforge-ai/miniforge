@@ -51,8 +51,10 @@
   (let [subject (receipt/request-subject acting request)
         result (controller/settle-provision! c request generation :state/released nil)
         {:ledger/keys [before after]} result
-        refusal (controller/refuse! c subject :environment/acquire :anomalies.agent-environment/provisioning-failed [])
-        confirmed? (and (= generation (:entry/generation before))
+        refusal (if (anomaly/anomaly? result)
+                  (controller/refuse-anomaly! c subject :environment/acquire result)
+                  (controller/refuse! c subject :environment/acquire :anomalies.agent-environment/provisioning-failed []))
+        confirmed? (and (not (anomaly/anomaly? result)) (= generation (:entry/generation before))
                         (= :state/provisioning (:entry/state before))
                         (= (:controller/id c) (get-in before [:entry/claim :claim/controller-id]))
                         (= after (assoc before :entry/state :state/released :entry/claim nil :entry/environment nil)))]

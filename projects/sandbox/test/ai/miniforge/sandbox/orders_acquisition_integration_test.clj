@@ -81,7 +81,15 @@
                            :credentials credentials :current! (constantly fx/context)
                            :runtime (dissoc (checks/controller target (str root "/leases") (atom [])) :provider))]))
 
-(defn- ^{:stratum 0} script [cluster scenario calls enabled]
+(defn- ^{:stratum 0} transport [endpoint]
+  (json/generate-string
+   {:apiVersion "v1" :kind "Config" :current-context "test"
+    :contexts [{:name "test" :context {:cluster "one" :user "operator"}}]
+    :users [{:name "operator" :user {:token "fixture"}}]
+    :clusters [{:name "one" :cluster {:server endpoint :proxy-url (str endpoint "/proxy")
+                                      :certificate-authority-data (if (= "https://first.invalid" endpoint) "QQ==" "Qg==")}}]}))
+
+(defn- ^{:stratum 0} script [cluster scenario calls enabled render]
   (let [endpoint (atom "https://first.invalid")
         probes (atom 0)
         ok #(hash-map :kubectl/exit 0 :kubectl/out % :kubectl/err "")]
@@ -91,7 +99,7 @@
                              (and (= :retarget scenario) (= 2 @probes) (not= "-o" (second args))))
             uid (if replacement? (random-uuid) cluster)]
         (case [cmd resource]
-          ["config" "view"] (ok @endpoint)
+          ["config" "view"] (ok (if (some #{"--flatten"} args) (render @endpoint) @endpoint))
           ["get" "--raw"] (do (swap! calls conj [:probe server])
                               (when (= 2 (swap! probes inc))
                                 (case scenario
@@ -106,44 +114,14 @@
                                   (reset! endpoint "https://second.invalid"))
                                 (ok (json/generate-string {:metadata meta :items [{:metadata meta}]})))
           ["create" "-f"] (do (swap! calls conj [:create server])
+                              (when (= :pin scenario)
+                                (let [file (java.io.File. ^String (:kubernetes/kubeconfig settings))]
+                                  (swap! calls conj [:transport (when (and (not= "/private/config" (str file)) (.isFile file)) (slurp file)) file])))
                               (when (= :lost scenario) (reset! endpoint "https://second.invalid"))
                               {:kubectl/exit 1 :kubectl/err (if (= :lost scenario) "lost" "(Forbidden)") :kubectl/out ""})
           {:kubectl/exit 1 :kubectl/err "unexpected" :kubectl/out ""})))))
 
 ;------------------------------------------------------------------------------ Layer 1
-
-(deftest ^{:stratum 1} test-recovery-without-a-namespace-uid
-  (let [cluster (random-uuid)
-        run (script cluster :wrong (atom []) (atom true))
-        runtime (kube/guard-acquisition (kube/create-provider (:settings (review)) run) cluster (constantly true))
-        seen (provider/observe runtime {:target/namespace "orders" :target/generation 1 :target/uid nil})]
-    (is (= :anomalies.agent-environment-kubernetes/cluster-mismatch (anomaly/subtype seen)))))
-
-(defn- ^{:stratum 1} guarded! [review scenario config id _]
-  (let [cluster (random-uuid)
-        [cfg basis launch] (settings (assoc config :cluster cluster) id review)
-        calls (atom [])
-        enabled (atom true)
-        run (script cluster scenario calls enabled)
-        build kube/create-provider]
-    (is (map? (handoff/under-fence! (:fence cfg) #(approval/confirm! cfg basis true))))
-    (with-redefs [kube/create-provider #(build % run)]
-      (let [result (launch/acquire! (assoc launch :authorized? (fn [_] @enabled)) id)]
-        (case scenario
-          (:withdraw :retarget) (do (is (= :failed result))
-                                    (is (= "failed" (:state ((:snapshot! cfg) id)))))
-          :wrong (is (= :blocked result))
-          (is (= :unconfirmed result)))))
-    (let [creates (filter #(= :create (first %)) @calls)
-          probes (filter #(= :probe (first %)) @calls)]
-      (is (= (if (= :wrong scenario) 0 2) (count probes)))
-      (is (= (not= scenario :withdraw) @enabled))
-      (if (#{:pin :lost} scenario)
-        (do (is (= [[:create "https://first.invalid"]] creates))
-            (if (= :pin scenario)
-              (is (= [:identity (second (first creates))] (last (butlast @calls))))
-              (is (= [:identity "https://second.invalid"] (last @calls)))))
-        (is (empty? creates))))))
 
 (defn- ^{:stratum 1} exercise! [review scenario config id events]
   (let [[cfg basis launch] (settings config id review)
@@ -212,6 +190,54 @@
       (is (= (if change? "admitted" "seeding") (:state ((:snapshot! cfg) id))))
       (is (= (if change? 1 4) (count (events))))
       (is (= 1 (.availablePermits (get-in launch [:ports :gate])))))))
+
+(deftest ^{:stratum 1} test-guard-requires-self-contained-transport
+  (let [config (json/parse-string (transport "https://first.invalid") true)
+        guard (fn [value]
+                (let [run (fn [_ _ _] {:kubectl/exit 0 :kubectl/out (json/generate-string value) :kubectl/err ""})]
+                  (kube/guard-acquisition (kube/create-provider (:settings (review)) run) (random-uuid) (constantly true))))]
+    (is (some? (guard config)))
+    (doseq [bad [(assoc-in config [:clusters 0 :cluster :insecure-skip-tls-verify] true)
+                 (update-in config [:clusters 0 :cluster] dissoc :certificate-authority-data)
+                 (assoc-in config [:users 0 :user :tokenFile] "other")
+                 (assoc-in config [:users 0 :user :exec] {})]]
+      (is (nil? (guard bad))))))
+
+(deftest ^{:stratum 1} test-recovery-without-a-namespace-uid
+  (let [cluster (random-uuid)
+        run (script cluster :wrong (atom []) (atom true) transport)
+        runtime (kube/guard-acquisition (kube/create-provider (:settings (review)) run) cluster (constantly true))
+        seen (provider/observe runtime {:target/namespace "orders" :target/generation 1 :target/uid nil})]
+    (is (= :anomalies.agent-environment-kubernetes/cluster-mismatch (anomaly/subtype seen)))))
+
+(defn- ^{:stratum 1} guarded! [review scenario config id _]
+  (let [cluster (random-uuid)
+        [cfg basis launch] (settings (assoc config :cluster cluster) id review)
+        calls (atom [])
+        enabled (atom true)
+        run (script cluster scenario calls enabled transport)
+        build kube/create-provider]
+    (is (map? (handoff/under-fence! (:fence cfg) #(approval/confirm! cfg basis true))))
+    (with-redefs [kube/create-provider #(build % run)]
+      (let [result (launch/acquire! (assoc launch :authorized? (fn [_] @enabled)) id)]
+        (case scenario
+          (:withdraw :retarget) (do (is (= :failed result))
+                                    (is (= "failed" (:state ((:snapshot! cfg) id)))))
+          :wrong (is (= :blocked result))
+          (is (= :unconfirmed result)))))
+    (let [creates (filter #(= :create (first %)) @calls)
+          probes (filter #(= :probe (first %)) @calls)]
+      (is (= (if (= :wrong scenario) 0 2) (count probes)))
+      (is (= (not= scenario :withdraw) @enabled))
+      (if (#{:pin :lost} scenario)
+        (do (is (= [[:create "https://first.invalid"]] creates))
+            (if (= :pin scenario)
+              (let [[_ body file] (last @calls)]
+                (is (= (json/parse-string (transport "https://first.invalid")) (some-> body json/parse-string)))
+                (is (and file (not (.exists file))))
+                (is (= [:identity (second (first creates))] (last (take-while #(not= :create (first %)) @calls)))))
+              (is (= [:identity "https://second.invalid"] (last @calls)))))
+        (is (empty? creates))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

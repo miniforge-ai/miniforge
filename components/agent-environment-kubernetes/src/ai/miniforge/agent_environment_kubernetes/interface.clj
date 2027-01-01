@@ -24,6 +24,7 @@
   (:require
    [ai.miniforge.agent-environment-kubernetes.access :as access]
    [ai.miniforge.agent-environment-kubernetes.boundary.kubectl :as kubectl]
+   [ai.miniforge.agent-environment-kubernetes.boundary.transport :as transport]
    [ai.miniforge.agent-environment-kubernetes.cluster :as cluster]
    [ai.miniforge.agent-environment-kubernetes.egress :as egress]
    [ai.miniforge.agent-environment-kubernetes.handle :as handle]
@@ -85,7 +86,7 @@
   (when (and (instance? ai.miniforge.agent_environment_kubernetes.provider.KubernetesProvider runtime)
              (not (contains? runtime ::provider/acquisition))
              (uuid? cluster) (fn? allowed?))
-    (assoc runtime ::provider/acquisition {:cluster (str cluster) :allowed? allowed?})))
+    (some-> (transport/freeze runtime) (assoc ::provider/acquisition {:cluster (str cluster) :allowed? allowed?}))))
 
 (defn ^{:stratum 0} expected-profile
   "Return the namespace profile hash this trusted provider would write at

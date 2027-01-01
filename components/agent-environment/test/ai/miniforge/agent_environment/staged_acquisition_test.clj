@@ -67,7 +67,7 @@
     record))
 
 (deftest ^{:stratum 0} test-require-a-confirmed-release-for-a-refused-submission
-  (doseq [ack? [true false]]
+  (doseq [reply [:ok :missing :failed]]
     (let [fake (env/fake-provider)
           provider (reify
                      protocol/EnvironmentProvider
@@ -84,11 +84,19 @@
                      (start-provision! [_ _ _] (doto (delay protocol/not-submitted) force)))
           {:keys [c a] :as w} (fx/world provider :isolation/shared-kernel)
           settle! controller/settle-provision!
-          release! (fn [& args] (let [result (apply settle! args)] (when ack? result)))
+          down :anomalies.agent-environment/ledger-unavailable
+          release! (fn [& args]
+                     (case reply
+                       :ok (apply settle! args)
+                       :missing (do (apply settle! args) nil)
+                       :failed (anomaly/sub-anomaly :unavailable down "Ledger unavailable" {})))
           refusal (with-redefs [controller/settle-provision! release!]
                     (env/start-initial-acquisition! c a (fx/provision-grant w a) (fx/request w a)))]
       (is (anomaly/anomaly? refusal))
-      (is (= ack? (true? (get-in refusal [:anomaly/data :environment/not-submitted?]))))
+      (when (= reply :failed)
+        (is (= down (anomaly/subtype refusal)))
+        (is (= down (:receipt/reason (last @(:receipts w))))))
+      (is (= (= reply :ok) (true? (get-in refusal [:anomaly/data :environment/not-submitted?]))))
       (is (nil? (get-in refusal [:anomaly/data :environment/pre-reservation?])))
       (is (= 1 (count (fx/outcomes w :environment/acquire)))))))
 
