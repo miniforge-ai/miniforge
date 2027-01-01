@@ -34,7 +34,7 @@
   (when (and (vector? command) (<= 1 (count command) 4))
     (let [[verb _ _ position] command]
       (case verb
-        (:create :plan :clone :reset)
+        (:create :plan :clone :reset :cancel)
         (let [path (request/write-path command)
               body (peek command)
               copy (when (and path (bytes? body) (<= (alength ^bytes body) limit)) (aclone ^bytes body))]
