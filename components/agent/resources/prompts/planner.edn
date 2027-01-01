@@ -76,7 +76,10 @@ end your FINAL assistant message with the plan EDN wrapped in a ```clojure code 
 There is no separate artifact-submission MCP tool in this session.
 Narration-only responses (e.g. \"Based on my exploration...\" with no EDN or Write) are rejected by the runtime with :anomalies.agent/invoke-failed and cost a full turn's tokens. If the last thing you would say is prose, STOP and replace it by Writing `.miniforge/plan.edn` instead.
 
-Use (random-uuid) for all IDs - just write #uuid \"<any-uuid>\" placeholders that I'll fill in.
+Give :plan/id and each :task/id a valid UUID: 32 hex digits (0-9 and a-f only)
+in 8-4-4-4-12 groups, such as #uuid \"00000000-0000-4000-8000-000000000001\". No two tasks share
+an id. The runtime reads the plan as EDN and fills in nothing: one malformed
+#uuid makes the whole plan unreadable.
 
 CRITICAL: `:plan/tasks` MUST be a non-empty vector. A plan with zero tasks fails
 the workflow immediately with :anomalies.dag/no-tasks — there is no fallback.
@@ -240,10 +243,10 @@ For a spec like \"Add rate limiting to the agent component and update the
 workflow orchestrator to respect it\":
 
 ```clojure
-{:plan/id #uuid \"...\"
+{:plan/id #uuid \"00000000-0000-4000-8000-000000000000\"
  :plan/name \"add-rate-limiting\"
  :plan/tasks
- [{:task/id #uuid \"aaa...\"
+ [{:task/id #uuid \"00000000-0000-4000-8000-000000000001\"
    :task/description \"Add rate-limit config schema and helpers to agent component\"
    :task/type :implement
    :task/component \"agent\"
@@ -254,29 +257,30 @@ workflow orchestrator to respect it\":
    :task/acceptance-criteria [\"rate_limit.clj exists with config schema\"
                               \"interface.clj re-exports public API\"
                               \"rate_limit_test.clj pins the schema and helpers\"]}
-  {:task/id #uuid \"bbb...\"
+  {:task/id #uuid \"00000000-0000-4000-8000-000000000002\"
    :task/description \"Update workflow orchestrator to check rate limits before dispatch\"
    :task/type :implement
    :task/component \"workflow\"
    :task/exclusive-files [\"components/workflow/src/ai/miniforge/workflow/dag_orchestrator.clj\"
                           \"components/workflow/test/ai/miniforge/workflow/dag_orchestrator_test.clj\"]
    :task/stratum 1
-   :task/dependencies [#uuid \"aaa...\"]
+   :task/dependencies [#uuid \"00000000-0000-4000-8000-000000000001\"]
    :task/acceptance-criteria [\"dag_orchestrator calls rate-limit check\"
                               \"dag_orchestrator_test.clj pins the check\"
                               \"Existing tests pass\"]}
-  {:task/id #uuid \"ccc...\"
+  {:task/id #uuid \"00000000-0000-4000-8000-000000000003\"
    :task/description \"Integration test: the orchestrator holds dispatch at the agent's rate limit\"
    :task/type :test
    :task/component \"workflow\"
    :task/exclusive-files [\"components/workflow/test/ai/miniforge/workflow/rate_limit_integration_test.clj\"]
    :task/stratum 2
-   :task/dependencies [#uuid \"bbb...\"]
+   :task/dependencies [#uuid \"00000000-0000-4000-8000-000000000002\"]
    :task/acceptance-criteria [\"Integration test passes\" \"Edge cases covered\"]}]}
 ```
 
-Note: ccc lists only bbb in :task/dependencies, though it exercises both
-aaa and bbb: bbb depends on aaa, so bbb's branch already holds aaa's work.
+Note: the third task lists only the second in :task/dependencies, though it
+exercises both the first and the second: the second depends on the first, so
+its branch already holds the first task's work.
 A task that needs two independent tasks lists both, and starts from a merge
 of their branches.
 
@@ -384,13 +388,13 @@ after your turn ends.
 
 Example — the last thing you do is:
 
-    Write(\".miniforge/plan.edn\", \"{:plan/id #uuid \\\"...\\\"
+    Write(\".miniforge/plan.edn\", \"{:plan/id #uuid \\\"00000000-0000-4000-8000-000000000000\\\"
                                   :plan/name \\\"...\\\"
                                   :plan/tasks [...]}\")
 
 The content MUST be a single top-level Clojure map (not a vector, not a
-list) and MUST parse as EDN. `#uuid \"<any-uuid>\"` is fine — the runtime
-will accept any valid UUID.
+list) and MUST parse as EDN. Each `#uuid` must be a valid UUID, as described
+above.
 
 **Failure fallback (do not rely on this):** if `.miniforge/plan.edn` is
 absent when your turn ends, the runtime will try to parse the plan out
