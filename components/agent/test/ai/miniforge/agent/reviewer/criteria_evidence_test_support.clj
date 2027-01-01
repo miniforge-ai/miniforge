@@ -55,6 +55,10 @@
 
 (def ^{:stratum 0} keyword-call "(:x/run-checks ctx)")
 
+(def ^{:stratum 0} method-call "(core/stop job)")
+
+(def ^{:stratum 0} helper-call "(core/helper ctx)")
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} changed
@@ -63,6 +67,8 @@
                     "(defn- ^{:stratum 0} run-checks [ctx]\n  (check/all ctx))\n\n"
                     "(defn run! [ctx]\n  (run-checks\n    ctx\n    :strict))\n\n"
                     "(do #?@(:clj [(defn nested-fn [ctx] ctx)]))\n"
+                    "(extend-type String check/Runner (stop [s] s))\n"
+                    "(def registry (do (defn helper [x] (default-of old-fn x)) {}))\n"
                     "(comment (run-checks {} :strict) (defn old-fn [ctx] ctx))\n"
                     "(clojure.core/comment (defn old-fn [ctx] ctx))\n")
    test-path   "(ns ai.x.core-test)\n\n(deftest run-checks-test\n  (is (core/run! {})))\n;; (deftest ghost-test)\n"
@@ -73,4 +79,4 @@
    broken-path "(defn f ["})
 
 (def ^{:stratum 1} unchanged
-  {unchanged-path (str "(ns ai.y.main)\n\n(defn main [ctx]\n  " old-call "\n  " changed-var-call "\n  " nested-call "\n  " keyword-call ")\n")})
+  {unchanged-path (str "(ns ai.y.main)\n\n(defn main [ctx]\n  " old-call "\n  " changed-var-call "\n  " nested-call "\n  " keyword-call "\n  " method-call "\n  " helper-call ")\n")})

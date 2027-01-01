@@ -350,8 +350,7 @@
                     ;; gave, and such a review gets no enumeration retry.
                     gate-blocking (:blocking-issues gate-result)
                     workdir (or (:execution/worktree-path context) (:worktree-path context))
-                    warnings-only? (warnings-only-reading?
-                                    gate-blocking normalized initial-llm-decision initial-llm-issues)
+                    warnings-only? (warnings-only-reading? gate-blocking normalized initial-llm-decision initial-llm-issues)
 
                     ;; EVIDENCE GATE: the review of a spec's whole change
                     ;; cites evidence for each acceptance criterion. An
@@ -362,13 +361,8 @@
                     ;; one that rejects with only warnings and nits is a
                     ;; conditional approval. Gate blockers reject the change
                     ;; whatever its evidence.
-                    initial-evidence-findings
-                    (when (empty? gate-blocking)
-                      (evidence-gate/findings
-                       input artifact llm-review
-                       (llm-response/supported-decision
-                        warnings-only? initial-llm-decision initial-llm-issues)
-                       workdir))
+                    initial-supported-decision (llm-response/supported-decision warnings-only? initial-llm-decision initial-llm-issues)
+                    initial-evidence-findings (when (empty? gate-blocking) (evidence-gate/findings input artifact llm-review initial-supported-decision workdir))
 
                     ;; ENUMERATION VALIDATOR: a rejection without enumerated
                     ;; :blocking findings is malformed — the implementer
@@ -394,15 +388,12 @@
                                   budget-usd)))
 
                             initial-evidence-findings
-                            (do (log/info logger :reviewer
-                                          :reviewer/criteria-evidence-retry
-                                          {:data {:finding-count (count initial-evidence-findings)}})
+                            (do (log/info logger :reviewer :reviewer/criteria-evidence-retry {:data {:finding-count (count initial-evidence-findings)}})
                                 (usable-evidence-retry
                                  review-scope gate-blocking
                                  (recover-review-across-sessions
                                   context llm-client session-systems on-chunk
-                                  (reviewer-prompts/evidence-retry-prompt
-                                   user-prompt content initial-evidence-findings)
+                                  (reviewer-prompts/evidence-retry-prompt user-prompt content initial-evidence-findings)
                                   budget-usd))))
                     recovered-review (:parsed-content retry)
                     ;; The retry spent tokens whether or not its review is
@@ -451,12 +442,8 @@
                     ;; rejects with only warnings and nits is a conditional
                     ;; approval.
                     read-warnings-only? (standing-warnings-only? warnings-only? gate-blocking retry llm-decision llm-issues)
-                    llm-supported-decision (llm-response/supported-decision
-                                            read-warnings-only? llm-decision llm-issues)
-                    evidence-findings (when (empty? gate-blocking)
-                                        (evidence-gate/findings
-                                         input artifact (or recovered-review llm-review)
-                                         llm-supported-decision workdir))
+                    llm-supported-decision (llm-response/supported-decision read-warnings-only? llm-decision llm-issues)
+                    evidence-findings (when (empty? gate-blocking) (evidence-gate/findings input artifact (or recovered-review llm-review) llm-supported-decision workdir))
                     ;; The findings join the review's issues, which are the
                     ;; repair feedback the implementer is given.
                     review-issues (into (vec llm-issues) (evidence-gate/blocking-issues evidence-findings))

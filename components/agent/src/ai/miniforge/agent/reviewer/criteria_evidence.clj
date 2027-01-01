@@ -20,8 +20,8 @@
    the text of each file it cites: the change's copy of a file the change
    touched, else the repository's copy of one it left alone. A file the
    change left alone shows only a criterion met before the change, so it
-   may not cite a use of a var a changed file defines: a test in the change
-   shows that var's changed behavior."
+   may not cite a use of a var or method a changed file defines: a test in
+   the change shows its changed behavior."
   (:require [ai.miniforge.agent.reviewer.source-forms :as forms]
             [ai.miniforge.agent.reviewer.source-text :as text]
             [ai.miniforge.agent.scope-paths :as paths]
@@ -47,12 +47,15 @@
       (boolean (some #(text/within? spans (text/offsets starts %)) (forms/uses parsed (symbol cited)))))
     (boolean (some (fn [[from to]] (text/word-in? (subs content from to) cited)) spans))))
 
-(defn- ^{:stratum 0} definitions [form]
-  (cond
-    (forms/definition form)                                                             [(forms/definition form)]
-    (reader-conditional? form)                                                          (mapcat definitions (:form form))
-    (and (seq? form) (contains? #{'comment 'clojure.core/comment 'quote} (first form))) nil
-    (coll? form)                                                                        (mapcat definitions form)))
+(defn- ^{:stratum 0} definitions
+  ([form] (definitions any? form))
+  ([defines? form]
+   (let [found (when (some-> (forms/definition form) first name defines?) (forms/definition form))
+         inner (if (and (seq? form) (not= 'do (first form))) forms/definition-heads defines?)]
+     (cond
+       (reader-conditional? form)                                                          (mapcat #(definitions defines? %) (:form form))
+       (and (seq? form) (contains? #{'comment 'clojure.core/comment 'quote} (first form))) nil
+       (coll? form)                                                                        (concat (some-> found vector) (forms/defined-methods form) (mapcat #(definitions inner %) (cond->> form found (drop 2))))))))
 
 (defn- ^{:stratum 0} criterion-finding [n entries check]
   (let [problems (map check entries)]
@@ -100,7 +103,7 @@
    its first entry as `:entry`. CHANGED maps each path the change touched
    to its text, UNCHANGED each cited file it left alone to the repository's
    text, and an entry's `:file` must be a key of one; a `:behavior` entry in
-   an UNCHANGED file may not name a var a CHANGED file defines. A criterion is
+   an UNCHANGED file may not name a var or method a CHANGED file defines. A criterion is
    met when any one of its entries shows it, as when a review split into
    sessions cites it more than once.
 

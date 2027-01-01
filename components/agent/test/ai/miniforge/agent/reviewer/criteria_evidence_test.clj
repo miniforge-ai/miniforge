@@ -72,14 +72,12 @@
     (is (= :evidence/file-not-found (problem {:met? true :kind :file :file change/unchanged-path})))))
 
 (deftest ^{:stratum 1} unchanged-file-test
-  (testing "a live use in a file the change left alone shows a criterion met before the change: of a var a changed file defines only in rich comment blocks, bare or qualified, or of a keyword"
+  (testing "a live use in a file the change left alone shows a criterion met before the change: of a var a changed file defines only in rich comment blocks, bare or qualified, or that a changed file only passes to a call whose head starts with def, or of a keyword"
     (is (nil? (problem (caller change/old-call change/old-fn :file change/unchanged-path) change/unchanged)))
     (is (nil? (problem (caller change/keyword-call ":x/run-checks" :file change/unchanged-path) change/unchanged))))
-  (testing "but not a use of a var a changed file defines, at top level or in a reader conditional inside a do, whose changed behavior a test in the change shows"
-    (is (= :evidence/changed-definition
-           (problem (caller change/changed-var-call change/new-fn :file change/unchanged-path) change/unchanged)))
-    (is (= :evidence/changed-definition
-           (problem (caller change/nested-call "nested-fn" :file change/unchanged-path) change/unchanged))))
+  (testing "but not a use of a var or method a changed file defines, at top level, in a reader conditional inside a do, in a definition's initializer or in an extend-type, whose changed behavior a test in the change shows"
+    (doseq [[call cited] [[change/changed-var-call change/new-fn] [change/nested-call "nested-fn"] [change/helper-call "helper"] [change/method-call "stop"]]]
+      (is (= :evidence/changed-definition (problem (caller call cited :file change/unchanged-path) change/unchanged)) cited)))
   (testing "nor a :file citation of a file the change left alone or deleted: it names a file the change added or edited"
     (is (= :evidence/not-edited (problem {:met? true :kind :file :file change/unchanged-path} change/unchanged)))
     (is (= :evidence/not-edited (problem {:met? true :kind :file :file change/deleted-path})))))

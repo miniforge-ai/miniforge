@@ -56,6 +56,11 @@
    method's name."
   #{"reify" "defrecord" "deftype" "defprotocol" "definterface" "extend-type" "extend-protocol" "proxy"})
 
+(def ^{:stratum 0} definition-heads
+  "The core heads whose form defines the name after the head. Inside another
+   form, a call whose head starts with def, as `(default-opts x)`, defines nothing."
+  #{"def" "defn" "defn-" "defmacro" "defonce" "defmulti" "defmethod" "defprotocol" "defrecord" "deftype" "definterface"})
+
 (defn- ^{:stratum 0} located [{:keys [obj loc]}]
   (cond
     (symbol? obj)  (with-meta obj loc)
@@ -131,6 +136,11 @@
   "True when PATH names Clojure source or data, by its extension."
   [path]
   (contains? clojure-extensions (last (str/split (str path) #"\."))))
+
+(defn ^{:stratum 1} defined-methods
+  "`[head method]` symbols for each method FORM names when it defines, reifies, proxies or extends a type or protocol."
+  [form]
+  (when (core-form? type-heads form) (for [part (rest form) :when (scope/method-spec? part)] [(first form) (first part)])))
 
 (defn- ^{:stratum 1} top-level [form]
   (if (reader-conditional? form) (mapcat top-level (branches form)) [form]))
