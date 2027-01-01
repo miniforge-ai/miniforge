@@ -16,7 +16,7 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.sandbox-client.accepted
-  "Keep local create receipts independent of the replay transport."
+  "Keep local create and action receipts independent of the replay transport."
   (:require
    [ai.miniforge.resource-cleanup.interface :as cleanup]
    [ai.miniforge.sandbox-client.local-path :as local-path]
@@ -29,10 +29,23 @@
         pending {:outcome :uncertain :operation-id id}]
     (try
       (let [record (store/binding-for settings id)]
-        (if (store/persist! record) result pending))
+        (if (and record (store/missing? (:file (:result record))) (store/persist! record)) result pending))
       (catch Exception error
         (when-let [fatal (cleanup/fatal-cause error)] (cleanup/propagate! fatal))
         pending))))
+
+(defn ^{:stratum 0} record-result! [{:keys [owner pins] :as local} receipt]
+  (try
+    (let [id (:operation receipt)
+          body (store/encode pins id receipt)
+          create (when body (store/binding-for (assoc local :enrollment owner) id))
+          result (:result create)]
+      (when (and result (store/missing? (:file create))
+                 (store/persist! (assoc result :bytes (.getBytes (str (:prefix result) body) "UTF-8"))))
+        true))
+    (catch Exception error
+      (when-let [fatal (cleanup/fatal-cause error)] (cleanup/propagate! fatal))
+      nil)))
 
 ;------------------------------------------------------------------------------ Layer 1
 

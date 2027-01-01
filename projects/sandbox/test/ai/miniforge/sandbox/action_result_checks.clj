@@ -17,6 +17,8 @@
 ;; limitations under the License.
 (ns ai.miniforge.sandbox.action-result-checks
   (:require
+   [ai.miniforge.sandbox-client.interface.installation :as installation]
+   [ai.miniforge.sandbox-client.interface.socket :as socket]
    [ai.miniforge.sandbox-client.interface.operations :as client]
    [ai.miniforge.sandbox-http.data-actions :as data]
    [ai.miniforge.sandbox-lifecycle.interface.action-record :as action]
@@ -43,6 +45,25 @@
     (when (= ["nextCursor"] path)
       (is (= {:outcome :uncertain :operation-id op} result)))
     (is (contains? #{:resync :uncertain} (:outcome result)))))
+
+(defn- ^{:stratum 0} installed! [{:keys [enrollment path send! pins] :as settings} receipt op]
+  (let [credential (.toRealPath path (make-array java.nio.file.LinkOption 0))
+        local (assoc settings :path credential :owner enrollment)
+        status! #(installation/invoke! local [:status op])
+        publish! #(installation/record-result! local %)]
+    (with-redefs [socket/exchange! (fn [_ _ _ req] (send! req))]
+      (is (= :uncertain (:outcome (status!))))
+      (doseq [bad [(assoc receipt :status :failed) (assoc receipt :verifier nil)
+                   (assoc receipt :action :sandbox/create) (assoc receipt :source "../x")
+                   (assoc receipt :digest "bad") (assoc receipt :mapping-revision 0)
+                   (assoc-in receipt [:pins :tenant] (str (random-uuid))) (assoc receipt :extra "x")]]
+        (is (nil? (publish! bad))))
+      (is (true? (publish! receipt)))
+      (is (true? (publish! receipt)))
+      (is (nil? (publish! (assoc receipt :evidence (random-uuid)))))
+      (is (= :verified (:outcome (status!))))
+      (let [changed (assoc local :pins (assoc pins :target "wrong"))]
+        (is (not= :verified (:outcome (installation/invoke! changed [:status op]))))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -73,6 +94,7 @@
       (is (nil? (lookup! (:pins settings) op)))
       (is (= pos (action/complete! ports journal row op step))))
     (is (= receipt (lookup! (:pins settings) op)))
+    (installed! settings (lookup! (:pins settings) op) op)
     (is (nil? (lookup! (:pins settings) (random-uuid))))
     (is (nil? (action/receipt! (assoc ports :read! (constantly :deny)) journal op)))
     (is (nil? (action/receipt! (assoc-in ports [:actor :session] (random-uuid)) journal op)))
