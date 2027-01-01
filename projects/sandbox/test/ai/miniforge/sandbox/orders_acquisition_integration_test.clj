@@ -22,6 +22,7 @@
    [ai.miniforge.agent-environment-kubernetes.interface :as kube]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.ledger-store.interface.protocol :as store]
+   [ai.miniforge.resource-cleanup.interface :as cleanup]
    [ai.miniforge.sandbox-admission.interface :as admission]
    [ai.miniforge.sandbox-data.interface :as data]
    [ai.miniforge.sandbox-http.acquisition :as acquisition]
@@ -38,7 +39,7 @@
    [clojure.test :refer [deftest is]])
   (:import
    (java.nio.file Files)
-   (java.nio.file.attribute FileAttribute)
+   (java.nio.file.attribute FileAttribute PosixFilePermissions)
    (java.util.concurrent Semaphore)))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -89,11 +90,16 @@
     :clusters [{:name "one" :cluster {:server endpoint :proxy-url (str endpoint "/proxy")
                                       :certificate-authority-data (if (= "https://first.invalid" endpoint) "QQ==" "Qg==")}}]}))
 
+(defn- ^{:stratum 0} staging! [f]
+  (let [path (Files/createTempDirectory "staging-" (make-array FileAttribute 0))]
+    (cleanup/finish! #(f (.toPath (.getCanonicalFile (.toFile path)))) #(Files/delete path))))
+
 (defn- ^{:stratum 0} script [cluster scenario calls enabled render]
   (let [endpoint (atom "https://first.invalid")
         probes (atom 0)
         ok #(hash-map :kubectl/exit 0 :kubectl/out % :kubectl/err "")]
     (fn [settings [cmd resource & args] _]
+      (is (true? (:kubernetes/disable-kuberc? settings)))
       (let [server (:kubernetes/server settings)
             replacement? (or (= :wrong scenario) (and (= :lost scenario) (= "https://second.invalid" server))
                              (and (= :retarget scenario) (= 2 @probes) (not= "-o" (second args))))
@@ -152,7 +158,7 @@
         fresh! (fn [_] (assoc fx/context :checker (fn [& args] (apply (:checker fx/context) args))))
         guarded (assoc launch :current! fresh! :authorized? (fn [_] @checked) :review! (fn [_] @review-now))]
     (with-redefs [kube/create-provider build
-                  kube/guard-acquisition (fn [provider _ _] provider)]
+                  kube/guard-acquisition (fn [provider _ _ _] provider)]
       (is (= :blocked (run! launch)))
       (is (map? (handoff/under-fence! fence #(approval/confirm! cfg basis true))))
       (doseq [bad [(dissoc launch :cluster) (assoc launch :cluster (random-uuid))
@@ -192,23 +198,35 @@
       (is (= 1 (.availablePermits (get-in launch [:ports :gate])))))))
 
 (deftest ^{:stratum 1} test-guard-requires-self-contained-transport
-  (let [config (json/parse-string (transport "https://first.invalid") true)
-        guard (fn [value]
-                (let [run (fn [_ _ _] {:kubectl/exit 0 :kubectl/out (json/generate-string value) :kubectl/err ""})]
-                  (kube/guard-acquisition (kube/create-provider (:settings (review)) run) (random-uuid) (constantly true))))]
-    (is (some? (guard config)))
-    (doseq [bad [(assoc-in config [:clusters 0 :cluster :insecure-skip-tls-verify] true)
-                 (update-in config [:clusters 0 :cluster] dissoc :certificate-authority-data)
-                 (assoc-in config [:users 0 :user :tokenFile] "other")
-                 (assoc-in config [:users 0 :user :exec] {})]]
-      (is (nil? (guard bad))))))
+  (staging!
+   (fn [directory]
+     (let [config (json/parse-string (transport "https://first.invalid") true)
+           guard (fn [value directory]
+                   (let [run (fn [_ _ _] {:kubectl/exit 0 :kubectl/out (json/generate-string value) :kubectl/err ""})]
+                     (kube/guard-acquisition (kube/create-provider (:settings (review)) run) (random-uuid) (constantly true) directory)))]
+       (is (some? (guard config directory)))
+       (is (nil? (guard config (.resolve directory "missing"))))
+       (doseq [user [{:username "operator"} {:client-certificate-data "QQ==" :client-key-data "Qg=="}]]
+         (is (some? (guard (assoc-in config [:users 0 :user] user) directory))))
+       (doseq [bad [(assoc-in config [:clusters 0 :cluster :insecure-skip-tls-verify] true)
+                    (update-in config [:clusters 0 :cluster] dissoc :certificate-authority-data)
+                    (assoc-in config [:users 0 :user] {})
+                    (assoc-in config [:users 0 :user :token] "  ")
+                    (assoc-in config [:users 0 :user :client-certificate-data] "QQ==")
+                    (assoc-in config [:users 0 :user :tokenFile] "other")
+                    (assoc-in config [:users 0 :user :exec] {})]]
+         (is (nil? (guard bad directory))))
+       (Files/setPosixFilePermissions directory (PosixFilePermissions/fromString "rwxrwx---"))
+       (is (nil? (guard config directory)))))))
 
 (deftest ^{:stratum 1} test-recovery-without-a-namespace-uid
-  (let [cluster (random-uuid)
-        run (script cluster :wrong (atom []) (atom true) transport)
-        runtime (kube/guard-acquisition (kube/create-provider (:settings (review)) run) cluster (constantly true))
-        seen (provider/observe runtime {:target/namespace "orders" :target/generation 1 :target/uid nil})]
-    (is (= :anomalies.agent-environment-kubernetes/cluster-mismatch (anomaly/subtype seen)))))
+  (staging!
+   (fn [directory]
+     (let [cluster (random-uuid)
+           run (script cluster :wrong (atom []) (atom true) transport)
+           runtime (kube/guard-acquisition (kube/create-provider (:settings (review)) run) cluster (constantly true) directory)
+           seen (provider/observe runtime {:target/namespace "orders" :target/generation 1 :target/uid nil})]
+       (is (= :anomalies.agent-environment-kubernetes/cluster-mismatch (anomaly/subtype seen)))))))
 
 (defn- ^{:stratum 1} guarded! [review scenario config id _]
   (let [cluster (random-uuid)

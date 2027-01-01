@@ -71,7 +71,10 @@ worker. Supply the registered session resolver, a protected installation
 and a pinned lease store. Use a protected temporary directory and
 a dedicated context with HTTPS, explicit CA data and static credentials.
 Guarded acquisition rejects file tokens, plugins and disabled TLS checks.
-Verify the cluster UUID independently.
+Verify the cluster UUID independently. Install a static identity and
+a private POSIX credentials directory with protected ancestry.
+Each guarded call ignores kuberc preferences and removes its temporary
+copy of the approved configuration when the call ends.
 Provide the original acting context and a trusted review lookup.
 The lookup must verify the input and provider settings against the
 approved installation each time. Reconcile a prior effect before

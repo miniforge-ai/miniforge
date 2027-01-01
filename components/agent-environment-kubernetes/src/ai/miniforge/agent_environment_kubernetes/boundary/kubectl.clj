@@ -75,9 +75,11 @@
 
 (defn- ^{:stratum 0} started
   "The started kubectl process, or the unavailable anomaly when it cannot start."
-  [command args]
+  [command args guarded?]
   (try+
-    (.start (ProcessBuilder. ^java.util.List command))
+    (let [builder (ProcessBuilder. ^java.util.List command)]
+      (when guarded? (.put (.environment builder) "KUBERC" "off"))
+      (.start builder))
     (catch IOException e
       (anomaly/sub-anomaly :unavailable :anomalies.agent-environment-kubernetes/kubectl-unavailable
                            (msg/t :anomalies.agent-environment-kubernetes/kubectl-unavailable)
@@ -104,7 +106,7 @@
   (let [deadline-ms (call-deadline-ms settings)
         expires (when-let [end (:kubernetes/deadline-nanos settings)]
                   (min end (deadline-in deadline-ms)))
-        proc (when (pos? deadline-ms) (started (argv settings args) args))
+        proc (when (pos? deadline-ms) (started (argv settings args) args (:kubernetes/disable-kuberc? settings)))
         limits {:deadline-ms deadline-ms :deadline-nanos expires
                 :max-bytes (:kubernetes/max-output-bytes settings)
                 :grace-ms (:kubernetes/stop-grace-ms settings)}]

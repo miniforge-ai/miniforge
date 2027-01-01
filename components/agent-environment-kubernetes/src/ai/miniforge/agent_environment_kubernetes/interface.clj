@@ -81,12 +81,12 @@
 (defn ^{:stratum 0} guard-acquisition
   "Bind a Kubernetes provider to an approved kube-system UID and a
    final permission check for one acquisition. Use a protected installation
-   and keep the authority lock through the call to start-provision!."
-  [runtime cluster allowed?]
+   directory (absolute Path) and keep the authority lock through the call to start-provision!."
+  [runtime cluster allowed? directory]
   (when (and (instance? ai.miniforge.agent_environment_kubernetes.provider.KubernetesProvider runtime)
              (not (contains? runtime ::provider/acquisition))
              (uuid? cluster) (fn? allowed?))
-    (some-> (transport/freeze runtime) (assoc ::provider/acquisition {:cluster (str cluster) :allowed? allowed?}))))
+    (some-> (transport/freeze runtime directory) (assoc ::provider/acquisition {:cluster (str cluster) :allowed? allowed?}))))
 
 (defn ^{:stratum 0} expected-profile
   "Return the namespace profile hash this trusted provider would write at
