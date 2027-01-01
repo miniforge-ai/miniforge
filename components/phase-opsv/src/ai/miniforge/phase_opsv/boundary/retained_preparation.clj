@@ -19,8 +19,6 @@
 
 (def ^{:stratum 0} ^:private valid-content? (m/validator schema/Content))
 
-(def ^{:stratum 0} ^:private valid-assembly? (m/validator schema/Assembly))
-
 (defn- ^{:stratum 0} refused [category]
   (anomaly/anomaly category (msg/ts :verification/retained-preparation-required) {}))
 
@@ -38,7 +36,7 @@
     (cond
       (= :fatal (:anomaly/type value)) (refused :fatal)
       (or (nil? value) (anomaly/anomaly? value)) (refused :unavailable)
-      (and (valid-assembly? assembly) (retained/acknowledged? ctx assembly id)
+      (and (retained/acknowledged? ctx assembly id)
            (valid-content? (:artifact/content value)) (retained/valid? ctx request id value))
       (get-in value [:artifact/content :comparison/preparation])
       :else (refused :conflict))))
