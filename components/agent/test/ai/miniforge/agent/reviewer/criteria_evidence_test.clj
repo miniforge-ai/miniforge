@@ -72,10 +72,10 @@
     (is (= :evidence/file-not-found (problem {:met? true :kind :file :file change/unchanged-path})))))
 
 (deftest ^{:stratum 1} unchanged-file-test
-  (testing "a live use in a file the change left alone shows a criterion met before the change: of a var a changed file defines only in a rich comment block, or of a keyword"
+  (testing "a live use in a file the change left alone shows a criterion met before the change: of a var a changed file defines only in rich comment blocks, bare or qualified, or of a keyword"
     (is (nil? (problem (caller change/old-call change/old-fn :file change/unchanged-path) change/unchanged)))
     (is (nil? (problem (caller change/keyword-call ":x/run-checks" :file change/unchanged-path) change/unchanged))))
-  (testing "but not a use of a var a changed file defines, at top level or in a do, whose changed behavior a test in the change shows"
+  (testing "but not a use of a var a changed file defines, at top level or in a reader conditional inside a do, whose changed behavior a test in the change shows"
     (is (= :evidence/changed-definition
            (problem (caller change/changed-var-call change/new-fn :file change/unchanged-path) change/unchanged)))
     (is (= :evidence/changed-definition

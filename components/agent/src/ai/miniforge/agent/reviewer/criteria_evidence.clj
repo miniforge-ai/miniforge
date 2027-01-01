@@ -48,9 +48,11 @@
     (boolean (some (fn [[from to]] (text/word-in? (subs content from to) cited)) spans))))
 
 (defn- ^{:stratum 0} definitions [form]
-  (if-let [found (forms/definition form)]
-    [found]
-    (when (and (seq? form) (not (contains? #{'comment 'quote} (first form)))) (mapcat definitions (rest form)))))
+  (cond
+    (forms/definition form)                                                             [(forms/definition form)]
+    (reader-conditional? form)                                                          (mapcat definitions (:form form))
+    (and (seq? form) (contains? #{'comment 'clojure.core/comment 'quote} (first form))) nil
+    (coll? form)                                                                        (mapcat definitions form)))
 
 (defn- ^{:stratum 0} criterion-finding [n entries check]
   (let [problems (map check entries)]

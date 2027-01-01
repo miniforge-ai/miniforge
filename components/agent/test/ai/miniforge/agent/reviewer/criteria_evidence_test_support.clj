@@ -57,8 +57,9 @@
                     ";; (run-checks ctx :loose)\n"
                     "(defn- ^{:stratum 0} run-checks [ctx]\n  (check/all ctx))\n\n"
                     "(defn run! [ctx]\n  (run-checks\n    ctx\n    :strict))\n\n"
-                    "(do (defn nested-fn [ctx] ctx))\n"
-                    "(comment (run-checks {} :strict) (defn old-fn [ctx] ctx))\n")
+                    "(do #?@(:clj [(defn nested-fn [ctx] ctx)]))\n"
+                    "(comment (run-checks {} :strict) (defn old-fn [ctx] ctx))\n"
+                    "(clojure.core/comment (defn old-fn [ctx] ctx))\n")
    test-path   "(ns ai.x.core-test)\n\n(deftest run-checks-test\n  (is (core/run! {})))\n;; (deftest ghost-test)\n"
    doc-path    "# X\n"
    script-path "def run_checks(ctx):\n    return check_all(ctx)\n"
