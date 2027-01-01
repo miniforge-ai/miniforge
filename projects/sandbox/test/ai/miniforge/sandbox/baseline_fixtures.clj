@@ -49,7 +49,7 @@
         pod (str (random-uuid))
         state {:permission (atom true) :calls (atom []) :refuse-reply? (atom false) :acknowledge? (atom false)}
         driver (partial app/application! (:verifier pin) state (atom nil))
-        provider (env/fake-provider {:fake/workload-uid pod :fake/exec-fn driver})
+        provider (env/fake-provider {:fake/workload-uid pod :fake/exec-fn driver :fake/clock (:clock ports)})
         runtime (assoc (checks/controller target (str (:directory ports) "/leases") (atom [])) :provider provider)
         live (app/provision! config runtime basis input)
         bound (admission/delivery-binding! ports live)

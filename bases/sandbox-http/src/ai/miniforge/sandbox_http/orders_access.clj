@@ -19,7 +19,8 @@
   "API surface class 1. Confirm current delivery authority under the local service fence."
   (:require
    [ai.miniforge.agent-environment.interface :as env]
-   [ai.miniforge.sandbox-admission.interface :as admission])
+   [ai.miniforge.sandbox-admission.interface :as admission]
+   [ai.miniforge.sandbox-lifecycle.interface.cancellation :as cancel])
   (:import (java.time Instant)
            (java.util.concurrent.locks ReentrantLock)))
 
@@ -28,6 +29,9 @@
 (defn ^{:stratum 0} held? [fence]
   (and (instance? ReentrantLock fence) (.isHeldByCurrentThread ^ReentrantLock fence)
        (not (.isInterrupted (Thread/currentThread)))))
+
+(defn ^{:stratum 0} running? [service ticket]
+  (= :clear (cancel/state! service (:operation ticket))))
 
 (defn- ^{:stratum 0} candidate! [{:keys [target tenant live!]} ticket]
   (let [{:keys [operation]} ticket]
@@ -38,12 +42,12 @@
 
 (defn ^{:stratum 1} permitted? [{:keys [ports fence allowed?] :as service} {:keys [binding pod timeout-ms]} action]
   (let [ticket (:ticket binding)
-        live (when (held? fence) (candidate! service ticket))]
+        live (when (and (held? fence) (running? service ticket)) (candidate! service ticket))]
     (when (and live (held? fence) (= (:operation ticket) (:operation-id live))
                (= binding (admission/delivery-binding! ports live)) (held? fence)
                (true? (allowed? action binding pod)) (held? fence)
                (.isBefore (.plusMillis ^Instant ((:clock ports)) timeout-ms) ^Instant (:expires-at live))
-               (held? fence))
+               (held? fence) (running? service ticket))
       live)))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -52,5 +56,5 @@
   (when-let [live (permitted? service spec action)]
     (let [{:keys [lease grant-id]} binding
           observed (env/initial-acquisition controller acting grant-id (:environment live))]
-      (when (and (held? (:fence service)) (= lease (:environment/lease observed)) (= pod (:environment/workload-uid observed)))
+      (when (and (running? service (:ticket binding)) (= lease (:environment/lease observed)) (= pod (:environment/workload-uid observed)))
         live))))

@@ -17,6 +17,7 @@
 ;; limitations under the License.
 (ns ai.miniforge.sandbox.baseline-integration-test
   (:require
+   [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.execution-grant.interface :as grant]
    [ai.miniforge.sandbox-http.baseline :as baseline]
@@ -74,13 +75,23 @@
     (is (= [:seed :read :read] @calls))))
 
 (defn- ^{:stratum 0} confirmed! [service spec {:keys [calls acknowledge?]} _]
-  (reset! acknowledge? true)
-  (is (nil? (baseline/verify! service spec)))
-  (is (= {:revision 1} (baseline/deliver! service spec)))
-  (is (nil? (baseline/deliver! service spec)))
-  (is (= [:seed] @calls))
-  (is (= 1 (:ledger/revision (baseline/verify! service spec))))
-  (is (= [:seed :read] @calls)))
+  (let [received (atom [])
+        original env/exec-on-workload!
+        bound! (fn [controller acting lease command pod until]
+                 (is (<= (alength (.getBytes ^String (:exec/stdin command) "UTF-8")) 509))
+                 (swap! received conj [pod until (:exec/timeout-ms command)])
+                 (original controller acting lease command pod until))
+        expected [(:pod spec) (.plusSeconds w/epoch 120) (:timeout-ms spec)]]
+    (reset! acknowledge? true)
+    (with-redefs [env/exec! (fn [& _] (is false "ordinary execution must not receive private input"))
+                  env/exec-on-workload! bound!]
+      (is (nil? (baseline/verify! service spec)))
+      (is (= {:revision 1} (baseline/deliver! service spec)))
+      (is (nil? (baseline/deliver! service spec)))
+      (is (= [:seed] @calls))
+      (is (= 1 (:ledger/revision (baseline/verify! service spec))))
+      (is (= [:seed :read] @calls))
+      (is (= [expected expected] @received)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

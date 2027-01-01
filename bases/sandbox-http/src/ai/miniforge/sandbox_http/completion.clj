@@ -63,10 +63,10 @@
   (let [ticket (get-in spec [:binding :ticket])
         facts (original! ports live ticket)
         expected (case step :begin 5 :observe 6 :finish 7)
-        proof (when (and facts (access/held? fence) (not= step :begin)) (evidence! service spec result position))]
+        proof (when (and facts (access/running? service ticket) (not= step :begin)) (evidence! service spec result position))]
     (when (and facts (or (= step :begin) proof) (= live (access/current! service spec :read)))
       (let [now ((:clock ports))
-            recorded (when (access/held? fence)
+            recorded (when (access/running? service ticket)
                        (verification/record! journal facts (:request facts) (receipt ticket) step proof now))]
         (when (and (access/held? fence) (= recorded {:ledger/revision expected})) expected)))))
 

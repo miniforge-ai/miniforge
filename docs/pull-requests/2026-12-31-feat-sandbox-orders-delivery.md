@@ -24,6 +24,9 @@ Require the service lock, current authorization, the confirmed grant
 and lease, the observed workload UID and time for the request.
 Use the installed credential only for its original allocation.
 Give the application adapter a single call on the owning thread.
+Pass the admitted expiry and original pod UID through channel setup.
+Release input only on the confirmed connection. Require a clear
+cancellation register before authorization, delivery and verification.
 
 Retain the first seed attempt. Reconcile through an independent
 application challenge. Recheck access after the reply. Confirm the
@@ -39,18 +42,25 @@ plan, lease generation, timeout, credential pin and installation store.
 Recover after losing an evidence acknowledgment. Reject mismatched
 snapshots, switched verification stores, changed evidence and permission
 withdrawal. Check for a single seed and a single ready transition.
+Assert both requests fit the bounded input frame and carry the
+original UID and deadline. Refuse ordinary execution. Record stops
+before, during and after authorization and withhold the register.
 
 ## Deployment Plan
 
 Use the protected service lock and pinned stores. Require independent
 inventory and authority checks and a trusted operation snapshot reader.
-Keep access closed on uncertainty. A past ready transition grants
+Initialize the cancellation register before service startup. Enable
+only providers with the bounded private input protocol. Reconcile
+late work separately after a stop. Keep access closed on uncertainty. A past ready transition grants
 no current access. To roll back, stop delivery and verification.
 Retain the credentials, attempt records, evidence and journals for
 reconciliation and independent cleanup.
 
 ## Related Issues/PRs
 
+- [Bounded workload input](https://github.com/miniforge-ai/miniforge/pull/3795)
+- [Cancellation register](https://github.com/miniforge-ai/miniforge/pull/3794)
 - [Local data](https://github.com/miniforge-ai/miniforge/issues/3166)
 - [Local service](https://github.com/miniforge-ai/miniforge/issues/3167)
 - [Lease controller](https://github.com/miniforge-ai/miniforge/pull/3777)
