@@ -80,7 +80,11 @@
    of the same request reconciles the reservation with what the provider
    holds before submitting anything new. `:current-grant` is the trusted
    grant authority: `(current-grant grant-id)` returns that grant as it
-   stands now, revocation included, nil when absent, or an anomaly. Hosted
+   stands now, revocation included, nil when absent, or an anomaly.
+   Recovery of bound reservations requires the matching immutable provider
+   and a separate (:authorize-recovery? acting scope) callback returning true
+   for the binding, original request, generation and grant ID. Serialize
+   revocation with reconciliation under the authority fence. Hosted
    controllers supply :model-grant-directory and an independently retained
    :model-authority-pin for the physical store and its local lock domain.
    That store supplies every hosted grant read and write. Operators fence
@@ -132,6 +136,8 @@
    After releasing the fence dereference the returned delay to finish
    readiness, settlement and any failure cleanup. An anomaly carrying
    :environment/pre-reservation? true confirms no submission by this call.
+   A synchronous :environment/not-submitted? true confirms that the
+   provider withheld creation and this controller released its reservation.
    Reconcile any uncertain result without retrying the launch."
   [c acting grant request]
   (or (v/check v/Controller c v/Acting acting v/MaybeGrant grant schema/Request request)
