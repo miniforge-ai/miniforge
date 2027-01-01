@@ -75,6 +75,9 @@
         retain! #(action/retain-result! % journal row op)
         read! (partial action/retained-result! reopened journal)]
     (is (nil? (read! item)))
+    (is (not= (:source observation) (str (get-in item [:lease :lease/task-id]))))
+    (let [wrong (assoc observation :source (str (get-in item [:lease :lease/task-id])))]
+      (is (nil? (retain! (assoc configured :observe-result! (constantly wrong) :confirm-result! (constantly :allow))))))
     (is (nil? (retain! (assoc configured :approve! (constantly :deny)))))
     (is (nil? (retain! (assoc configured :confirm-result! (constantly :deny)))))
     (is (nil? (read! item)))
@@ -124,7 +127,8 @@
                      :lease/environment-uid "clone")
         lease (if copy? fresh (:lease row))
         observation {:operation op :attempt (:correlation item) :source (str (get-in row [:object :id]))
-                     :lease lease :target (str (:lease/task-id lease)) :project (when copy? "copy")
+                     :lease lease :target (str (if copy? (:lease/task-id lease) (get-in row [:object :id])))
+                     :project (when copy? "copy")
                      :digest (:digest item) :evidence (random-uuid) :verifier (random-uuid) :status :passed}
         ports (preserve! (assoc config :observe-result! (constantly observation)) journal row item observation)
         receipt (assoc (select-keys observation [:operation :attempt :source :target :digest :evidence :verifier :status])

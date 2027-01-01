@@ -94,7 +94,7 @@
   (and (map? proof) (not (record? proof)) (not (sorted? proof))
        (= #{:operation :attempt :digest :source :project :target :lease :verifier :evidence :status}
           (set (keys proof)))
-       (= id (:source proof)) (= (:operation-id item) (:operation proof))
+       (string? id) (= id (:source proof)) (= (:operation-id item) (:operation proof))
        (= (:correlation item) (:attempt proof)) (= (:digest item) (:digest proof))
        (uuid? (:verifier proof)) (uuid? (:evidence proof)) (#{:passed :failed} (:status proof))
        (target? id item proof)))
@@ -133,7 +133,7 @@
   (try+
     (let [read! #(record/authorized! ports journal op)
           item (read!)
-          id (str (get-in item [:lease :lease/task-id]))
+          id (second (schema/action-path (:request item)))
           scope {"version" "1.0" "tenantId" (str (get-in item [:identity :tenant])) "operationId" (str op)}
           proof (when (and (map? item) (held? fence)) (observe-result! item))
           now (when (and proof (held? fence)) ((:clock actor)))

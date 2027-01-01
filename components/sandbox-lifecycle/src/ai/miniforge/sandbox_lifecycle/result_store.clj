@@ -23,6 +23,7 @@
    [ai.miniforge.runtime-signing.interface :as signing]
    [ai.miniforge.sandbox-lifecycle.action-record :as record]
    [ai.miniforge.sandbox-lifecycle.action-result :as result]
+   [ai.miniforge.sandbox-lifecycle.inspection-schema :as schema]
    [slingshot.slingshot :refer [try+]])
   (:import (java.util.concurrent.locks ReentrantLock)))
 
@@ -46,7 +47,7 @@
       {:ledger/revision 1 :ledger/entry entry})))
 
 (defn- ^{:stratum 0} valid? [item proof]
-  (result/matches? (str (get-in item [:lease :lease/task-id])) item proof))
+  (result/matches? (second (schema/action-path (:request item))) item proof))
 
 ;------------------------------------------------------------------------------ Layer 1
 

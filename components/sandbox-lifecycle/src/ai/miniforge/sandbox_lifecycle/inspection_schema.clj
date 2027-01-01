@@ -38,12 +38,16 @@
   {"reset" :sandbox/reset "clone" :sandbox/clone "exec" :sandbox/exec
    "write-file" :sandbox/write-file "preview" :sandbox/preview})
 
+(defn ^{:stratum 0} action-path [request]
+  (when (string? (:path request))
+    (re-matches #"\A/v1/environments/([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})/actions/([a-z-]{1,16})\z" (:path request))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} resolve-action [id request]
   (when (and (string? id) (plain? request) (= 3 (count request)) (string? (:path request))
              (string? (:key request)) (re-matches #"\A[A-Za-z0-9_-]{1,128}\z" (:key request)))
-    (let [[_ target verb] (re-matches #"\A/v1/environments/([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})/actions/([a-z-]{1,16})\z" (:path request))
+    (let [[_ target verb] (action-path request)
           body (:body request)]
       (when (and (= id target) (actions verb) (plain? body) (plain? (get body "arguments"))
                  ((command/validators verb) body))
