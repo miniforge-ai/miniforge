@@ -56,6 +56,15 @@ constructor, `Job.`, did too. The guard matched a changed Clojure
 definition by the whole cited name. It also took any name with a leading
 `:` for a keyword, whatever the file.
 
+Its fifth review noted that a protocol method installed with `extend` got
+past the guard. There the methods are the keys of a map, and the checker
+read only the method forms of an `extend-type`. The review also asked
+about removed definitions and about reader conditionals inside a quote.
+Neither gets past the guard. A definition the change removes is not a
+name it adds, and a left-alone call of a removed name fails the load
+gate. A quoted reader conditional reads as data on each platform, so a
+quoted `defn` defines nothing and a quoted call is not a use.
+
 ## How it works
 
 - **Files the change left alone.** An entry's `:file` is looked up in the
@@ -70,7 +79,8 @@ definition by the whole cited name. It also took any name with a leading
   one inside a `do`, a reader conditional's branch, or another
   definition's initializer. Each method a protocol, type, `reify`, `proxy`
   or `extend-type` form names counts, including one a reader conditional
-  holds. Inside any form but a `do`, only a core head such as `defn`,
+  holds. So does each keyword key of an `extend` call's method
+  maps. Inside any form but a `do`, only a core head such as `defn`,
   `defstruct` or `definline` defines a name, so `(default-opts x)`
   defines nothing. A var defined
   only in a `comment` block, bare or qualified, does not count.
@@ -113,10 +123,10 @@ definition by the whole cited name. It also took any name with a leading
 |------|--------|
 | `components/agent/src/ai/miniforge/agent/reviewer/criteria_evidence.clj` | `findings` takes the left-alone map. New `definitions` and `defined-in` collect the names the changed files define, and treat each word of a changed file not read as Clojure as defined. A qualified name or a constructor counts by its last part. `entry-problem` reads a cited file from either map, refuses a left-alone use of a changed definition, skips only a Clojure file's keywords, and refuses a `:file` citation of a file the change did not add or edit |
 | `components/agent/src/ai/miniforge/agent/reviewer/source_platforms.clj` | New. `platforms` gives the platforms the reader conditionals in a file name, and `platform-read` gives forms read with their reader conditionals kept as one platform reads them |
-| `components/agent/src/ai/miniforge/agent/reviewer/source_forms.clj` | New `definition-heads`, the core heads that define a name inside another form, and `defined-methods`, the methods a type, protocol or `extend-type` form names. `read-forms` reads each platform through `platform-read`, with `::` aliases from that platform's `ns` form, in place of `top-level`, which gave a top-level conditional's branches. The walk's reader-conditional clause goes, and `uses` lists each place once |
+| `components/agent/src/ai/miniforge/agent/reviewer/source_forms.clj` | New `definition-heads`, the core heads that define a name inside another form, and `defined-methods`, the methods a type, protocol or `extend-type` form names and the keys of an `extend` call's method maps. `read-forms` reads each platform through `platform-read`, with `::` aliases from that platform's `ns` form, in place of `top-level`, which gave a top-level conditional's branches. The walk's reader-conditional clause goes, and `uses` lists each place once |
 | `components/agent/src/ai/miniforge/agent/reviewer/source_bindings.clj` | `binds?` loses its reader-conditional clause, which no read form holds now |
-| `components/agent/test/ai/miniforge/agent/reviewer/criteria_evidence_test.clj` | A use in a left-alone file holds, unless it names a var or method a changed file defines: at top level, in a reader conditional inside a `do`, in a definition's initializer, or in an `extend-type`, directly or in a reader conditional, nested or spliced, or named or given parameters by one, or by a dotted name or a record's constructor. So does a `defstruct` or `definline` in an initializer, and any word of a changed script or a changed Clojure file that does not parse, cited whole or as a qualified name's last part, a C++ `::` name too. A keyword use holds. A `:file` citation of a left-alone or deleted file does not, and a file in neither map is not found |
-| `components/agent/test/ai/miniforge/agent/reviewer/criteria_evidence_test_support.clj` | The changed file gains the definitions those tests cite, a record among them, and the change gains a deleted file. Three left-alone files: Clojure, Python and C++ |
+| `components/agent/test/ai/miniforge/agent/reviewer/criteria_evidence_test.clj` | A use in a left-alone file holds, unless it names a var or method a changed file defines: at top level, in a reader conditional inside a `do`, in a definition's initializer, or in an `extend-type`, directly or in a reader conditional, nested or spliced, or named or given parameters by one, or in an `extend`'s method map, or by a dotted name or a record's constructor. So does a `defstruct` or `definline` in an initializer, and any word of a changed script or a changed Clojure file that does not parse, cited whole or as a qualified name's last part, a C++ `::` name too. A keyword use holds. A `:file` citation of a left-alone or deleted file does not, and a file in neither map is not found |
+| `components/agent/test/ai/miniforge/agent/reviewer/criteria_evidence_test_support.clj` | The changed file gains the definitions those tests cite, a record and an `extend` among them, and the change gains a deleted file. Three left-alone files: Clojure, Python and C++ |
 | `components/agent/test/ai/miniforge/agent/reviewer/source_forms_test.clj` | A file reads once per platform, taking `:default` where a platform has no branch. A method a reader conditional holds, or whose parameters one gives, is no call of its name. A conditional binds and names per platform, a use outside any conditional is one place, and `::a/k` resolves through the alias that platform's `ns` form gives |
 | `docs/pull-requests/2027-01-01-claude-evidence-checker-left-alone.md` | This doc |
 
@@ -128,7 +138,8 @@ then refused even when it is sound. A keyword the change adds, cited from
 a left-alone file, is not caught. A record's constructors, `->Foo` and
 `map->Foo`, are not read as names the record defines. Inside any form but
 a `do`, only a core definition head defines a name, so a project's own def
-macro there is missed. A changed file not read as Clojure refuses a
+macro there is missed. An `extend` method map given by a var or a call,
+not a map literal, is not read. A changed file not read as Clojure refuses a
 left-alone citation of any word it holds, even one it only mentions, as a
 doc does.
 
@@ -148,7 +159,7 @@ and leaves that change open.
 
 ## Testing
 
-- The checker, source-forms and source-text tests pass: 14 tests with 113
+- The checker, source-forms and source-text tests pass: 14 tests with 114
   assertions and 0 failures. They are `criteria-evidence-test`,
   `source-forms-test` and `source-text-test`, under
   `ai.miniforge.agent.reviewer`.
@@ -176,6 +187,9 @@ and leaves that change open.
 - With the checker as 241deadc07 has it, the tests for Copilot's fourth
   review fail 3 assertions. Left-alone uses of `ai.x.core.run-checks`,
   `Job.` and a C++ `::run_checks` are not refused.
+- With `source_forms.clj` as 006901fd67 has it, the test for Copilot's
+  fifth review fails 1 assertion. A left-alone use of `finish`, a method
+  a changed `extend` installs, is not refused.
 - Without the new de-duplication in `uses`, a use outside any conditional
   is listed once per platform, and its test fails.
 - clj-kondo, cljfmt and stratum-lint report nothing on the changed files.

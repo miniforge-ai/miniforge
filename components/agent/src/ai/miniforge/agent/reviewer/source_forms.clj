@@ -57,6 +57,10 @@
    method's name."
   #{"reify" "defrecord" "deftype" "defprotocol" "definterface" "extend-type" "extend-protocol" "proxy"})
 
+(def ^{:stratum 0} ^:private extend-heads
+  "Heads of calls that install protocol methods from maps of method keyword to fn."
+  #{"extend"})
+
 (def ^{:stratum 0} definition-heads
   "The core heads whose form defines the name after the head. Inside another
    form, a call whose head starts with def, as `(default-opts x)`, defines nothing."
@@ -135,9 +139,12 @@
   (contains? clojure-extensions (last (str/split (str path) #"\."))))
 
 (defn ^{:stratum 1} defined-methods
-  "`[head method]` symbols for each method FORM names when it defines, reifies, proxies or extends a type or protocol."
+  "`[head method]` symbols for each method FORM names when it defines, reifies, proxies or extends a type or protocol,
+   `extend`'s method maps included."
   [form]
-  (when (core-form? type-heads form) (for [part (rest form) :when (scope/method-spec? part)] [(first form) (first part)])))
+  (cond
+    (core-form? type-heads form)   (for [part (rest form) :when (scope/method-spec? part)] [(first form) (first part)])
+    (core-form? extend-heads form) (for [methods (take-nth 2 (drop 3 form)) :when (map? methods) method (keys methods) :let [key (keyword-of method)] :when (keyword? key)] [(first form) (symbol (name key))])))
 
 (defn ^{:stratum 1} test-names
   "The names of the `deftest` forms among FORMS, a file's top-level forms."
