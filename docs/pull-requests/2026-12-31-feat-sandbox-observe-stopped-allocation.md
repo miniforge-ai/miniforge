@@ -24,7 +24,11 @@ Reopen the worker under operation ownership outside the service lock.
 Confirm the stop before recovery and again under the lock. Look up
 the protected placement by operation. Require a fresh challenge and a
 complete inventory of the same allocation. Confirm the placement
-again before returning the observation.
+again before returning the observation. In settlement mode, confirm
+the create prefix and the stop revision. Persist the cleanup event
+with its environment ID and generation before recording cancellation
+of the create. Only then finish the separate control operation.
+Reproduce the recorded observation on retry.
 
 ## Testing Plan
 
@@ -32,7 +36,10 @@ Cancel during provider observation. Change the operation, owner,
 installation, lease, workload and challenge. Leave a volume behind,
 lose the service lock and replace the placement during inventory.
 Reopen the stores and check that repeated calls use fresh challenges
-without repeating acquisition or changing the operation history.
+without repeating acquisition. Check inspection leaves the histories
+unchanged. Stop during provisioning, seeding and verification. Lose
+the reply from each of the three terminal writes. Reopen and verify
+the original observation, positions and revisions.
 
 ## Deployment Plan
 
@@ -40,8 +47,11 @@ Use the original acting context, a read-only recovery probe and trusted
 inventory and placement sources under the service lock. Run this check
 after separately authorized cleanup. Retain the placement through
 reconciliation. Keep the report private and retain retry debt whenever
-the result is missing. The caller still owns durable publication and
-terminal transitions. No route or automatic effect is enabled here.
+the result is missing. Use `:inspect` for an inventory result and
+`:settle` to publish both histories. Retain the protected report
+behind every observation ID. Neither call performs removal. A missing
+or unresolved acquisition needs further reconciliation. No route or
+automatic effect is enabled here.
 
 For rollback stop the observer and retain the placement, worker and
 cancellation records. Keep access closed pending independent inspection.

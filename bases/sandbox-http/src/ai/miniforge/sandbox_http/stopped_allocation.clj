@@ -41,40 +41,46 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} inspect! [{:keys [placement! inventory!] :as config} id object]
+(defn- ^{:stratum 1} inspect! [{:keys [placement! inventory!] :as config} id object phase facts]
   (when (stopped? config id)
     (let [installed (placement! id)
           query {:target object :challenge (random-uuid)}]
       (when (and (response/plain? installed) (= object (:object installed)) (stopped? config id))
-        (let [result (removal/observe! installed inventory! query)]
+        (let [result (removal/observe! installed inventory! query)
+              at (when (and (= :settle phase) (= :absent (:status result)) (stopped? config id))
+                   ((get-in config [:ports :clock])))]
           (when (and (= :absent (:status result)) (stopped? config id)
                      (= installed (placement! id)) (stopped? config id))
-            {:target object :cleanup :confirmed :observation (:observation result)}))))))
+            (case phase
+              :inspect {:target object :cleanup :confirmed :observation (:observation result)}
+              :settle (cancel/settle-removed! config facts (:environment object) (:observation result) at))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} confirm!
+(defn ^{:stratum 2} reconcile!
   "Trusted reconciliation only. Call outside the service lock after
    independent removal. Reopen the original protected create. Supply a
    read-only recovery probe, original acting context, protected placement
    lookup by operation and an independent inventory reader as in removal.
    Use the same service lock through all placement changes. Keep the
-   result private. A missing result leaves cleanup uncertain."
-  [config id]
+   result private. Use :inspect to withhold journal publication or
+   :settle to record confirmed removal and finish both histories.
+   A missing result leaves cleanup uncertain."
+  [config id phase]
   (try+
     (let [{:keys [fence tenant target probe! placement! inventory! acting]} (when (response/plain? config) config)]
-      (when (and (uuid? id) (uuid? target) (uuid? tenant)
+      (when (and (#{:inspect :settle} phase) (uuid? id) (uuid? target) (uuid? tenant)
                  (response/plain? acting) (every? fn? [probe! placement! inventory!])
                  (instance? ReentrantLock fence) (not (.isHeldByCurrentThread ^ReentrantLock fence))
                  (handoff/under-fence! fence #(stopped? config id)))
         (let [locator {:operation-id id :tenant tenant :target target}
               recovered (callbacks/recover-owned! config locator probe!)]
           (when-let [object (original config id recovered)]
-            (handoff/under-fence! fence #(inspect! config id object))))))
+            (handoff/under-fence! fence #(inspect! config id object phase (:facts recovered)))))))
     (catch Object _
       (let [fatal (cleanup/fatal-cause (:throwable &throw-context))]
         (cond
           (instance? Error fatal) (throw fatal)
           (instance? InterruptedException fatal) (.interrupt (Thread/currentThread)))))))
 
-(comment (confirm! {} nil))
+(comment (reconcile! {} nil :inspect))

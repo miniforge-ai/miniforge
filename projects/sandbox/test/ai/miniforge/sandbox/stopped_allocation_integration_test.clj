@@ -28,20 +28,20 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} stop! [config id]
+(defn- ^{:stratum 0} stop! [config id revision]
   (let [actor {:tenant fx/tenant :session (:session fx/context) :principal fx/actor :caller "operator"
                :clock (constantly w/epoch) :read! (constantly :allow)
                :control! (constantly {:decision (random-uuid) :policy-revision 1
                                       :project (get-in fx/context [:targets :project :id])})}
         request {:path (str "/v1/operations/" id "/cancel") :key "stop-acquisition"
-                 :body {"version" "1.0" "arguments" {"operationRevision" 2}}}]
+                 :body {"version" "1.0" "arguments" {"operationRevision" revision}}}]
     (is (uuid? (handoff/under-fence! (:fence config) #(cancel/request! config actor request))))))
 
 (defn- ^{:stratum 0} reject! [{:keys [fence] :as settings} id installation]
   (let [unexpected (fn [_] (is false "inventory requires a confirmed binding"))
-        check! #(stopped/confirm! (assoc % :inventory! unexpected) id)
+        check! #(stopped/reconcile! (assoc % :inventory! unexpected) id :inspect)
         config (assoc settings :inventory! unexpected)]
-    (is (nil? (stopped/confirm! config (random-uuid))))
+    (is (nil? (stopped/reconcile! config (random-uuid) :inspect)))
     (let [other (random-uuid)
           changed (assoc-in installation [:object :owner] other)]
       (is (nil? (check! (-> settings
@@ -60,7 +60,7 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} exercise! [{:keys [target fence] :as config} id events]
+(defn- ^{:stratum 1} exercise! [late? {:keys [target fence] :as config} id events]
   (let [launched (atom [])
         cluster (random-uuid)
         namespace-id (random-uuid)
@@ -68,12 +68,13 @@
         controller (checks/observe-launch :success launched events target fence)
         observed (atom nil)
         receive! (fn [handle]
-                   (stop! config id)
+                   (when late? (stop! config id 2))
                    (reset! observed (assoc-in ((:observe! controller) handle)
                                               [:lease :lease/environment-uid] (str cluster "/" namespace-id))))
         worker (assoc config :start! (:start! controller) :observe! receive!
                       :current! (constantly fx/context) :resolve! (partial w/plan target))
-        _ (is (= :containment-required (worker/acquire! worker id)))
+        _ (is (= (if late? :containment-required :acquired) (worker/acquire! worker id)))
+        _ (when-not late? (stop! config id 3))
         lease (:lease @observed)
         object {:operation id :installation target :owner fx/actor :environment (:lease/task-id lease) :lease lease}
         installed {:object object :node "orders-local" :workload workload}
@@ -91,27 +92,46 @@
     (reject! settings id installed)
     (doseq [change [#(assoc-in % [:inventory :volumes] 1) #(assoc % :preview :unknown)
                     #(assoc % :workload (random-uuid)) #(update % :query dissoc :challenge)]]
-      (is (nil? (stopped/confirm! (assoc settings :inventory! (comp change read!)) id))))
+      (is (nil? (stopped/reconcile! (assoc settings :inventory! (comp change read!)) id :inspect))))
     (let [lost! (fn [query] (let [report (read! query)] (.unlock fence) report))
           changed (atom false)
           lookup! (fn [_] (if @changed (assoc installed :workload (random-uuid)) installed))
           replace! (fn [query] (reset! changed true) (read! query))]
-      (is (nil? (stopped/confirm! (assoc settings :inventory! lost!) id)))
-      (is (nil? (stopped/confirm! (assoc settings :placement! lookup! :inventory! replace!) id))))
+      (is (nil? (stopped/reconcile! (assoc settings :inventory! lost!) id :inspect)))
+      (is (nil? (stopped/reconcile! (assoc settings :placement! lookup! :inventory! replace!) id :inspect))))
     (is (= 6 (count @queries)))
-    (let [result (stopped/confirm! settings id)
-          reopened (stopped/confirm! (into {} settings) id)]
+    (let [result (stopped/reconcile! settings id :inspect)
+          reopened (stopped/reconcile! (into {} settings) id :inspect)]
       (is (uuid? (:observation result)))
       (is (= {:target object :observation (:observation result) :cleanup :confirmed} result))
       (is (= :confirmed (:cleanup reopened)))
       (is (not= (:observation result) (:observation reopened)))
       (is (= 8 (count (set (map :challenge @queries)))))
       (is (= 1 (count @launched)))
-      (is (= 3 (count (events)))))))
+      (is (= (if late? 3 4) (count (events)))))
+    (let [total (if late? 5 6)
+          pending (events)
+          blocked (assoc settings :inventory! (comp #(assoc % :preview :unknown) read!))]
+      (is (nil? (stopped/reconcile! blocked id :settle)))
+      (is (= pending (events)))
+      (is (= :cancelled (stopped/reconcile! settings id :settle)))
+      (let [after (events)
+            proof (get after (- total 2))
+            end (peek after)]
+        (is (= total (count after)))
+        (is (= "sandbox.cleanup" (get proof "type")))
+        (is (= "confirmed" (get-in proof ["payload" "status"])))
+        (is (= 1 (get proof "leaseGeneration")))
+        (is (= (str (:environment object)) (get proof "environmentId") (get end "environmentId")))
+        (is (= "cancelled" (get-in end ["payload" "to"])))
+        (is (= :cancelled (stopped/reconcile! settings id :settle)))
+        (is (= after (events)))
+        (is (= 1 (count @launched)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-observe-removal-after-a-late-acquisition
-  (w/exercise! exercise!))
+  (doseq [late? [true false]]
+    (w/exercise! (partial exercise! late?))))
 
 (comment (test-observe-removal-after-a-late-acquisition))
