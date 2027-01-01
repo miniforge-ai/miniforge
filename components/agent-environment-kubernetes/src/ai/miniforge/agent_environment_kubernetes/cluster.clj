@@ -134,6 +134,14 @@
   [listed]
   (into {} (map (juxt (comp :name :metadata) :metadata)) (get listed :items [listed])))
 
+(defn- ^{:stratum 0} expected-pod? [{:keys [kind apiVersion metadata spec status]} namespace name]
+  (and (= "v1" apiVersion) (= "Pod" kind)
+       (= namespace (:namespace metadata)) (= name (:name metadata))
+       (string? (:uid metadata)) (not (str/blank? (:uid metadata)))
+       (map? spec) (map? status)
+       (every? #(or (nil? %) (and (vector? %) (every? map? %)))
+               [(:conditions status) (:containerStatuses status)])))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} remote-exit
@@ -220,6 +228,15 @@
         result (run args nil)]
     (and (ok? result) (or allow-scale-from-zero? (not (str/blank? (:kubectl/out result)))))))
 
+(defn- ^{:stratum 1} pod-details [pod]
+  {:pod/uid (get-in pod [:metadata :uid])
+   :pod/metadata (:metadata pod)
+   :pod/host-network? (get-in pod [:spec :hostNetwork])
+   :pod/ready? (ready? pod)
+   :pod/containers (containers-ready pod)
+   :pod/runtime-class (get-in pod [:spec :runtimeClassName])
+   :pod/isolation (get-in pod [:metadata :labels :miniforge.ai/isolation])})
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} created-outcome
@@ -260,11 +277,17 @@
   "Read readiness, placement and metadata together so the worker policy
    check uses the same pod. An unreadable pod is never ready."
   [run namespace pod]
-  (let [pod (parsed (run ["get" "pod" pod "-n" namespace "-o" "json"] nil))]
-    {:pod/uid (get-in pod [:metadata :uid])
-     :pod/metadata (:metadata pod)
-     :pod/host-network? (get-in pod [:spec :hostNetwork])
-     :pod/ready? (ready? pod)
-     :pod/containers (containers-ready pod)
-     :pod/runtime-class (get-in pod [:spec :runtimeClassName])
-     :pod/isolation (get-in pod [:metadata :labels :miniforge.ai/isolation])}))
+  (pod-details (parsed (run ["get" "pod" pod "-n" namespace "-o" "json"] nil))))
+
+(defn ^{:stratum 2} observe-pod
+  "Guarded recovery needs a positive read or confirmed absence. Only
+   a successful named get with ignore-not-found can confirm absence."
+  [run namespace name]
+  (let [result (run ["get" "pod" name "-n" namespace "-o" "json" "--ignore-not-found=true"] nil)
+        pod (when-not (= "" (:kubectl/out result)) (parsed result))]
+    (cond
+      (not (ok? result)) (unreadable result)
+      (= "" (:kubectl/out result)) (pod-details nil)
+      (anomaly/anomaly? pod) pod
+      (expected-pod? pod namespace name) (pod-details pod)
+      :else (unreadable result))))
