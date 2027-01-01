@@ -21,6 +21,7 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.job-service.execution :as execution]
    [ai.miniforge.job-service.injected :as injected]
+   [ai.miniforge.job-service.signed-job :as signed]
    [ai.miniforge.job-service.refusal :as refusal]
    [ai.miniforge.job-service.write :as write]
    [ai.miniforge.job-store.interface :as store]))
@@ -47,14 +48,15 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} recovery-claim! [svc scope run-id attempt authorize!]
+(defn- ^{:stratum 1} recovery-claim! [svc scope run-id attempt request authorize!]
   (or (write/require-ready svc)
       (write/commit! svc
                      #(anomaly/let-ok [stored (injected/called :store store/read-run (:store svc) run-id)]
                         (let [run (:job-store/run stored)]
                           (and (= scope (:job-store/scope stored)) (= run-id (:run/id run))
                                (= attempt (:run/attempt run)) (running? run)
-                               (true? (injected/called :recovery-authorizer authorize! (authority-context stored)))))))))
+                               (or (signed/refusal-for svc :reclaim nil run request)
+                                   (true? (injected/called :recovery-authorizer authorize! (authority-context stored))))))))))
 
 (defn- ^{:stratum 1} recover-one!
   [svc matches-scope? authorize! id]
@@ -105,7 +107,7 @@
                  :else
                  (or (write/require-ready svc)
                      (execution/recover! svc run request
-                                         #(recovery-claim! svc scope run-id (:run/attempt run) authorize!))))))))
+                                         #(recovery-claim! svc scope run-id (:run/attempt run) request authorize!))))))))
 
 (comment
   (admitted! {} [] nil))

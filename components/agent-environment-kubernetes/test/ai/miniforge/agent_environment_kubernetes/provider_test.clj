@@ -18,6 +18,7 @@
 (ns ai.miniforge.agent-environment-kubernetes.provider-test
   (:require
    [ai.miniforge.agent-environment-kubernetes.boundary.kubectl :as kubectl]
+   [ai.miniforge.agent-environment-kubernetes.boundary.process :as process]
    [ai.miniforge.agent-environment-kubernetes.cluster :as cluster]
    [ai.miniforge.agent-environment-kubernetes.fixtures :as fx]
    [ai.miniforge.agent-environment-kubernetes.handle :as handle]
@@ -478,6 +479,49 @@
 (deftest ^{:stratum 1} test-a-lost-pod-create-is-uncertain-not-failed
   (let [result (protocol/provision! (pod-create-answered healthy lost) fx/target fx/request)]
     (is (= [:outcome/applied :outcome/applied :outcome/uncertain] (outcomes (:provision/steps result))))))
+
+(deftest ^{:stratum 1} test-bound-workload-input
+  (doseq [mode [:changed :expired :missing :slow :ok]]
+    (let [now (java.time.Instant/parse "2026-12-31T00:00:00Z")
+          clock (atom now)
+          expires (.plusSeconds now 5)
+          observed (atom [])
+          deadlines (atom [])
+          opened (atom false)
+          input (atom nil)
+          scripts (fx/provider-runner (atom []) healthy)
+          run (fn [settings args data]
+                (swap! deadlines conj (:kubernetes/deadline-nanos settings))
+                (case (vec (take 2 args))
+                  ["get" "pod"]
+                  (let [uid (if (and @opened (= :changed mode)) "replacement" "original")
+                        pod (json/parse-string (fx/pod-json "dedicated-kernel" fx/kata "True"))]
+                    (swap! observed conj uid)
+                    (fx/result 0 (json/generate-string (assoc-in pod ["metadata" "uid"] uid))))
+                  ["exec" "-i"]
+                  (do
+                    (reset! opened true)
+                    (when (= mode :expired) (reset! clock expires))
+                    (let [argv (vec (rest (drop-while #(not= "--" %) args)))
+                          child (.start (ProcessBuilder. ^java.util.List argv))
+                          limits {:max-bytes 128 :deadline-ms 1500 :grace-ms 100}
+                          result (process/awaited child data limits)]
+                      (if (= 0 (:exit result))
+                        (do (reset! input (:out result)) (fx/result 0 "ok"))
+                        lost)))
+                  (do
+                    (when (= mode :slow) (reset! clock expires))
+                    (scripts settings args data))))
+          p (assoc (kubernetes/create-provider (fx/settings) run) :clock #(deref clock))
+          target (assoc fx/target :target/workload-uid (when-not (= mode :missing) "original"))
+          command (assoc probe-command :exec/argv ["cat"] :exec/stdin "sample")
+          result (protocol/exec-on-workload! p target command expires)]
+      (is (= (when (= mode :ok) "sample") @input))
+      (is (= (contains? #{:changed :expired :ok} mode) @opened))
+      (is (every? int? @deadlines))
+      (is (<= (count (set @deadlines)) 1))
+      (is (= (= mode :ok) (= 0 (:exec/exit result))))
+      (when (= :changed mode) (is (= ["original" "replacement"] @observed))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

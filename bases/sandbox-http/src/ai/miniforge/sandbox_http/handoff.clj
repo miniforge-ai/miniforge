@@ -20,6 +20,7 @@
   (:require
    [ai.miniforge.sandbox-admission.interface :as admission]
    [ai.miniforge.sandbox-http.response :as response]
+   [ai.miniforge.sandbox-lifecycle.interface.cancellation :as cancel]
    [ai.miniforge.sandbox-lifecycle.interface.operation :as operation])
   (:import (java.time Instant)
            (java.util.concurrent.locks ReentrantLock)))
@@ -59,24 +60,25 @@
                (= {:ledger/revision 2} (operation/record-provision-allow! journal facts attempt (clock))))
       {:prepared prepared :facts facts})))
 
-(defn- ^{:stratum 1} candidate! [{:keys [ports tenant target current! resolve!]} id original]
+(defn- ^{:stratum 1} candidate! [{:keys [ports tenant target current! resolve!] :as config} id original]
   (let [context (current! id)]
     (when (and (response/plain? context) (= tenant (get-in context [:principal :principal/tenant-id])))
       ;; During commit the issuer holds the store permit. It rechecks
       ;; the original intent under the live fence before each handoff.
       (let [basis (or original (admission/provision-input! ports context id))
             plan (when (= id (:operation-id basis)) (resolve! basis))]
-        (when (eligible? target plan)
+        (when (and (eligible? target plan) (= :clear (cancel/state! config id)))
           {:basis basis :live (assoc plan :operation-id id :request (:request basis) :context context)})))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} initialize! [config id]
-  (when-let [{:keys [basis live]} (candidate! config id nil)]
-    (some-> (prepare! config live) (assoc :basis basis))))
+  (let [clear? (= :clear (cancel/state! config id))
+        {:keys [basis live]} (when clear? (candidate! config id nil))]
+    (when live (some-> (prepare! config live) (assoc :basis basis)))))
 
 (defn ^{:stratum 2} inspect! [config id {:keys [basis facts]} launch? check!]
-  (let [ready? (or (not launch?) (begin! config facts))
+  (let [ready? (and (= :clear (cancel/state! config id)) (or (not launch?) (begin! config facts)))
         live (when (and ready? (not (.isInterrupted (Thread/currentThread))))
                (:live (candidate! config id basis)))]
     (check! live)))

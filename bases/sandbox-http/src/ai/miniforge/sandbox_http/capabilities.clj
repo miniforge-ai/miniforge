@@ -27,12 +27,12 @@
 
 (defn- ^{:stratum 0} registered? [routes profiles]
   (and (response/plain? routes)
-       (every? #{:catalog :plan :list :inspect :create :status :events} (keys routes))
+       (every? #{:catalog :plan :list :inspect :activity :reset :clone :create :status :events} (keys routes))
        (every? fn? (vals routes))
        (vector? profiles) (<= (count profiles) 2)
        (every? #{:isolation/shared-kernel :isolation/dedicated-kernel} profiles)
        (or (not (contains? routes :plan)) (seq profiles))
-       (or (not (contains? routes :create))
+       (or (not-any? #(contains? routes %) [:create :reset :clone])
            (and (seq profiles) (contains? routes :status) (contains? routes :events)))))
 
 (defn- ^{:stratum 0} offer [{:keys [owner target profiles routes]}]
@@ -57,6 +57,10 @@
     (or (= read {:path "/v1/environments"}) (= read {:path "/v1/environments" :version "1.0"})) :list
     (and (= 2 (count read)) (= "1.0" (:version read)) (string? (:path read))
          (re-matches #"/v1/environments/[a-zA-Z0-9_-]{1,256}" (:path read))) :inspect
+    (and (= "1.0" (:version read)) (string? (:path read))
+         (re-matches #"/v1/environments/[a-zA-Z0-9_-]{1,256}/events" (:path read))) :activity
+    (and (string? (:path mutation)) (re-matches #"/v1/environments/[a-zA-Z0-9_-]{1,256}/actions/reset" (:path mutation))) :reset
+    (and (string? (:path mutation)) (re-matches #"/v1/environments/[a-zA-Z0-9_-]{1,256}/actions/clone" (:path mutation))) :clone
     (= "/v1/plans" (:path mutation)) :plan
     (= "/v1/environments" (:path mutation)) :create
     (and (string? (:path read)) (= "1.0" (:version read)))

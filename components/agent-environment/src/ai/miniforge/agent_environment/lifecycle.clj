@@ -191,7 +191,7 @@
    provider's answer or a pause cut short, or one that lands meanwhile, is
    set again after. `settled` runs after the receipt, on the same thread,
    its value ignored: telemetry that never delays or fails the receipt."
-  [c operation acting lease call & [settled model-info]]
+  [c operation acting lease call & [settled model-info with-entry?]]
   (let [subject (cond-> (receipt/lease-subject acting lease)
                   model-info (assoc :receipt/effect-id (:admission/model-effect-id model-info)))
         forged (admission/tenant-refusal acting (:lease/tenant-id lease))
@@ -200,7 +200,7 @@
       forged (controller/refuse! c subject operation forged [])
       (anomaly/anomaly? refusal) (support/uninterruptible #(controller/refuse-anomaly! c subject operation refusal))
       refusal (controller/refuse! c subject operation refusal [])
-      :else (let [run! (if model-info #(call % entry admission) call)
+      :else (let [run! (if (or model-info with-entry?) #(call % entry admission) call)
                   result (support/answered run! (controller/target entry))
                   finish! (if model-info controller/finish-model! controller/finish!)
                   settle #(let [finished (finish! c subject operation (support/cleared! c lease admission result))]
@@ -264,6 +264,19 @@
 (defn ^{:stratum 2} exec!
   [c acting lease command]
   (leased c :environment/exec acting lease #(support/as-call (protocol/exec! (support/provider c) % command))))
+
+(defn ^{:stratum 2} exec-on-workload! [c acting lease command uid until]
+  (let [provider (support/provider c)
+        run! (fn [target entry _]
+               (let [original (get-in entry [:entry/environment :environment/workload-uid])
+                     expires (lease/->instant (get-in entry [:entry/request :environment/expires-at]))
+                     deadline (first (sort [expires until]))]
+                 (if (and (= uid original) (satisfies? protocol/WorkloadInput provider)
+                          (.isBefore ^Instant (support/now c) deadline))
+                   (support/as-call
+                    (protocol/exec-on-workload! provider (assoc target :target/workload-uid original) command deadline))
+                   (refusal/reason-anomaly :anomalies.agent-environment/environment-not-ready {}))))]
+    (leased c :environment/exec acting lease run! nil nil true)))
 
 (defn ^{:stratum 2} write-file!
   [c acting lease path text]

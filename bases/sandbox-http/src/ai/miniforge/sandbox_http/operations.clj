@@ -115,8 +115,11 @@
       (not (and id (= op (str id)))) {:status 404}
       (not (true? (allow? (:stream scope)))) {:status 404}
       :else
-      (let [view (admission/create-view! db context id)]
+      (let [view (admission/create-view! db context id)
+            other (when (and (= :not-found view) (fn? (:read-action! ports))) ((:read-action! ports) id))]
         (cond
+          (= id other) (reply (operation/read! journal scope query visible?) path allow?)
+          (= :unavailable other) {:status 503}
           (= :not-found view) {:status 404}
           (= id (:operation-id view))
           (reply (operation/read-create! journal scope query visible? view) path allow?)

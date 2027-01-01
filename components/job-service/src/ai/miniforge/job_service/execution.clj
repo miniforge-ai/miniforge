@@ -21,6 +21,8 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.job-runner.interface :as runner]
    [ai.miniforge.job-service.injected :as injected]
+   [ai.miniforge.job-service.signed-job :as signed]
+   [ai.miniforge.job-service.write :as write]
    [ai.miniforge.job-service.outcome :as outcome]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -34,15 +36,25 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} reserve!
+  "Report a signed reservation that lost confirmation. Log only after leaving
+   the write fence and only for the winning creation, never a replay."
+  [svc acting pending]
+  (let [reserved (atom nil)
+        result (write/commit! svc #(signed/reserve! svc acting pending reserved))]
+    (if-let [id @reserved]
+      (report-failure! svc id :admit result)
+      result)))
+
 (defn- ^{:stratum 1} launch
-  [svc {:run/keys [id revision workflow attempt]} {:keys [inputs resources]}]
+  [svc {:run/keys [id workflow attempt] :as run} {:keys [inputs resources] :as request}]
   (let [claimed-attempt (atom nil)]
     (cond-> {:launch/run-id id
              :launch/workflow workflow
              :launch/attempt (inc attempt)
              :launch/inputs inputs
              :launch/claim! (fn []
-                              (let [answer (outcome/claim! svc id revision)]
+                              (let [answer (outcome/claim! svc run request)]
                                 (if (anomaly/anomaly? answer)
                                   (report-failure! svc id :claim answer)
                                   (when-some [saved (get-in answer [:job-store/run :run/attempt])]
@@ -56,26 +68,30 @@
 (defn ^{:stratum 1} recover!
   "Queue only the recorded running attempt. Reconfirm the exact scope and
    current recovery authority again when the runner acquires ownership."
-  [svc {:run/keys [id workflow attempt]} {:keys [inputs resources]} claim!]
+  [svc {:run/keys [id workflow attempt] :as run} {:keys [inputs resources] :as request} claim!]
   (let [claimed? (atom false)
         launch (cond-> {:launch/run-id id :launch/workflow workflow
                         :launch/inputs inputs :launch/recovery-attempt attempt
                         :launch/claim! (fn []
-                                         (let [answer (claim!)]
+                                         (let [answer (report-failure! svc id :reclaim (claim!))]
                                            (when (true? answer) (reset! claimed? true))
                                            answer))
                         :launch/finish! (fn [target]
                                           (when @claimed?
                                             (report-failure! svc id :finish (outcome/record! svc id attempt target))))}
                  (seq resources) (assoc :launch/resources resources))]
-    (report-failure! svc id :recover (runner/recover! (:runner svc) launch))))
+    (report-failure! svc id :recover
+                     (or (signed/refusal-for svc :recover nil run request)
+                         (runner/recover! (:runner svc) launch)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} enqueue!
   "Request execution at the given admission revision and report any failure."
   [svc run request]
-  (report-failure! svc (:run/id run) :enqueue (runner/start! (:runner svc) (launch svc run request))))
+  (report-failure! svc (:run/id run) :enqueue
+                   (or (signed/refusal-for svc :enqueue nil run request)
+                       (runner/start! (:runner svc) (launch svc run request)))))
 
 (comment
   (launch {} {:run/id (random-uuid) :run/revision 0 :run/attempt 0

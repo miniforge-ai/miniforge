@@ -18,6 +18,7 @@
         ai.miniforge/tool {:local/root "../tool"}
         ai.miniforge/policy {:local/root "../policy"}      ; Gate evaluation
         ai.miniforge/heuristic {:local/root "../heuristic"} ; Workflow storage
+        ai.miniforge/workflow-identity {:local/root "../workflow-identity"}
         ai.miniforge/event-stream {:local/root "../event-stream"} ; N3 event emission
         ai.miniforge/resource-cleanup {:local/root "../resource-cleanup"}
         ai.miniforge/subprocess {:local/root "../subprocess"} ; Bounded git in DAG merges

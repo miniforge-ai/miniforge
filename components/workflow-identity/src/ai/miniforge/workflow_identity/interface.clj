@@ -3,7 +3,9 @@
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.workflow-identity.interface
   "API surface class 1. Trusted controller operations on v1 workflow identities."
-  (:require [ai.miniforge.workflow-identity.checkpoint :as checkpoint]
+  (:require [ai.miniforge.runtime-signing.interface :as signing]
+            [ai.miniforge.workflow-identity.registration :as registration]
+            [ai.miniforge.workflow-identity.checkpoint :as checkpoint]
             [ai.miniforge.workflow-identity.recovery :as recovery]
             [ai.miniforge.workflow-identity.schema :as schema]
             [ai.miniforge.workflow-identity.seal :as seal]
@@ -11,6 +13,20 @@
             [ai.miniforge.workflow-identity.admission :as admission]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(defn ^{:stratum 0} declaration-digest
+  "Digest a canonical EDN declaration before issuing or checking a workflow intent.
+   Refuse unsupported values through the canonical encoder."
+  [declaration]
+  (seal/digest (signing/canonical-bytes declaration)))
+
+(def ^{:stratum 0} qualified-controller?
+  "Check the host qualification and protected ledger contracts before admission."
+  registration/qualified?)
+
+(def ^{:stratum 0} resolved-version?
+  "Refuse selectors in place of concrete admitted versions."
+  schema/resolved-version?)
 
 (def ^{:stratum 0} claims?
   "Does the data have the closed N1 claim shape? This check grants no authority."

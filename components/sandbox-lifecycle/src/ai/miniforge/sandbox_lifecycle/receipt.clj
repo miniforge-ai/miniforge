@@ -22,12 +22,12 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} plain? [value]
+(defn ^{:stratum 0} plain? [value]
   (and (map? value) (not (record? value)) (not (sorted? value))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} same-inventory? [inventory rows]
+(defn ^{:stratum 1} same-inventory? [inventory rows]
   (let [keys-for (juxt :scope :check)
         observed (map #(select-keys % [:scope :check :expected :source]) rows)]
     (and (vector? inventory) (= (count inventory) (count rows) (count (set (map keys-for rows))))
@@ -58,3 +58,5 @@
                    (same-inventory? (:inventory receipt) rows)
                    (resolved? matches? (:resolved receipt) rows))
           (if (every? #(= :pass (:status %)) rows) :verified-rows :incomplete))))))
+
+(comment (plain? {}))

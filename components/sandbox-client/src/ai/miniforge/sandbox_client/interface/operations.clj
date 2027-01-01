@@ -32,14 +32,16 @@
 
 (defn- ^{:stratum 0} wire [limit command]
   (when (and (vector? command) (<= 1 (count command) 4))
-    (let [[verb id body position] command]
+    (let [[verb _ _ position] command]
       (case verb
-        (:create :plan) (when (and (= 3 (count command)) (bytes? body) (<= (alength ^bytes body) limit))
-                          (let [copy (aclone ^bytes body)]
-                            (when-not (anomaly/anomaly? (lifecycle/decode-mutation (request/write-path command) [id] limit copy))
-                              (assoc command 2 copy))))
+        (:create :plan :clone :reset)
+        (let [path (request/write-path command)
+              body (peek command)
+              copy (when (and path (bytes? body) (<= (alength ^bytes body) limit)) (aclone ^bytes body))]
+          (when (and copy (not (anomaly/anomaly? (lifecycle/decode-mutation path [(peek (pop command))] limit copy))))
+            (conj (pop command) copy)))
         :list (when (= 1 (count command)) command)
-        (:capabilities :catalog :status :inspect) (when (request/read-path command) command)
+        (:capabilities :catalog :status :inspect :activity) (when (request/read-path command) command)
         :events (when-let [args (case (count command)
                                   2 command
                                   4 (when (and (nat-int? position) (<= position 9007199254740991)) (pop command))
