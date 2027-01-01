@@ -113,11 +113,16 @@
 (defn- ^{:stratum 0} target-for [request generation]
   {:target/namespace (lease/namespace-name request) :target/uid nil :target/generation generation})
 
-(defn- ^{:stratum 0} pending-recovery! [c acting request steps]
-  (let [reason :anomalies.agent-environment/provisioning-failed
-        emitted (controller/record! c (receipt/request-subject acting request)
-                                    :environment/acquire :outcome/uncertain steps reason)]
-    (refusal/reason-anomaly reason {:receipt/ids [(:receipt/id emitted)]})))
+(defn- ^{:stratum 0} pending-recovery! [c acting request generation env steps]
+  (let [recorded (when env (controller/retain-created! c request generation env))
+        reason (or (support/ledger-reason recorded) :anomalies.agent-environment/provisioning-failed)
+        emitted (controller/record! c (support/subject-of acting request env)
+                                    :environment/acquire :outcome/uncertain steps reason)
+        data (assoc (select-keys env [:environment/uid :environment/workload-uid])
+                    :receipt/ids [(:receipt/id emitted)])]
+    (if (anomaly/anomaly? recorded)
+      (update recorded :anomaly/data merge data)
+      (refusal/reason-anomaly reason data))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -183,11 +188,11 @@
                 steps (support/reported-steps provisioned :provision/steps)
                 reconcile? (:provision/reconcile? provisioned)
                 env (cond
-                      reconcile? nil
                       (:provision/uid provisioned) (created-environment request target provisioned)
+                      reconcile? nil
                       :else (support/environment request target (recovered-uid c target steps)))]
             (cond
-              reconcile? (pending-recovery! c acting request steps)
+              reconcile? (pending-recovery! c acting request generation env steps)
               (and env (= :outcome/applied (receipt/steps-outcome steps))) (adopted c acting request target env steps)
               :else (provision-failed c acting request target env steps))))]
     (cond

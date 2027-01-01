@@ -9,6 +9,8 @@
             [ai.miniforge.execution-grant.opsv-scope-fixtures :as clock]
             [ai.miniforge.execution-grant.run-authority-fixtures :as authority]
             [ai.miniforge.file-durability.interface :as durability]
+            [ai.miniforge.phase-opsv.boundary.kubernetes-effect-http :as http]
+            [ai.miniforge.phase-opsv.boundary.kubernetes-forward-dispatch :as dispatch]
             [ai.miniforge.phase-opsv.interface :as phase]
             [babashka.fs :as fs]
             [clojure.test :refer [is]]))
@@ -68,7 +70,26 @@
   (anomaly/let-ok [start! (prepare! (authority/observed @record))]
     (if @stopped? (authority/io-failure) (start!))))
 
+(defn ^{:stratum 0} track-dispatch! [returned? dispatch! & args]
+  (let [result (apply dispatch! args)]
+    (reset! returned? true)
+    result))
+
+(defn- ^{:stratum 0} observe-after-stop! [returned? stop! observe! & args]
+  (is @returned?)
+  (is (false? (:effects-settled? (stop!))))
+  (apply observe! args))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} execute-during-stop! [execute {:keys [host/supervisor host/clock] :as fixture}]
+  (let [returned? (atom false)
+        stop! #(phase/stop-supervised-runs! supervisor @clock)]
+    (with-redefs [dispatch/dispatch! (partial track-dispatch! returned? dispatch/dispatch!)
+                  http/observe! (partial observe-after-stop! returned? stop! http/observe!)]
+      (let [execution (execute fixture)]
+        (is (true? (:effects-settled? (stop!))))
+        execution))))
 
 (defn ^{:stratum 1} registered-runtime [root owner f {:keys [directory] :as fixture}]
   (let [current (phase/create-experiment-context (context fixture))

@@ -45,11 +45,11 @@
           {:settings configured :load/creation-record record}
           (refused :conflict))))))
 
-(defn- ^{:stratum 1} read-owned! [settings record]
+(defn- ^{:stratum 1} read-owned! [settings record deadline]
   (let [proposal (:effect/proposal record)
         path (str (get-in proposal [:kubernetes/request :path]) "/"
                   (get-in record [:effect/observed :kubernetes/resource :name]))
-        until (io/deadline (:kubernetes/timeout-ms settings))]
+        until (deadline (:kubernetes/timeout-ms settings))]
     (anomaly/let-ok [pod (http/read-resource! settings until path nil)]
       (check-interruption!)
       (if (ownership/observed? record pod)
@@ -58,14 +58,16 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} read! [runtime plan]
-  (try+
-    (anomaly/let-ok [admitted (admit! runtime plan)]
-      (read-owned! (:settings admitted) (:load/creation-record admitted)))
-    (catch InterruptedException interrupted
-      (.interrupt (Thread/currentThread))
-      (throw interrupted))
-    (catch exceptions/nonfatal? _ (refused :unavailable))))
+(defn ^{:stratum 2} read!
+  ([runtime plan] (read! runtime plan io/deadline))
+  ([runtime plan deadline]
+   (try+
+     (anomaly/let-ok [admitted (admit! runtime plan)]
+       (read-owned! (:settings admitted) (:load/creation-record admitted) deadline))
+     (catch InterruptedException interrupted
+       (.interrupt (Thread/currentThread))
+       (throw interrupted))
+     (catch exceptions/nonfatal? _ (refused :unavailable)))))
 
 (comment
   (read! {} {}))

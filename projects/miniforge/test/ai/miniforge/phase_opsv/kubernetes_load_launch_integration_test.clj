@@ -9,6 +9,9 @@
             [ai.miniforge.phase-opsv.boundary.kubernetes-forward-dispatch :as dispatch]
             [ai.miniforge.phase-opsv.boundary.kubernetes-effect-http :as http]
             [ai.miniforge.phase-opsv.boundary.kubernetes-load-provider :as provider]
+            [ai.miniforge.phase-opsv.boundary.kubernetes-load-start-provider :as release]
+            [ai.miniforge.phase-opsv.boundary.kubernetes-replica-provider :as replica]
+            [ai.miniforge.phase-opsv.kubernetes-forward-execution-wire-fixtures :as wire]
             [ai.miniforge.phase-opsv.interface :as phase]
             [ai.miniforge.phase-opsv.kubernetes-permit-release-fixtures :as permit]
             [ai.miniforge.phase-opsv.kubernetes-forward-execution-fixtures :as forward]
@@ -16,6 +19,7 @@
             [ai.miniforge.phase-opsv.kubernetes-replica-trial-execution-fixtures :as trial]
             [ai.miniforge.phase-opsv.kubernetes-replica-trial-execution-fault-fixtures :as faults]
             [ai.miniforge.phase-opsv.kubernetes-load-creation-execution-fixtures :as creation]
+            [ai.miniforge.phase-opsv.kubernetes-load-start-execution-fixtures :as start]
             [ai.miniforge.phase-opsv.messages :as msg]
             [clojure.test :refer [deftest is]]))
 
@@ -45,8 +49,8 @@
     (is (= :invalid-input (:anomaly/type (submit! nil runtime record dispatch))))
     (prepare! runtime record dispatch)))
 
-(defn- ^{:stratum 0} attempt-record! [posts [result calls]]
-  (is (= posts (count (creation/posts calls))))
+(defn- ^{:stratum 0} attempt-record! [writes expected [result calls]]
+  (is (= expected (count (writes calls))))
   (get-in result [:anomaly/data :effect/transaction]))
 
 (defn- ^{:stratum 0} check-record! [states reason {:keys [host/runtime] :as fixture} record]
@@ -61,6 +65,9 @@
 
 (def ^{:stratum 0 :private true} replica-launch
   [phase/execute-kubernetes-replica-trial! trial/mutations [:request :effect/id] :replicas/submission-refused])
+
+(def ^{:stratum 0 :private true} gate-launch
+  [phase/execute-kubernetes-load-start! start/mutations [:request :effect/id] :load/start-submission-refused])
 
 (defn- ^{:stratum 0} confirmed! [[execute! mutations path] interruption fixture]
   (let [[suppressed current] (permit/submitted! execute! mutations (get-in fixture path) interruption fixture)]
@@ -148,31 +155,40 @@
       (let [attempt (creation/execute-response fixture pending (constantly nil))]
         (is (= 1 @starts))
         (is (= (not expired?) (.isCancelled pending)))
-        (check-record! [:proposed :committing outcome] nil fixture (attempt-record! (if expired? 0 1) attempt))))))
+        (check-record! [:proposed :committing outcome] nil fixture (attempt-record! creation/posts (if expired? 0 1) attempt))))))
 
 (deftest ^{:stratum 1} test-expiry-during-last-grant-read-refuses-creation
   (creation/with-creatable final-read!))
 
-(defn- ^{:stratum 1} check-refusal! [change {:keys [host/supervisor host/clock] :as fixture}]
+(defn- ^{:stratum 1} check-refusal! [execute writes change {:keys [host/supervisor host/clock] :as fixture}]
   (let [reached? (atom false)]
     (with-redefs [http/prepare (partial prepare-and-change! http/prepare change fixture reached?)]
-      (let [record (attempt-record! 0 (creation/execute fixture))]
+      (let [record (attempt-record! writes 0 (execute fixture))]
         (is @reached?)
         (is (= :failed (:effect/state record)))
         (is (true? (:effects-settled? (phase/stop-supervised-runs! supervisor @clock))))))))
 
-(deftest ^{:stratum 1} test-rejected-provider-never-enters-dispatch
-  (let [reject (constantly (provider/prepare-handoff nil nil nil))
-        unavailable (partial unreadable provider/prepare-handoff provider/submit!)]
-    (doseq [[prepare reason] [[reject :load/provider-rejected] [unavailable :load/preflight-unavailable]]]
-      (with-redefs [provider/prepare-handoff prepare]
-        (creation/with-creatable #(check-record! [:proposed :failed] reason % (attempt-record! 0 (creation/execute %))))))))
+(defn- ^{:stratum 1} check-rejection! [execute writes reason fixture]
+  (check-record! [:proposed :failed] reason fixture (attempt-record! writes 0 (execute fixture))))
+
+(defn- ^{:stratum 1} fatal-preflight! [[execute! mutations path] reason fixture]
+  (let [fatal (AssertionError.)
+        fail! (fn [& _] (throw fatal))
+        [[error interrupted?] calls] (with-redefs [provider/prepare-handoff fail!
+                                                   release/prepare-handoff fail!
+                                                   replica/prepare-handoff fail!]
+                                       (wire/with-response execute! fixture nil (constantly nil) permit/capture!))
+        record (effect/read-record (get-in fixture [:host/runtime :effects-directory]) (get-in fixture path))]
+    (is (identical? fatal error))
+    (is (false? interrupted?))
+    (is (empty? (mutations calls)))
+    (check-record! [:proposed :failed] reason fixture record)))
 
 (defn- ^{:stratum 1} interrupted! [stage states posts fixture]
   (let [[attempt restored?] (capture-stage! stage fixture)
         reason (when (= :admission stage) :load/preflight-interrupted)]
     (is restored?)
-    (check-record! states reason fixture (attempt-record! posts attempt))))
+    (check-record! states reason fixture (attempt-record! creation/posts posts attempt))))
 
 (deftest ^{:stratum 1} test-fatal-release-escapes-after-disposal-audit-and-revocation
   (trial/with-executable (partial confirmed! replica-launch nil))
@@ -181,11 +197,28 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
+(deftest ^{:stratum 2} test-rejected-provider-never-enters-dispatch
+  (let [reject (constantly (provider/prepare-handoff nil nil nil))]
+    (doseq [[create launch reason]
+            [[reject reject :load/provider-rejected]
+             [(partial unreadable provider/prepare-handoff provider/submit!)
+              (partial unreadable release/prepare-handoff release/submit!)
+              :load/preflight-unavailable]]]
+      (with-redefs [provider/prepare-handoff create release/prepare-handoff launch]
+        (creation/with-creatable (partial check-rejection! creation/execute creation/posts reason))
+        (start/with-startable (partial check-rejection! start/execute start/mutations reason))))))
+
 (deftest ^{:stratum 2} test-permit-errors-preserve-only-confirmed-settlement
   (doseq [refusal [nil :return :throw]]
     (trial/with-executable (partial settlement! replica-launch :first refusal))
+    (start/with-startable (partial settlement! gate-launch :prepare refusal))
     (doseq [stage [:first :prepare :before :nil-start :submitted]]
       (creation/with-creatable (partial settlement! pod-launch stage refusal)))))
+
+(deftest ^{:stratum 2} fatal-preflight-settles-before-rethrowing-without-entering-dispatch
+  (trial/with-executable (partial fatal-preflight! replica-launch :replicas/preflight-unavailable))
+  (creation/with-creatable (partial fatal-preflight! pod-launch :load/preflight-unavailable))
+  (start/with-startable (partial fatal-preflight! gate-launch :load/preflight-unavailable)))
 
 (deftest ^{:stratum 2} test-returned-revocation-failure-survives-fatal-release-without-provider-data
   (doseq [mode [:return :retry-throw :retry-return :retry-success]
@@ -196,9 +229,10 @@
   (doseq [expired? [true false]]
     (creation/with-creatable (partial release-io-failure! expired?))))
 
-(deftest ^{:stratum 2} authority-loss-during-preparation-refuses-pod-creation
+(deftest ^{:stratum 2} test-authority-loss-during-preparation-refuses-creation-and-gate-release
   (doseq [change [:stop :expiry :revoke :policy]]
-    (creation/with-creatable (partial check-refusal! change))))
+    (creation/with-creatable (partial check-refusal! creation/execute creation/posts change))
+    (start/with-startable (partial check-refusal! start/execute start/mutations change))))
 
 (deftest ^{:stratum 2} test-interrupt-restored-only-after-record-audit-and-revocation
   (let [submitted [:proposed :committing :unknown-outcome]]

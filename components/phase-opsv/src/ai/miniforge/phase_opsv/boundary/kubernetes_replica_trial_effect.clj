@@ -7,10 +7,8 @@
             [ai.miniforge.phase-opsv.boundary.kubernetes-effect-settings :as settings]
             [ai.miniforge.phase-opsv.boundary.kubernetes-replica-provider :as native]
             [ai.miniforge.phase-opsv.boundary.kubernetes-replica-trial :as trial]
-            [ai.miniforge.phase-opsv.exception-policy :as exceptions]
             [ai.miniforge.phase-opsv.kubernetes-replica-outcome :as outcome]
-            [ai.miniforge.phase-opsv.kubernetes-replica-proposal :as proposal]
-            [slingshot.slingshot :refer [try+]]))
+            [ai.miniforge.phase-opsv.kubernetes-replica-proposal :as proposal]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -23,24 +21,17 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} preflight! [interrupted? ctx input record dispatch]
-  (try+
-    (let [current (trial/prepare! ctx input)]
-      (if (or (anomaly/anomaly? current) (not (proposal/same-proposal? current record)))
-        :replicas/baseline-unverified
-        (provider-launch (prepare-handoff! input record dispatch))))
-    (catch InterruptedException _ (vreset! interrupted? true) :replicas/preflight-interrupted)
-    (catch exceptions/nonfatal? _ :replicas/preflight-unavailable)))
+(defn- ^{:stratum 1} preflight! [ctx input record dispatch]
+  (let [current (trial/prepare! ctx input)]
+    (if (or (anomaly/anomaly? current) (not (proposal/same-proposal? current record)))
+      :replicas/baseline-unverified
+      (provider-launch (prepare-handoff! input record dispatch)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} patch! [interrupted? permit! defer! ctx input record dispatch]
-  (let [launch! (preflight! interrupted? ctx input record dispatch)]
-    ;; Preserve the signal across the refusal journal and grant cleanup. Never
-    ;; catch a transport exception here or reinterpret a launch as a refusal.
-    (cond
-      (handoff/defer-interruption! interrupted?) (outcome/trial-refused :replicas/preflight-interrupted)
-      (keyword? launch!) (outcome/trial-refused launch!)
-      :else (handoff/launch-interruptibly! launch! (partial permit! ctx record) defer! interrupted?))))
+  (handoff/dispatch-after-preflight! (partial preflight! ctx input record dispatch)
+                                     (partial permit! ctx record) defer! interrupted? outcome/trial-refused
+                                     :replicas/preflight-interrupted :replicas/preflight-unavailable))
 
 (comment ::fresh-exact-proposal-before-the-governed-provider-dispatch)
