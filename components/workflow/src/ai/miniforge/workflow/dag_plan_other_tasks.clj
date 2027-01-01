@@ -15,7 +15,7 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-(ns ai.miniforge.workflow.dag-plan-dependents
+(ns ai.miniforge.workflow.dag-plan-other-tasks
   "Give each DAG task the plan's tasks whose work its worktree does not hold:
    every task but itself and those it depends on. A task that depends on it
    builds on its change; any other meets it in the review of the whole run.

@@ -15,9 +15,9 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-(ns ai.miniforge.workflow.dag-plan-dependents-test
+(ns ai.miniforge.workflow.dag-plan-other-tasks-test
   (:require
-   [ai.miniforge.workflow.dag-plan-dependents :as sut]
+   [ai.miniforge.workflow.dag-plan-other-tasks :as sut]
    [clojure.test :refer [deftest testing is]]))
 
 ;------------------------------------------------------------------------------ Layer 0
