@@ -23,6 +23,7 @@
    [ai.miniforge.agent-environment-kubernetes.interface :as kube]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.content-hash.interface :as hash]
+   [ai.miniforge.ledger-store.interface :as ledger]
    [ai.miniforge.ledger-store.interface.protocol :as store]
    [ai.miniforge.resource-cleanup.interface :as cleanup]
    [ai.miniforge.sandbox-admission.interface :as admission]
@@ -32,6 +33,8 @@
    [ai.miniforge.sandbox-http.orders-acquisition :as launch]
    [ai.miniforge.sandbox-http.orders-approval :as approval]
    [ai.miniforge.sandbox-http.orders-installation :as installation]
+   [ai.miniforge.sandbox-http.orders-runtime :as runtime]
+   [ai.miniforge.sandbox-http.worker :as worker]
    [ai.miniforge.sandbox-lifecycle.interface.cancellation :as cancel]
    [ai.miniforge.sandbox.controller-checks :as checks]
    [ai.miniforge.sandbox.orders-application :as orders]
@@ -155,12 +158,28 @@
 (deftest ^{:stratum 0} test-expiry-during-final-cancellation-read
   (doseq [[placement session] [[1 2] [2 1]]]
     (let [now (atom w/epoch) end (.plusSeconds w/epoch placement) resolved? (atom false)
-          config {:ports {:clock #(deref now)} :session-until! (constantly (.plusSeconds w/epoch session))}
+          config {:ports {:clock #(deref now)} :exclusive-endpoint? (constantly true) :session-until! (constantly (.plusSeconds w/epoch session))}
           resolve! (fn [_] (reset! resolved? true) {:expires-at end})
           read! (fn [& _] (when @resolved? (reset! now (.plusSeconds w/epoch 1))) :clear)]
       (with-redefs [cancel/state! read!]
         (is (not (#'launch/available? config (random-uuid) {:resolve! resolve!})))
         (is (= (.plusSeconds w/epoch 1) @now))))))
+
+(deftest ^{:stratum 0} last-submission-check
+  (let [end (.plusSeconds w/epoch 60)
+        current (atom true)
+        resolve! (constantly {:expires-at end})
+        check! #(#'launch/available? % (random-uuid) {:resolve! resolve!})
+        cfg {:session-until! (constantly end) :exclusive-endpoint? (fn [_ _] @current) :ports {:clock (constantly w/epoch)}}]
+    (with-redefs [cancel/state! (constantly :clear)]
+      (is (check! cfg))
+      (is (not (check! (assoc cfg :session-until! (fn [_] (reset! current false) end)))))
+      (reset! current true)
+      (let [thread (Thread/currentThread)
+            clock (fn [] (.interrupt thread) w/epoch)
+            result (try [(boolean (check! (assoc-in cfg [:ports :clock] clock))) (.isInterrupted thread)]
+                        (finally (Thread/interrupted)))]
+        (is (= [false true] result))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -262,14 +281,21 @@
         enabled (atom true)
         run (script cluster scenario calls enabled transport)
         exclusive? (atom true)
+        staged? (atom false)
+        session! (fn [session]
+                   (when (and @staged? (= :late scenario)) (reset! exclusive? false))
+                   ((:session-until! launch) session))
         trust! (fn [uid digest] (and (= uid cluster) (= digest pin-hash) @exclusive?))
         stage! staging/invoke!
         now (atom w/epoch)
         staged! (fn [dir bytes invoke!]
                   (stage! dir bytes (fn [file]
-                                      (when (and (#{:expired :backend} scenario) (= :identity (first (peek @calls)))
+                                      (when (and (#{:expired :backend :late} scenario) (= :identity (first (peek @calls)))
                                                  (= 2 (count (filter #(= :probe (first %)) @calls))))
-                                        (if (= :expired scenario) (reset! now (:expires-at cfg)) (reset! exclusive? false)))
+                                        (case scenario
+                                          :late (reset! staged? true)
+                                          :expired (reset! now (:expires-at cfg))
+                                          :backend (reset! exclusive? false)))
                                       (invoke! file))))
         attach acquisition/attach
         capture (fn [worker runtime]
@@ -300,10 +326,10 @@
               nested (Files/createTempDirectory parent "nested-" (make-array FileAttribute 0))]
           (doseq [[a b] [[parent parent] [parent nested] [nested parent] [parent absent] [absent parent]]]
             (is (= :blocked (launch/acquire! (assoc launch :credentials a :transport-directory b) id))))))
-      (let [result (launch/acquire! (assoc-in (assoc launch :authorized? (fn [_] @enabled) :exclusive-endpoint? trust!) [:ports :clock] #(deref now)) id)]
+      (let [result (launch/acquire! (assoc-in (assoc launch :authorized? (fn [_] @enabled) :exclusive-endpoint? trust! :session-until! session!) [:ports :clock] #(deref now)) id)]
         (case scenario
-          (:withdraw :retarget :unsafe :expired :backend) (do (is (= :failed result))
-                                                              (is (= "failed" (:state ((:snapshot! cfg) id)))))
+          (:withdraw :retarget :unsafe :expired :backend :late) (do (is (= :failed result))
+                                                                    (is (= "failed" (:state ((:snapshot! cfg) id)))))
           (:wrong :changed) (is (= :blocked result))
           :success (do (is (= :acquired result))
                        (is (= "seeding" (:state ((:snapshot! cfg) id)))))
@@ -328,6 +354,63 @@
               (is (= [:create "https://first.invalid"] (last @calls)))))
         :else (is (empty? creates))))))
 
+(defn- ^{:stratum 1} restart! [review scenario pin-hash {:keys [fence ports] :as config} id events]
+  (let [[cfg basis launch] (settings config id review pin-hash)
+        {:keys [cluster exclusive-endpoint? transport-directory]} launch
+        calls (atom [])
+        run (script cluster scenario calls (atom true) transport)
+        build kube/create-provider
+        attach acquisition/attach
+        drop-result (fn [worker rt]
+                      (let [bound (attach worker rt)]
+                        (assoc bound :observe! (fn [handle] ((:observe! bound) handle) nil))))
+        signed (handoff/under-fence! fence #(approval/confirm! cfg basis true))
+        lost? (= :lost scenario)]
+    (is (map? signed))
+    (with-redefs [kube/create-provider #(build % run) acquisition/attach drop-result]
+      (is (= :unconfirmed (launch/acquire! launch id))))
+    (is (= 3 (count (events))))
+    (let [reopen #(ledger/pin-store (ledger/file-ledger (:leases (:runtime launch))) (:expected (:runtime launch)))
+          entry #(-> (reopen) store/entries first :ledger/entry)
+          before (entry)
+          reviewed (assoc review :approval (handoff/under-fence! fence #(approval/confirm! cfg basis false)))
+          installation (update (:installation launch) :ledger (fn [_] (ledger/file-ledger (get-in launch [:installation :directory]))))
+          setup (assoc launch :principal (:principal signed) :installation installation
+                       :approved! (constantly reviewed) :clock (:clock ports))
+          fresh (handoff/under-fence! fence #(runtime/prepare! setup basis))
+          read! (if lost? (script cluster :absent calls (atom true) transport) run)
+          provider (kube/guard-acquisition (build (:settings (:provider fresh)) read!) cluster (constantly false)
+                                           transport-directory pin-hash exclusive-endpoint?)
+          base (assoc (:runtime launch) :provider provider)
+          scope {:grant-id (:entry/grant-id before) :generation 1 :request (:entry/request before)
+                 :binding (:entry/recovery-binding before)}
+          authorized (assoc base :authorize-recovery? (fn [who asked] (and (= who (:acting base)) (= asked scope))))
+          recover! (fn [rt]
+                     (if lost?
+                       (let [later (assoc ports :clock (constantly (.plusSeconds w/epoch 901)))
+                             c (#'acquisition/connect later rt)]
+                         (handoff/under-fence! fence #(get-in (env/reconcile-stale! c (:acting rt)) [:sweep/settled 0])))
+                       (worker/recover! (dissoc (attach config rt) :start! :observe!) id)))
+          checkpoint @calls]
+      (is (= signed (:approval reviewed)))
+      (is (= (if lost? :state/provisioning :state/provisioned) (:entry/state before)))
+      (is (= lost? (nil? (:entry/environment before))))
+      (is (= (:binding scope) (provider/recovery-binding provider)))
+      (doseq [wrong [base (update-in authorized [:provider :settings] dissoc :kubernetes/services)]]
+        (let [result (recover! wrong)]
+          (is (if lost? (anomaly/anomaly? (:stale/anomaly result)) (= :unconfirmed result))))
+        (is (= before (entry)))
+        (is (= 3 (count (events))))
+        (is (= checkpoint @calls)))
+      (if lost?
+        (do (is (= :state/released (:stale/state (recover! authorized))))
+            (is (= :state/released (:entry/state (entry))))
+            (is (= 3 (count (events)))))
+        (do (is (= :acquired (recover! authorized)))
+            (is (= "seeding" (:state ((:snapshot! cfg) id))))
+            (is (= 4 (count (events))))))
+      (is (= (if lost? 1 3) (count (filter #(= :create (first %)) @calls)))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-recovery-without-a-namespace-uid
@@ -348,8 +431,9 @@
         digest (:digest (data/local-orders (:input input)))]
     (with-redefs [fx/context (assoc-in fx/context [:targets :plan :plan-digest] digest)
                   fx/command (assoc-in fx/command [:mutation :body "arguments" "planDigest"] digest)]
+      (doseq [scenario [:lost :success]] (w/exercise! (partial restart! input scenario approved)))
       (doseq [scenario [:replace :cancel :ready]] (w/exercise! (partial exercise! input scenario approved)))
-      (doseq [scenario [:changed :wrong :withdraw :retarget :pin :lost :unsafe :expired :backend :unreadable :success]]
+      (doseq [scenario [:changed :wrong :withdraw :retarget :pin :lost :unsafe :expired :backend :late :unreadable :success]]
         (w/exercise! (partial guarded! input scenario approved))))))
 
 (comment (test-one-permit-through-the-signed-approval-and-provider))

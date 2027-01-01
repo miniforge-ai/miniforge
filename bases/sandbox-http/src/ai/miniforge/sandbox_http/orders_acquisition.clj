@@ -75,11 +75,13 @@
     (when (and approved (clear? config id))
       {:settings (assoc cfg :current? current?) :basis basis :original approved})))
 
-(defn- ^{:stratum 1} available? [{:keys [ports session-until!] :as config} id {:keys [resolve! basis session]}]
+(defn- ^{:stratum 1} available? [{:keys [ports session-until! exclusive-endpoint? cluster transport-hash] :as config} id {:keys [resolve! basis session]}]
   (let [end (when (clear? config id) (:expires-at (resolve! basis)))
         until (when end (session-until! session))
-        now (when (and (instance? java.time.Instant until) (clear? config id)) ((:clock ports)))]
-    (and (instance? java.time.Instant now) (.isBefore ^java.time.Instant now end) (.isBefore ^java.time.Instant now until))))
+        now (when (and (instance? java.time.Instant until) (clear? config id)
+                       (true? (exclusive-endpoint? cluster transport-hash))) ((:clock ports)))]
+    (and (instance? java.time.Instant now) (.isBefore ^java.time.Instant now end) (.isBefore ^java.time.Instant now until)
+         (not (.isInterrupted (Thread/currentThread))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -88,7 +90,8 @@
    runtime, approved kube-system UUID in :cluster, approved policy, credential installation,
    dedicated private runtime Path in :transport-directory,
    current! session lookup, session-until! for the verified session deadline and a read-only review!.
-   Require exclusive-endpoint? to confirm the approved cluster alone authenticates under that transport."
+   Require exclusive-endpoint? to confirm only the approved cluster authenticates under that transport.
+   Hold that decision stable under the authority fence through submission."
   [config id]
   (try+
     (let [{:keys [fence ports runtime current! review! authorized? session-until! exclusive-endpoint?]} (when (response/plain? config) config)

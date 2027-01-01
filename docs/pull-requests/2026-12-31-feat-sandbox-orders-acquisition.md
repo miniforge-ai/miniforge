@@ -62,6 +62,10 @@ check the create uses the same endpoint as the identity read.
 Lose a create response, redirect recovery and withhold the release
 acknowledgement in separate tests. Change the proxy and trust data
 after lookup. Check the create receives the original transport.
+Rebuild the provider with submission disabled after a lost namespace
+reply and after lease publication. Require the original store, binding
+and independent decision. Confirmed absence settles only the reservation.
+Only a confirmed original lease can resume seeding.
 Confirm that a release error retains the ledger diagnostic.
 
 ## Deployment Plan
@@ -88,7 +92,10 @@ starting the runner.
 Bind `:session-until!` to `(partial registry/session-until! ports)` for
 the local session registry. Look up the original session's absolute
 expiry by its verified ID. The clock sample after the last cancellation
-read must precede both session and placement expiry.
+read and endpoint check must precede both session and placement expiry.
+The worker checks for interruption after sampling the clock. Serialize
+changes to endpoint trust under the same submission fence. The host must
+keep the decision stable until the namespace submission returns.
 
 Require `:exclusive-endpoint?` to verify the cluster UUID and approved
 transport digest against trusted installation records before loading
