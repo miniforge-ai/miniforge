@@ -16,100 +16,44 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.sandbox-client.accepted
-  "Remember the action of an authenticated create acceptance across local commands.
-   A receipt selects a verifier. It cannot establish successful completion."
+  "Keep local create and action receipts independent of the replay transport."
   (:require
-   [ai.miniforge.file-durability.interface :as disk]
    [ai.miniforge.resource-cleanup.interface :as cleanup]
-   [ai.miniforge.runtime-signing.interface :as signing]
    [ai.miniforge.sandbox-client.local-path :as local-path]
-   [clojure.string :as str])
-  (:import
-   (java.nio.file FileAlreadyExistsException Files LinkOption OpenOption Path)
-   (java.nio.file.attribute FileAttribute PosixFilePermissions)
-   (java.util Arrays)))
+   [ai.miniforge.sandbox-client.receipt-store :as store]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} binding-for [{:keys [^Path path pins enrollment]} id]
-  (let [links (into-array LinkOption [LinkOption/NOFOLLOW_LINKS])
-        owner (signing/process-owner)
-        dir (.getParent path)]
-    (when (and (uuid? id) (local-path/private-directory? dir owner links)
-               (Files/isRegularFile path links) (= owner (Files/getOwner path links)))
-      (let [{:keys [tenant operator target]} pins
-            data [:sandbox/create-v1 tenant operator target (:identity/caller enrollment) (str id)
-                  (Files/getAttribute path "unix:dev" links) (Files/getAttribute path "unix:ino" links)]]
-        {:file (.resolve dir (str "create-" id ".receipt")) :owner owner
-         :bytes (.getBytes (str/join "\n" data) "UTF-8")}))))
-
-(defn- ^{:stratum 0} matches? [{:keys [file owner ^bytes bytes]} count-links]
-  (let [links (into-array LinkOption [LinkOption/NOFOLLOW_LINKS])]
-    (and file (Files/isRegularFile file links) (= owner (Files/getOwner file links))
-         (= count-links (Files/getAttribute file "unix:nlink" links))
-         (= "rw-------" (PosixFilePermissions/toString (Files/getPosixFilePermissions file links)))
-         (with-open [in (Files/newInputStream file (into-array OpenOption [LinkOption/NOFOLLOW_LINKS]))]
-           (Arrays/equals bytes (.readNBytes in (inc (alength bytes))))))))
-
-(defn- ^{:stratum 0} confirm! [{:keys [^Path file]}]
-  (let [target (.toFile file)]
-    (= target (disk/confirm! target))))
-
-(defn- ^{:stratum 0} finish-link! [^Path file]
-  ;; A process can die between linking the completed file and unlinking
-  ;; its staging name. Only that exact private sibling may be removed.
-  (let [prefix (str (.getFileName file) ".")
-        links (into-array LinkOption [LinkOption/NOFOLLOW_LINKS])]
-    (with-open [entries (Files/newDirectoryStream (.getParent file) (str prefix "*.tmp"))]
-      (doseq [^Path other entries
-              :let [name (str (.getFileName other))
-                    token (subs name (count prefix) (- (count name) 4))]
-              :when (and (= 36 (count token)) (= token (str (parse-uuid token)))
-                         (Files/isRegularFile other links) (Files/isSameFile file other))]
-        (Files/deleteIfExists other)))))
-
-(defn- ^{:stratum 0} publish! [{:keys [^Path file bytes]}]
-  (let [mode (PosixFilePermissions/asFileAttribute (PosixFilePermissions/fromString "rw-------"))
-        tmp (.resolveSibling file (str (.getFileName file) "." (random-uuid) ".tmp"))]
-    (Files/createFile tmp (into-array FileAttribute [mode]))
-    (cleanup/finish!
-     (fn []
-       (when (= (.toFile tmp) (disk/write-temporary-bytes! (.toFile tmp) bytes))
-         (try
-           (local-path/link! file tmp)
-           (catch FileAlreadyExistsException _ nil))))
-     #(Files/deleteIfExists tmp))))
-
-;------------------------------------------------------------------------------ Layer 1
-
-(defn- ^{:stratum 1} lookup! [settings pins id]
-  (let [record (when (= pins (:pins settings)) (binding-for settings id))]
-    (when (and (matches? record 1) (confirm! record))
-      {:pins pins :operation id :action :sandbox/create})))
-
-(defn- ^{:stratum 1} remember! [settings result]
+(defn- ^{:stratum 0} remember! [settings result]
   (let [id (parse-uuid (get-in result [:value "operationId"]))
         pending {:outcome :uncertain :operation-id id}]
     (try
-      (let [record (binding-for settings id)]
-        (when (and record (Files/notExists (:file record) (into-array LinkOption [LinkOption/NOFOLLOW_LINKS])))
-          (publish! record))
-        (when (matches? record 2) (finish-link! (:file record)))
-        (if (and (matches? record 1) (confirm! record))
-          result pending))
+      (let [record (store/binding-for settings id)]
+        (if (and record (store/missing? (:file (:result record))) (store/persist! record)) result pending))
       (catch Exception error
         (when-let [fatal (cleanup/fatal-cause error)] (cleanup/propagate! fatal))
         pending))))
 
-;------------------------------------------------------------------------------ Layer 2
+(defn ^{:stratum 0} record-result! [{:keys [owner pins] :as local} receipt]
+  (try
+    (let [id (:operation receipt)
+          body (store/encode pins id receipt)
+          create (when body (store/binding-for (assoc local :enrollment owner) id))
+          result (:result create)]
+      (when (and result (store/missing? (:file create))
+                 (store/persist! (assoc result :bytes (.getBytes (str (:prefix result) body) "UTF-8"))))
+        true))
+    (catch Exception error
+      (when-let [fatal (cleanup/fatal-cause error)] (cleanup/propagate! fatal))
+      nil)))
 
-(defn ^{:stratum 2} invoke! [client! settings command]
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} invoke! [client! settings command]
   (let [create? (= :create (first command))
         result (if (and create? (not (local-path/receipts-ready? settings)))
                  {:outcome :unavailable}
-                 (client! (assoc settings :action-receipt! (partial lookup! settings)) command))]
+                 (client! (assoc settings :action-receipt! (partial store/lookup! settings)) command))]
     (if (and create? (= :accepted (:outcome result)))
       (remember! settings result)
       result)))
-
-(comment (matches? nil 1))

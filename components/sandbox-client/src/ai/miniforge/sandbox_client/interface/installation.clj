@@ -71,6 +71,13 @@
          (= owner (Files/getOwner path links))
          (#{"rw-------" "r--------"} (PosixFilePermissions/toString (Files/getPosixFilePermissions path links))))))
 
+(defn ^{:stratum 0} record-result!
+  "Trusted service only. Publish a separately confirmed reset or clone
+   receipt in the active private installation under its service fence.
+   Never pass status, event data or a caller-supplied receipt here."
+  [local receipt]
+  (accepted/record-result! local receipt))
+
 (defn ^{:stratum 0} invoke!
   "Use only with the trusted installation returned by read!. Protect its
    root and ancestors throughout the call. Remember accepted creates
