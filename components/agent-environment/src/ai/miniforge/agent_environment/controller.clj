@@ -26,6 +26,7 @@
    [ai.miniforge.agent-environment.lease :as lease]
    [ai.miniforge.agent-environment.ledger :as ledger]
    [ai.miniforge.agent-environment.receipt :as receipt]
+   [ai.miniforge.agent-environment.recovery :as recovery]
    [ai.miniforge.agent-environment.refusal :as refusal]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.execution-grant.interface :as grant]))
@@ -45,7 +46,7 @@
       false)))
 
 (defn ^{:stratum 0} create
-  [{:keys [provider clock sleep! emit! spans! persist! ledger current-grant claim-ttl-ms judge
+  [{:keys [provider clock authorize-recovery? sleep! emit! spans! persist! ledger current-grant claim-ttl-ms judge
            model-grant-directory model-authority-pin verify-model-owner-gone!]
     :or {sleep! pause claim-ttl-ms lease/default-claim-ttl-ms}}]
   (anomaly/let-ok [opened (when model-grant-directory (grant/open-admission-store! model-grant-directory))]
@@ -54,6 +55,7 @@
       (let [store (when opened (assoc opened :store/verify-owner-gone! verify-model-owner-gone!))]
         (cond-> {:controller/id (random-uuid)
                  :controller/provider provider
+                 :controller/authorize-recovery? authorize-recovery?
                  :controller/clock clock
                  :controller/sleep! sleep!
                  :controller/spans! spans!
@@ -103,10 +105,10 @@
   "The entry a claim leaves: a reservation under `claim` when `request` has
    not expired at `now` and its decision against `existing` then is `:new`,
    else `existing`."
-  [request claim grant-id now existing]
+  [request claim grant-id now existing pin]
   (if (and (not (lease/expired? request now))
            (= :new (:decision/kind (lease/acquire-decision existing request now))))
-    (lease/reserve existing request claim grant-id)
+    (recovery/bound (lease/reserve existing request claim grant-id) pin)
     existing))
 
 (defn- ^{:stratum 0} settled
@@ -230,19 +232,23 @@
    and `grant-id`, the grant that authorized the acquire."
   [controller request grant-id & [initial?]]
   (let [clock (:controller/clock controller)
-        at (volatile! (clock))]
-    (if (lease/expired? request @at)
-      (lease/decision :refuse :anomalies.agent-environment/request-expired)
+        at (volatile! (clock))
+        pin (recovery/identity-of (:controller/provider controller))]
+    (cond
+      (not (recovery/valid? pin)) (lease/decision :refuse :anomalies.agent-environment/preflight-failed)
+      (lease/expired? request @at) (lease/decision :refuse :anomalies.agent-environment/request-expired)
+      :else
       (anomaly/let-ok [changed (ledger/change! (:controller/ledger controller)
                                                (lease/request-key request)
                                                (fn [existing]
                                                  (let [now (vreset! at (clock))]
-                                                   (if (and initial? (some? existing))
+                                                   (if (or (and initial? (some? existing)) (not (recovery/matches? pin existing)))
                                                      existing
-                                                     (claimed request (claim-for controller now) grant-id now existing)))))]
-        (if (and initial? (some? (:ledger/before changed)))
-          (lease/decision :refuse :anomalies.agent-environment/acquire-in-flight)
-          (decided request @at changed))))))
+                                                     (claimed request (claim-for controller now) grant-id now existing pin)))))]
+        (cond
+          (not (recovery/matches? pin (:ledger/before changed))) (lease/decision :refuse :anomalies.agent-environment/grant-denied)
+          (and initial? (some? (:ledger/before changed))) (lease/decision :refuse :anomalies.agent-environment/acquire-in-flight)
+          :else (decided request @at changed))))))
 
 (defn ^{:stratum 1} settle!
   "Apply `f` to the entry `lease` names, only while it is still current:

@@ -23,7 +23,7 @@
    waiting for a replayed acquire."
   (:require
    [ai.miniforge.agent-environment.controller :as controller]
-   [ai.miniforge.agent-environment.interface.protocol :as protocol]
+   [ai.miniforge.agent-environment.recovery :as recovery]
    [ai.miniforge.agent-environment.lease :as lease]
    [ai.miniforge.agent-environment.ledger :as ledger]
    [ai.miniforge.agent-environment.lifecycle.cleanup :as cleanup]
@@ -77,7 +77,7 @@
    namespace the provider could not be asked about, or nil."
   [c acting entry]
   (let [target (controller/target entry)
-        observed (protocol/observe (support/provider c) target)]
+        observed (recovery/observe! c acting entry target false)]
     (cond
       (anomaly/anomaly? observed) {:sweep/unobserved (:target/namespace target)}
       (lease/orphan? entry observed) (deleted-orphan! c acting entry target observed)

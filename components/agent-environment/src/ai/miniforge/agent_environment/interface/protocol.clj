@@ -66,6 +66,12 @@
   {:provision/submission :not-submitted :provision/uid nil
    :provision/steps [{:step/name :step/namespace :step/outcome :outcome/failed}]})
 
+(defprotocol ^{:stratum 0} RecoveryBinding
+  "Optional immutable identity of a provider installation. Return a lowercase
+   64-digit digest of the independently approved provider identity, or
+   :recovery/unbound for legacy installations. This grants no authority."
+  (recovery-binding [provider]))
+
 (defprotocol ^{:stratum 0} StagedProvision
   "Optional handoff for callers holding a submission fence."
   (start-provision! [provider target request]
