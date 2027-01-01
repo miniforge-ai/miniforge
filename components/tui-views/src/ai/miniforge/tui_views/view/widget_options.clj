@@ -40,4 +40,13 @@
                  0)]
     (mapv (fn [c] (if (= :flex (:width c)) (assoc c :width flex-w) c)) columns)))
 
+(defn ^{:stratum 0} tree-offset
+  "Chat pins to the end until scrolled. Evidence follows selection."
+  [model data-fn selected node-count rows]
+  (let [limit (max 0 (- node-count rows))]
+    (case data-fn
+      :project/chat-messages (min limit (or (get-in model [:chat :scroll-offset]) limit))
+      :project/evidence-tree (min limit (max 0 (- (inc (or selected 0)) rows)))
+      0)))
+
 (comment :leave-this-here)

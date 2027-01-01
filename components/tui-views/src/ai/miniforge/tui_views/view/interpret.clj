@@ -105,16 +105,6 @@
   (let [project-fn (project/get-projection data-fn)
         nodes (project-fn (assoc model :_panel-cols cols))
         expanded (or (get-in model [:detail :expanded-nodes]) #{0})
-        n (count nodes)
-        chat? (= data-fn :project/chat-messages)
-        ;; Chat: user scroll-offset (nil = pinned to bottom), else 0
-        max-scroll (max 0 (- n rows))
-        scroll (if chat?
-                 (let [user-offset (get-in model [:chat :scroll-offset])]
-                   (if (nil? user-offset)
-                     max-scroll   ;; pinned to bottom
-                     (min user-offset max-scroll)))
-                 0)
         ;; Per-pane selection: only show highlight on the focused pane
         focused-pane (get-in model [:detail :focused-pane] 0)
         focused? (or (nil? pane-id) (= pane-id focused-pane))
@@ -127,7 +117,7 @@
                  {:nodes nodes
                   :expanded expanded
                   :selected selected
-                  :scroll-offset scroll})))
+                  :scroll-offset (options/tree-offset model data-fn selected (count nodes) rows)})))
 
 (defn ^{:stratum 0} render-kanban-widget
   "Render a kanban widget from spec."
