@@ -31,9 +31,17 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(defn- ^{:stratum 0} monotonic [clock]
+  (let [previous (volatile! Instant/MIN)]
+    (fn []
+      (let [at (clock)]
+        (vreset! previous (when (and @previous (instance? Instant at)
+                                     (not (.isBefore ^Instant at @previous)))
+                            at))))))
+
 (defn- ^{:stratum 0} deadline [now expires {:keys [until child approval]}]
   (let [limit (first (sort [expires until (:expires child) (:expires approval)]))]
-    (when (.isBefore ^Instant now limit) {:admission/expires-at limit})))
+    (when (and (instance? Instant now) (.isBefore ^Instant now limit)) {:admission/expires-at limit})))
 
 (defn- ^{:stratum 0} held? [lock]
   (and (instance? ReentrantLock lock) (.isHeldByCurrentThread ^ReentrantLock lock)
@@ -74,7 +82,8 @@
                                 {:keys [root child target policy authorized? until] :as facts} now]
   (let [{:keys [claim]} (admission/execution-allocation context root child now)
         lease (:lease target)]
-    (and claim (= expected-intent (:intent claim))
+    (and claim (= #{:root :child :approval :target :policy :authorized? :until :operator :agent :snapshot :object} (set (keys facts)))
+         (= expected-intent (:intent claim))
          (not= (:principal owner) (:session owner)) (not= (:principal (:recipient context)) (:session (:recipient context)))
          (true? authorized?) (instance? Instant until) (.isBefore ^Instant now until)
          (= policy (:policy scope)) (= (:lease scope) (target-digest target))
@@ -97,17 +106,19 @@
   [{:keys [fence clock checker current! confirm-active!] :as ports} context]
   (try+
     (let [ready (and (held? fence) (intent/plain? context) (every? fn? [clock checker current! confirm-active!]))
-          before (when ready (clock))
+          sample! (monotonic clock)
+          guarded (assoc ports :clock sample!)
+          before (when ready (sample!))
           facts (when (instance? Instant before) (current! context))
           target (:target facts)
           active (when (and (intent/plain? facts) (approved? ports context facts before)
-                            (held-claim? ports context facts) (held? fence))
+                            (held-claim? guarded context facts) (deadline (sample!) (:until facts) facts) (held? fence))
                    (confirm-active! target))
           expires (:environment/expires-at active)
-          fresh (when (and (instance? Instant expires) (= (:lease target) (:environment/lease active))
-                           (held? fence) (held-claim? ports context facts))
+          fresh (when (and (intent/plain? active) (instance? Instant expires) (= (:lease target) (:environment/lease active))
+                           (held? fence) (held-claim? guarded context facts))
                   (current! context))
-          now (when (and fresh (= facts fresh) (approved? ports context fresh before)) (clock))]
+          now (when (and fresh (= facts fresh) (intent/plain? fresh) (approved? ports context fresh before)) (sample!))]
       (when (and (instance? Instant now) (held? fence) (not (.isBefore ^Instant now before)))
         (deadline now expires facts)))
     (catch Object _

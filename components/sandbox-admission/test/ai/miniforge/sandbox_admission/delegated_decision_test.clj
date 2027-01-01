@@ -120,4 +120,28 @@
           (is (= {:admission/expires-at (:until current)} (check (constantly nil))))
           (finally (.unlock fence)))))))
 
+(deftest ^{:stratum 2} use-the-shortest-live-deadline
+  (fx/with-store
+    (fn [open]
+      (let [[{:keys [fence] :as ports} ctx current now pool claim] (prepare (open))
+            later (.plusSeconds now 30)
+            earlier (.plusSeconds now 4)
+            target (:target current)
+            live (fn [expires] (constantly {:environment/lease (:lease target) :environment/expires-at expires}))
+            check (fn [facts expiry]
+                    (decision/confirm! (assoc ports :current! (constantly facts) :confirm-active! (live expiry)) ctx))
+            longer (assoc current :until later)]
+        (is (= :reserved (admission/reserve! (open) pool claim)))
+        (.lock fence)
+        (try
+          (is (nil? (check current now)))
+          (is (= {:admission/expires-at earlier} (check current earlier)))
+          (is (= {:admission/expires-at (get-in current [:approval :expires])} (check longer later)))
+          (is (= {:admission/expires-at (get-in current [:child :expires])}
+                 (check (assoc-in longer [:approval :expires] later) later)))
+          (let [samples (atom [now (:until current) now now now now])
+                sample! #(or (ffirst (swap-vals! samples next)) now)]
+            (is (nil? (decision/confirm! (assoc ports :clock sample!) ctx))))
+          (finally (.unlock fence)))))))
+
 (comment (require-the-live-authorized-reservation))
