@@ -19,6 +19,7 @@
   (:require
    [ai.miniforge.agent-environment-kubernetes.fixtures :as fx]
    [ai.miniforge.agent-environment-kubernetes.handle :as handle]
+   [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]
    [ai.miniforge.agent-environment-kubernetes.interface :as kube]
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
    [ai.miniforge.anomaly.interface :as anomaly]
@@ -40,6 +41,7 @@
 (defn- ^{:stratum 0} answer [ready]
   (-> (json/parse-string (fx/pod-json "dedicated-kernel" fx/kata ready) true)
       (assoc :kind "Pod" :apiVersion "v1")
+      (assoc-in [:spec :containers] [{:name "workload"}])
       (update :metadata assoc :uid (str (random-uuid)) :namespace fx/namespace-name :name fx/pod)))
 
 (defn- ^{:stratum 0} reply [pod]
@@ -52,15 +54,22 @@
         trusted? (atom true)
         settings (fx/settings)
         profile (handle/profile-hash settings :isolation/dedicated-kernel)
-        listed (fx/listing (str cluster) (fx/namespace-metadata fx/uid "dedicated-kernel" profile))
+        uid (str (random-uuid))
+        meta (fx/namespace-metadata uid "dedicated-kernel" profile)
+        listed (fx/listing (str cluster) (case response
+                                           :no-uid (dissoc meta :uid)
+                                           :invalid-uid (assoc meta :uid " ")
+                                           :missing nil
+                                           meta))
         run (fn [_ args _]
               (case (vec (take 2 args))
                 ["config" "view"] (fx/result 0 (if (some #{"--raw"} args) transport fx/server))
                 ["get" "namespace"] (do (reset! trusted? (not= :withdraw response)) (fx/result 0 listed))
-                ["get" "pod"] (do (is (some #{"--ignore-not-found=true"} args)) response)))
+                ["get" "pod"] (do (is (some #{"--ignore-not-found=true"} args))
+                                  (if (fn? response) (reply (response (manifests/pod-name uid))) response))))
         provider (kube/guard-acquisition (kube/create-provider settings run) cluster (constantly false)
                                          directory (hash/content-hash transport) (fn [_ _] @trusted?))]
-    (protocol/observe provider (fx/target-with (handle/environment-uid (str cluster) fx/uid)))))
+    (protocol/observe provider (fx/target-with (handle/environment-uid (str cluster) uid)))))
 
 (deftest ^{:stratum 1} recovery-installation
   (let [dir (Files/createTempDirectory "pinned-" (make-array FileAttribute 0))
@@ -68,6 +77,7 @@
         cluster (random-uuid)
         digest (hash/content-hash transport)
         input (atom transport)
+        observed (atom cluster)
         calls (atom [])
         run (fn [settings args _]
               (is (true? (:kubernetes/disable-kuberc? settings)))
@@ -75,7 +85,12 @@
               (if (some #{"--flatten"} args)
                 (fx/result 0 @input)
                 (do (is (= transport (slurp (:kubernetes/kubeconfig settings))))
-                    (fx/result 0 fx/server))))
+                    (case (vec (take 2 args))
+                      ["get" "namespace"] (reply {:metadata {:name "kube-system" :uid (str @observed)}})
+                      ["get" "nodes"] (fx/result 0 "node/one")
+                      ["get" "runtimeclass"] (fx/result 0 "runtimeclass/kata")
+                      ["get" "--raw"] (fx/result 0 "ok")
+                      ["config" "view"] (fx/result 0 fx/server)))))
         initial (kube/create-provider (fx/settings) run)
         bind (fn [provider expected trust!]
                (kube/guard-acquisition provider cluster (constantly false) root expected trust!))
@@ -100,6 +115,8 @@
          (is (= (binding-of guarded) (binding-of restored)))
          (is (not= (binding-of guarded) (binding-of (assoc-in restored [:settings :kubernetes/services] fx/services))))
          (reset! input "changed")
+         (is (= [] (protocol/probe guarded fx/request)))
+         (reset! observed (random-uuid))
          (is (= [:anomalies.agent-environment-kubernetes/cluster-mismatch] (protocol/probe guarded fx/request)))))
      #(Files/delete dir))))
 
@@ -108,21 +125,28 @@
 (deftest ^{:stratum 2} incomplete-pod-reads
   (let [dir (Files/createTempDirectory "pod-" (make-array FileAttribute 0))
         observe (partial observe! (.toPath (.getCanonicalFile (.toFile dir))))
-        pod (answer "True")]
+        pod (answer "True")
+        named (fn [p] #(assoc-in p [:metadata :name] %))]
     (cleanup/finish!
      (fn []
        (testing "given loss of endpoint trust after namespace lookup → no readiness conclusion"
          (is (= :anomalies.agent-environment-kubernetes/kubectl-unavailable (anomaly/subtype (observe :withdraw)))))
        (testing "given a failed or mismatched read → recovery remains pending"
-         (doseq [response [fx/unreachable fx/not-found (fx/result 0 "{") (reply {}) (reply (assoc pod :kind "List"))
-                           (reply (assoc-in pod [:metadata :namespace] "other"))
+         (doseq [response [:no-uid :invalid-uid fx/unreachable fx/not-found (fx/result 0 "{") (reply {}) (named (assoc pod :kind "List"))
+                           (named (assoc pod :spec {}))
+                           (named (assoc-in pod [:status :conditions] [{:type "Ready"}]))
+                           (named (assoc-in pod [:status :containerStatuses] [{:name "workload"}]))
+                           (named (assoc-in pod [:metadata :namespace] "other"))
                            (reply (assoc-in pod [:metadata :name] "other"))
-                           (reply (update pod :metadata dissoc :uid))]]
+                           (named (update pod :metadata dissoc :uid))]]
            (is (anomaly/anomaly? (observe response)))))
        (testing "given confirmed absence or a real readiness result → report that state"
+         (is (contains? (observe :missing) :observed/uid))
+         (is (nil? (:observed/uid (observe :missing))))
+         (is (false? (:observed/ready? (observe (named (assoc pod :status {:phase "Pending"}))))))
          (is (false? (:observed/ready? (observe (fx/result 0 "")))))
-         (is (false? (:observed/ready? (observe (reply (answer "False"))))))
-         (is (true? (:observed/ready? (observe (reply pod)))))))
+         (is (false? (:observed/ready? (observe (named (answer "False"))))))
+         (is (true? (:observed/ready? (observe (named pod)))))))
      #(Files/delete dir))))
 
 (comment (recovery-installation))

@@ -7,7 +7,8 @@
             [ai.miniforge.agent-environment-kubernetes.handle :as handle]
             [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]
             [ai.miniforge.agent-environment-kubernetes.step :as step]
-            [ai.miniforge.agent-environment-kubernetes.worker-policy :as policy]))
+            [ai.miniforge.agent-environment-kubernetes.worker-policy :as policy]
+            [ai.miniforge.anomaly.interface :as anomaly]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -40,7 +41,7 @@
 
 (defn ^{:stratum 1} allowed?
   "Read the namespace again after the policy list to fence namespace reuse."
-  [settings run {:target/keys [namespace uid placement-id workload-uid] :as target} known pod]
+  [settings run {:target/keys [namespace uid placement-id workload-uid] :as target} known pod identify]
   (or (and (nil? placement-id) (nil? (:namespace/placement-id known)))
       (let [bound (handle/parts uid)
             placed (assoc target :target/uid (:handle/namespace-uid bound) :target/cluster-uid (:handle/cluster-uid bound))]
@@ -52,9 +53,10 @@
              (= (manifests/pod-name (:target/uid placed)) (get-in pod [:pod/metadata :name]))
              (= [(manifests/namespace-owner namespace (:target/uid placed))] (get-in pod [:pod/metadata :ownerReferences]))
              (= placement-id (get-in pod [:pod/metadata :annotations :miniforge.ai/placement-id]))
-             (policy/verified? run (policy/manifest settings placed)
-                               (get-in pod [:pod/metadata :annotations :miniforge.ai/worker-policy-uid]))
-             (= known (cluster/namespace-identity run namespace))))))
+             (anomaly/let-ok [verified (policy/verify run (policy/manifest settings placed)
+                                                      (get-in pod [:pod/metadata :annotations :miniforge.ai/worker-policy-uid]))
+                              current (when verified (identify run namespace))]
+               (= known current))))))
 
 (comment
   (unavailable? {} {:environment/placement-id "placement"}))

@@ -134,15 +134,30 @@
   [listed]
   (into {} (map (juxt (comp :name :metadata) :metadata)) (get listed :items [listed])))
 
-(defn- ^{:stratum 0} expected-pod? [{:keys [kind apiVersion metadata spec status]} namespace name]
-  (and (= "v1" apiVersion) (= "Pod" kind)
-       (= namespace (:namespace metadata)) (= name (:name metadata))
-       (string? (:uid metadata)) (not (str/blank? (:uid metadata)))
-       (map? spec) (map? status)
-       (every? #(or (nil? %) (and (vector? %) (every? map? %)))
-               [(:conditions status) (:containerStatuses status)])))
+(defn- ^{:stratum 0} named? [v]
+  (and (string? v) (not (str/blank? v))))
+
+(defn- ^{:stratum 0} namespace-read [run namespace]
+  (run ["get" "namespace" handle/cluster-namespace namespace "-o" "json" "--ignore-not-found=true"] nil))
+
+(defn- ^{:stratum 0} entries? [rows k valid?]
+  (and (vector? rows) (= (count rows) (count (set (map k rows))))
+       (every? #(and (map? %) (valid? %)) rows)))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} complete-names? [listed namespace]
+  (let [items (get listed :items [listed])
+        meta (:metadata listed)]
+    (and (vector? items) (<= 1 (count items) 2)
+         (not (:continue meta)) (not (:remainingItemCount meta))
+         (every? (fn [{:keys [metadata]}]
+                   (let [{:keys [name uid labels]} metadata
+                         generation (:miniforge.ai/lease-generation labels)]
+                     (and (or (= handle/cluster-namespace name) (= namespace name))
+                          (named? uid) (= uid (str (parse-uuid uid)))
+                          (or (nil? generation) (string? generation))))) items)
+         (= (count items) (count (metadata-by-name listed))))))
 
 (defn- ^{:stratum 1} remote-exit
   "`result` with kubectl's closing line removed when that line reports the
@@ -237,6 +252,19 @@
    :pod/runtime-class (get-in pod [:spec :runtimeClassName])
    :pod/isolation (get-in pod [:metadata :labels :miniforge.ai/isolation])})
 
+(defn- ^{:stratum 1} expected-pod? [{:keys [kind apiVersion metadata spec status]} namespace name]
+  (let [containers (:containers spec)
+        states (get status :containerStatuses [])
+        conditions (get status :conditions [])
+        names (set (map :name (when (vector? containers) containers)))]
+    (and (= "v1" apiVersion) (= "Pod" kind)
+         (= namespace (:namespace metadata)) (= name (:name metadata))
+         (named? (:uid metadata)) (not (str/includes? (:uid metadata) "/"))
+         (map? status) (contains? names manifests/container-name)
+         (entries? containers :name #(named? (:name %)))
+         (entries? conditions :type #(and (named? (:type %)) (#{"True" "False" "Unknown"} (:status %))))
+         (entries? states :name #(and (names (:name %)) (boolean? (:ready %)))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} created-outcome
@@ -266,11 +294,20 @@
    namespace fields are nil only when a read listed kube-system without it;
    any other read is an anomaly, never absence, whatever its error text says."
   [run namespace]
-  (let [result (run ["get" "namespace" handle/cluster-namespace namespace "-o" "json" "--ignore-not-found=true"] nil)
+  (let [result (namespace-read run namespace)
         listed (metadata-by-name (parsed result))
         cluster-uid (get-in listed [handle/cluster-namespace :uid])]
     (if cluster-uid
       (assoc (identity-of (get listed namespace)) :cluster/uid cluster-uid)
+      (unreadable result))))
+
+(defn ^{:stratum 2} guarded-identity [run namespace]
+  (let [result (namespace-read run namespace)
+        value (parsed result)
+        listed (when (complete-names? value namespace) (metadata-by-name value))
+        uid (get-in listed [handle/cluster-namespace :uid])]
+    (if uid
+      (assoc (identity-of (get listed namespace)) :cluster/uid uid)
       (unreadable result))))
 
 (defn ^{:stratum 2} pod-state

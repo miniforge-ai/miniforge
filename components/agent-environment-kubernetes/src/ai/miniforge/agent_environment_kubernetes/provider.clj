@@ -163,17 +163,21 @@
    carries that same label, runs on that mapping's RuntimeClass and shows
    every declared service ready: a replacement pod labelled or placed for
    weaker isolation is never ready."
-  [settings run {:target/keys [namespace] :as target} known read-pod]
+  [settings run {:target/keys [namespace] :as target} known guarded?]
   (let [uid (:namespace/uid known)
         label (:namespace/isolation known)
         runtime (when label (get-in settings [:kubernetes/runtimes (keyword "isolation" label)]))
+        read-pod (if guarded? cluster/observe-pod cluster/pod-state)
+        identify (if guarded? cluster/guarded-identity cluster/namespace-identity)
         pod (when uid (read-pod run namespace (manifests/pod-name uid)))
         environment-uid (when uid (handle/environment-uid (:cluster/uid known) uid))
         ready? (and (not (:namespace/terminating? known))
                     (handle/current-profile? settings known) (readiness/ready? settings runtime label pod)
-                    (guard/allowed? settings run target known pod))]
-    (if (anomaly/anomaly? pod) pod
-        {:observed/uid environment-uid :observed/generation (:namespace/generation known) :observed/ready? ready?})))
+                    (guard/allowed? settings run target known pod identify))]
+    (cond
+      (anomaly/anomaly? pod) pod
+      (and guarded? (anomaly/anomaly? ready?)) ready?
+      :else {:observed/uid environment-uid :observed/generation (:namespace/generation known) :observed/ready? (true? ready?)})))
 
 (defn- ^{:stratum 0} namespace-read
   "Through `run`, the observed state of `placed`'s namespace for `target`,
@@ -289,7 +293,7 @@
       (not= (:handle/namespace-uid bound) (:namespace/uid known)) (missing target)
       (and (= :checks/profile checks) (not (handle/current-profile? settings known))) (profile-changed target known)
       (and (= :checks/profile checks) (or (:target/placement-id target) (:namespace/placement-id known))
-           (not (:observed/ready? (observed-state settings run target known cluster/pod-state))))
+           (not (:observed/ready? (observed-state settings run target known false))))
       (env/port-anomaly :anomalies.agent-environment/environment-not-ready {})
       :else (f run (on-namespace target bound known)))))
 
@@ -340,16 +344,16 @@
   [{:keys [settings] :as provider} target run & [verify-namespace?]]
   (let [namespace (:target/namespace target)
         uid (:target/uid target)
-        known (cluster/namespace-identity run namespace)]
+        identify (if (::acquisition provider) cluster/guarded-identity cluster/namespace-identity)
+        known (identify run namespace)]
     (cond
       (anomaly/anomaly? known) known
       (and (::acquisition provider)
            (not= (get-in provider [::acquisition :cluster]) (:cluster/uid known))) (cluster-mismatch target known)
       (and uid (not= (:handle/cluster-uid (handle/parts uid)) (:cluster/uid known))) (cluster-mismatch target known)
-      :else (let [read-pod (if (::acquisition provider) cluster/observe-pod cluster/pod-state)
-                  seen (observed-state settings run target known read-pod)]
+      :else (let [seen (observed-state settings run target known (::acquisition provider))]
               (if (and verify-namespace? (:observed/ready? seen))
-                (anomaly/let-ok [current (cluster/namespace-identity run namespace)]
+                (anomaly/let-ok [current (identify run namespace)]
                   (assoc seen :observed/ready? (= known current)))
                 seen)))))
 

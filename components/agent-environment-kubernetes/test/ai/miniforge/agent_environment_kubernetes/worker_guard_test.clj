@@ -2,7 +2,8 @@
 ;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.agent-environment-kubernetes.worker-guard-test
-  (:require [ai.miniforge.agent-environment-kubernetes.fixtures :as fx]
+  (:require [ai.miniforge.agent-environment-kubernetes.provider :as provider]
+            [ai.miniforge.agent-environment-kubernetes.fixtures :as fx]
             [ai.miniforge.agent-environment-kubernetes.interface :as kubernetes]
             [ai.miniforge.agent-environment.interface.protocol :as protocol]
             [ai.miniforge.anomaly.interface :as anomaly]
@@ -74,3 +75,23 @@
     (swap! objects update-in ["Pod" :spec] dissoc :hostNetwork)
     (swap! objects assoc-in ["Pod" :metadata :uid] "replacement")
     (is (false? (ready? target)))))
+
+(deftest ^{:stratum 2} guarded-placement-observation
+  (let [{:keys [provider result]} (provision settings identity)
+        cluster (str (random-uuid))
+        uid (str (random-uuid))
+        target (assoc fx/target :target/uid (str cluster "/" uid) :target/placement-id placement
+                      :target/workload-uid (:provision/workload-uid result))
+        seen (fn [failure]
+               (let [reads (atom 0)
+                     run (fn [config [cmd resource :as args] stdin]
+                           (let [reply ((:runner provider) config args stdin)]
+                             (if (and (= cmd "get")
+                                      (or (and (= resource "--raw") (= :policy failure))
+                                          (and (= resource "namespace") (= 2 (swap! reads inc)) (= :namespace failure))))
+                               fx/unreachable
+                               (update reply :kubectl/out #(-> % (.replace fx/cluster-uid cluster) (.replace fx/uid uid))))))]
+                 (protocol/observe (assoc provider ::provider/acquisition {:cluster cluster} :runner run) target)))]
+    (is (true? (:observed/ready? (seen nil))))
+    (is (anomaly/anomaly? (seen :policy)))
+    (is (anomaly/anomaly? (seen :namespace)))))
