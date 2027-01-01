@@ -26,7 +26,7 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} exchange! [{:keys [source destination authorized? operation] :as pair} request action call!]
-  (let [live? #(access/current? pair)
+  (let [live? #(access/allocations? pair action)
         ports {:operation operation :source (:store (:service source)) :destination (:store (:service destination))
                :authorized? (fn [op r] (and (= request r) (live?) (true? (authorized? operation op r)) (live?)))}
         plan (:plan (:spec destination))

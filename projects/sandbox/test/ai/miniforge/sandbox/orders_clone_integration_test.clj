@@ -91,6 +91,29 @@
           (is (not (access/permitted? (assoc pair :authorized? check!) request :seed (:binding spec) (:pod spec))))
           (is (= [:read-source] @calls)))))))
 
+(defn- ^{:stratum 0} withdraw-destination! [pair request]
+  (let [spec (get-in pair [:destination :spec])]
+    (doseq [path [[:source :service :allowed?] [:authorized?]]]
+      (let [allowed (atom true)
+            subject (-> pair
+                        (assoc-in [:destination :service :allowed?] (fn [& _] @allowed))
+                        (assoc-in path (fn [& _] (reset! allowed false) true)))]
+        (is (not (access/permitted? subject request :seed (:binding spec) (:pod spec))))
+        (is (false? @allowed))))))
+
+(defn- ^{:stratum 0} withdraw-data! [pair request side]
+  (let [deliver! data/deliver!
+        armed (atom false)
+        allowed (atom true)
+        subject (-> pair
+                    (assoc-in [side :service :allowed?] (fn [& _] @allowed))
+                    (assoc :authorized? (fn [& _] (when @armed (reset! allowed false)) true)))
+        ledger (get-in pair [:destination :service :store :ledger])]
+    (with-redefs [data/deliver! (fn [& args] (reset! armed true) (apply deliver! args))]
+      (is (nil? (clone/deliver! subject request)))
+      (is (false? @allowed))
+      (is (empty? (store/entries ledger))))))
+
 (defn- ^{:stratum 0} stop-data! [pair request]
   (let [deliver! data/deliver!
         armed (atom false)
@@ -151,6 +174,8 @@
     (stop-source! pair request)
     (stop-between! pair request)
     (stop-data! pair request)
+    (withdraw-destination! pair request)
+    (withdraw-data! pair request (if (= boundary :source) :source :destination))
     (is (empty? @(:calls state)))
     (is (nil? (clone/deliver! pair request)))
     (is (nil? (clone/deliver! pair request)))

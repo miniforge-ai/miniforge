@@ -43,13 +43,24 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} permitted? [{:keys [source destination authorized? operation] :as pair} request action binding pod]
+(defn- ^{:stratum 1} guarded [pair {:keys [service]} peer]
+  (let [allowed? (fn [action binding pod]
+                   (and (current? pair) (true? ((:allowed? service) action binding pod)) (current? pair)))]
+    (assoc service :peer-fence (get-in peer [:service :fence]) :allowed? allowed?)))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} allocations? [{:keys [source destination] :as pair} action]
+  (and (current? pair)
+       (some? (access/current! (guarded pair source destination) (:spec source) :read))
+       (current? pair)
+       (some? (access/current! (guarded pair destination source) (:spec destination) action))
+       (current? pair)))
+
+(defn ^{:stratum 2} permitted? [{:keys [source destination authorized? operation] :as pair} request action binding pod]
   (let [target (:service destination)
         live? #(current? pair)
-        origin (:service source)
-        read? (fn [action bound uid]
-                (and (live?) (true? ((:allowed? origin) action bound uid)) (live?)))
-        original (assoc origin :peer-fence (:fence target) :allowed? read?)]
+        original (guarded pair source destination)]
     (and (uuid? operation)
          (not= operation (get-in request [:source :ticket :operation]))
          (not= operation (get-in request [:destination :ticket :operation]))
@@ -60,4 +71,5 @@
          (live?) (true? (authorized? operation :read-source request))
          (live?) (true? (authorized? operation :create-destination request))
          (live?) (true? (authorized? operation action request)) (live?)
-         (some? (access/permitted? original (:spec source) :read)) (live?))))
+         (some? (access/permitted? original (:spec source) :read)) (live?)
+         (true? ((:allowed? target) action binding pod)) (live?))))
