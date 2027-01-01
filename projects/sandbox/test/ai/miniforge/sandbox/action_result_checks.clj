@@ -1,0 +1,108 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.sandbox.action-result-checks
+  (:require
+   [ai.miniforge.sandbox-client.interface.operations :as client]
+   [ai.miniforge.sandbox-http.data-actions :as data]
+   [ai.miniforge.sandbox-lifecycle.interface.action-record :as action]
+   [cheshire.core :as json]
+   [clojure.test :refer [is]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} substitute! [{:keys [send!] :as settings} op path value]
+  (let [changed (atom false)
+        replace! (fn [request]
+                   (let [{:keys [body] :as response} (send! request)]
+                     (if (= (str "/v1/operations/" op "/events") (:target request))
+                       (let [page (json/parse-string (String. ^bytes body "UTF-8"))
+                             altered (if (= :source path)
+                                       (update page "events" (fn [rows] (mapv #(assoc % "sourceEnvironmentId" value) rows)))
+                                       (assoc-in page path value))
+                             wire (json/generate-string altered)]
+                         (reset! changed true)
+                         (assoc response :body (.getBytes ^String wire "UTF-8")))
+                       response)))
+        result (client/invoke! (assoc settings :send! replace!) [:status op])]
+    (is @changed)
+    (when (= ["nextCursor"] path)
+      (is (= {:outcome :uncertain :operation-id op} result)))
+    (is (contains? #{:resync :uncertain} (:outcome result)))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} finish! [service live reply call! settings]
+  (let [op (parse-uuid (get-in reply [:value "operationId"]))
+        row (first (:rows @live))
+        journal (:journal service)
+        actor (assoc (:context @live) :clock (:clock service) :confirm! (:confirm! @live))
+        config (data/ports service actor (:actions @live) identity)
+        item (action/claim! config journal row op)
+        copy? (= :sandbox/clone (:action item))
+        fresh (assoc (:lease row) :lease/task-id (random-uuid) :lease/run-id (random-uuid)
+                     :lease/environment-uid "clone")
+        lease (if copy? fresh (:lease row))
+        observation {:operation op :attempt (:correlation item) :source (str (get-in row [:object :id]))
+                     :lease lease :target (str (:lease/task-id lease)) :project (when copy? "copy")
+                     :digest (:digest item) :evidence (random-uuid) :verifier (random-uuid) :status :passed}
+        ports (assoc config :observe-result! (constantly observation))
+        receipt (assoc (select-keys observation [:operation :attempt :source :target :digest :evidence :verifier :status])
+                       :action (:action item) :request (:task-id item) :pins (:pins settings)
+                       :mapping-revision (:mapping-revision item) :revision (:revision item))
+        trusted (assoc settings :action-receipt! (fn [pins id] (when (and (= (:pins settings) pins) (= op id)) receipt)))]
+    (is (= op (:operation-id item)))
+    (is (= [3 4 5] (mapv #(action/complete! ports journal row op %) [:begin :observe :finish])))
+    (let [send! (:send! settings)
+          unavailable! (fn [req] (if (.contains ^String (:target req) "/events") {:status 404 :body (byte-array 0)} (send! req)))
+          pending (call! [:status op])]
+      (is (= :uncertain (:outcome pending)))
+      (is (= 5 (:position pending)))
+      (is (string? (:cursor pending)))
+      (is (= pending (client/invoke! (assoc settings :send! unavailable!) [:status op]))))
+    (let [offline! (fn [_ _] (throw (java.io.IOException. "offline")))
+          result (client/invoke! (assoc settings :action-receipt! offline!) [:status op])]
+      (is (= (call! [:status op]) result)))
+    (let [interrupt! (fn [_ _] (.interrupt (Thread/currentThread)) receipt)
+          result (client/invoke! (assoc settings :action-receipt! interrupt!) [:status op])
+          interrupted? (Thread/interrupted)]
+      (is interrupted?)
+      (is (= :interrupted (:outcome result))))
+    (doseq [wrong [(dissoc receipt :evidence) (update receipt :revision inc) (update receipt :mapping-revision inc)
+                   (assoc receipt :operation (random-uuid)) (assoc-in receipt [:pins :target] "other")
+                   (assoc receipt :source (str (random-uuid))) (assoc receipt :status :failed)
+                   (assoc receipt :attempt (random-uuid)) (assoc receipt :evidence (random-uuid))]]
+      (let [changed (assoc settings :action-receipt! (constantly wrong))]
+        (is (= (call! [:status op]) (client/invoke! changed [:status op])))))
+    (let [result (client/invoke! trusted [:status op])]
+      (is (= :verified (:outcome result)))
+      (is (= (:target observation) (get-in result [:value "environmentId"]))))
+    (when copy? (substitute! trusted op :source (str (random-uuid))))
+    (doseq [[path value] [[["events" 0 "payload" "policyRevision"] "policy-937-relations-459"]
+                          [["events" 0 "payload" "intentDigest"] (apply str (repeat 64 "a"))]
+                          [["events" 0 "payload" "requestRef"] (str (random-uuid))]
+                          [["events" 3 "payload" "verifierRef"] (str (random-uuid))]
+                          [["events" 3 "payload" "evidenceRef"] (str (random-uuid))]
+                          [["events" 3 "payload" "status"] "failed"]
+                          [["events" 3 "payload" "checkId"] "foreign"]
+                          [["events" 4 "payload" "attemptRef"] (str (random-uuid))]
+                          [["events" 1 "payload" "decision"] "deny"]
+                          [["events" 0 "payload" "action"] "create"]
+                          [["events" 3 "environmentId"] (str (random-uuid))]
+                          [["events" 0 "sourceEnvironmentId"] (str (random-uuid))]
+                          [["nextCursor"] "other"]]]
+      (substitute! trusted op path value))))

@@ -64,8 +64,12 @@
 (defn ^{:stratum 2} invoke!
   "Supply trusted enrollment and service pins. The transport must authenticate
    the peer, disable retries and redirects, validate headers and limit bytes.
-   A ready create triggers bounded, separately negotiated reads of its history.
-   :verified confirms the initial operation only. Check live access separately.
+   A ready create, reset or clone requires a bounded read of its history.
+   Supply :action-receipt! to look up the independently authenticated
+   :pins, :operation UUID and :action by service pins and operation UUID.
+   A reset or clone also needs the admitted revisions and result proof.
+   Missing evidence leaves the outcome uncertain.
+   :verified confirms that operation only. Check live access separately.
    No mutation is retried. A resumed event command carries the prior position."
   [settings command]
   (try

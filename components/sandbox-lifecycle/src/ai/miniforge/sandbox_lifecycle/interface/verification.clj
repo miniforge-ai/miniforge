@@ -21,6 +21,7 @@
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.messages.interface :as messages]
+   [ai.miniforge.sandbox-lifecycle.action-confirmation :as action]
    [ai.miniforge.sandbox-lifecycle.confirmation :as confirmation]
    [ai.miniforge.sandbox-lifecycle.polling :as polling]
    [ai.miniforge.sandbox-lifecycle.settlement :as settlement]
@@ -51,7 +52,25 @@
             (when-let [history (confirmation/history scope limit page-data)]
               (confirmation/confirmed? scope snapshot history)))))))
 
+(def ^{:stratum 0} action-length action/action-length)
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} action-result
+  "Check the complete local reset or clone observation sequence. Require
+   authenticated responses and a separately trusted receipt for this
+   tenant and operation. Never construct the receipt from replay data.
+   Supply the request and proof UUIDs, original attempt, intent digest,
+   action, :mapping-revision, relation :revision, source, target and
+   final verdict. Return :verified for agreement, :unproven for a complete
+   replay without matching proof, or nil for an invalid replay. Confer no access."
+  [tenant operation limit snapshot-data page-data receipt]
+  (let [snapshot (polling/decode limit snapshot-data)]
+    (when (and (uuid? tenant) (= (str tenant) (get-in receipt [:pins :tenant]))
+               (uuid? operation) snapshot (polling/snapshot? operation snapshot))
+      (let [scope {"tenantId" (str tenant) "operationId" (str operation) "version" "1.0"}]
+        (when-let [history (confirmation/history scope limit page-data action-length)]
+          (action/result snapshot history receipt))))))
 
 (defn ^{:stratum 1} record!
   "Hold the service fence and supply the original create facts and confirmed
