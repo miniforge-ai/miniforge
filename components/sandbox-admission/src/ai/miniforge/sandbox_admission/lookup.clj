@@ -46,6 +46,16 @@
                  (exact? (store/read-entry db k)))))
       (exact? before))))
 
+(defn- ^{:stratum 0} input-for [context id r]
+  (cond
+    (anomaly/anomaly? r) (registry/refusal :unavailable :unavailable)
+    (and r (= id (:operation-id r)) (= (:actor r) (intent/actor context))
+         (= (:revision r) (get-in context [:snapshot :revision]))
+         (= (:mapping-revision r) (get-in context [:snapshot :mapping-revision]))
+         (access/creatable? context r))
+    (assoc (select-keys r [:operation-id :request :correlation]) :scope (provision/scope r))
+    :else (registry/refusal :not-found :refused)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} candidate? [db tenant {:ledger/keys [key revision entry]}]
@@ -105,15 +115,17 @@
     (when record (select-keys record [:operation-id :requested-at]))))
 
 (defn ^{:stratum 2} provision-input! [db context id]
-  (let [r (indexed! db context id)]
-    (cond
-      (anomaly/anomaly? r) (registry/refusal :unavailable :unavailable)
-      (and r (= (:actor r) (intent/actor context))
-           (= (:revision r) (get-in context [:snapshot :revision]))
-           (= (:mapping-revision r) (get-in context [:snapshot :mapping-revision]))
-           (access/creatable? context r))
-      (assoc (select-keys r [:operation-id :request :correlation]) :scope (provision/scope r))
-      :else (registry/refusal :not-found :refused))))
+  (input-for context id (indexed! db context id)))
+
+(defn ^{:stratum 2} review-input! [db context id]
+  (let [record (indexed! db context id)
+        basis (input-for context id record)]
+    (when (= id (:operation-id basis))
+      {:basis basis
+       :current? (fn [fresh]
+                   (and (intent/plain? fresh) (fn? (:checker fresh))
+                        (= (dissoc context :checker) (dissoc fresh :checker))
+                        (= basis (input-for fresh id record))))})))
 
 (defn ^{:stratum 2} restart-page! [db tenant after limit]
   (let [rows (store/entries db)

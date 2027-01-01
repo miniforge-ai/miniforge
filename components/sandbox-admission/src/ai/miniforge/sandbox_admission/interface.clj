@@ -100,6 +100,16 @@
     (with-store! db #(lookup/provision-input! % context id))
     (registry/refusal :invalid-input :invalid)))
 
+(defn ^{:stratum 1} review-input!
+  "API surface class 1. Trusted worker only. While holding the service lock,
+   capture the immutable create and a predicate that reruns every permission
+   with a fresh checker for the same session. The issuer must independently
+   confirm the stored record before dispatch. Never serialize this result."
+  [db context id]
+  (if (and (uuid? id) (context? context) (= :human (get-in context [:principal :principal/kind])))
+    (with-store! db #(lookup/review-input! % context id))
+    (registry/refusal :invalid-input :invalid)))
+
 (defn ^{:stratum 1} create-view!
   "Confirm current read access and return the original admission time when
    available. Missing and denied operations share a refusal."

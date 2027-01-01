@@ -45,10 +45,12 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} reviewed! [{:keys [review! current! context] :as config} original basis]
+(defn- ^{:stratum 1} reviewed! [{:keys [review! current! current?] :as config} original basis]
   (let [id (:operation-id basis)
-        valid? #(and (clear? config id) (= context (current! id)) (clear? config id)
-                     (approval/recheck! config original) (clear? config id))
+        valid? (fn []
+                 (let [fresh (when (clear? config id) (current! id))]
+                   (and (clear? config id) (current? fresh) (clear? config id)
+                        (approval/recheck! (assoc config :context fresh) original) (clear? config id))))
         review (when (and (= basis (:admission original)) (valid?)) (review! basis))]
     (when (and (response/plain? review) (= #{:input :settings} (set (keys review))) (valid?))
       (assoc review :approval original))))
@@ -56,12 +58,12 @@
 (defn- ^{:stratum 1} prepare! [{:keys [current! ports] :as config} id]
   (let [context (when (clear? config id) (current! id))
         cfg (assoc config :context context)
-        basis (when (and (owner? config context) (clear? config id))
-                (admission/provision-input! ports context id))
+        {:keys [basis current?]} (when (and (owner? config context) (clear? config id))
+                                   (admission/review-input! ports context id))
         approved (when (and (= id (:operation-id basis)) (clear? config id))
                    (approval/confirm! cfg basis false))]
     (when (and approved (clear? config id))
-      {:settings cfg :basis basis :original approved})))
+      {:settings (assoc cfg :current? current?) :basis basis :original approved})))
 
 (defn- ^{:stratum 1} available? [config id {:keys [resolve! basis]}]
   (and (clear? config id) (some? (resolve! basis)) (clear? config id)))

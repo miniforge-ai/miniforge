@@ -107,7 +107,8 @@
                                     :fake/clock (get-in config [:ports :clock]) :fake/workload-uid (str (random-uuid))
                                     :fake/probe-fn probe! :fake/probe-failures (if (= :fail @control) [:offline] [])}))
         run! #(launch/acquire! % id)
-        guarded (assoc launch :authorized? (fn [_] @checked) :review! (fn [_] @review-now))]
+        fresh! (fn [_] (assoc fx/context :checker (fn [& args] (apply (:checker fx/context) args))))
+        guarded (assoc launch :current! fresh! :authorized? (fn [_] @checked) :review! (fn [_] @review-now))]
     (with-redefs [kube/create-provider build]
       (is (= :blocked (run! launch)))
       (is (map? (handoff/under-fence! fence #(approval/confirm! cfg basis true))))
@@ -125,6 +126,10 @@
           (is (= :blocked (run! guarded))))
         (is (false? @checked))
         (reset! checked true))
+      (let [current (atom fx/context)
+            reviewed! (fn [_] (swap! current assoc :checker (constantly :deny)) review)]
+        (is (= :blocked (run! (assoc guarded :current! (fn [_] @current) :review! reviewed!))))
+        (is (= :deny ((:checker @current)))))
       (is (zero? @calls))
       (is (= :blocked (run! guarded)))
       (is (= 1 @calls))
