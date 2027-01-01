@@ -100,6 +100,8 @@
 
 (def ^{:stratum 0} templated-call "(core/spawned ctx)")
 
+(def ^{:stratum 0} unquoted-call "(core/snapshot-fn ctx)")
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} changed
@@ -120,6 +122,7 @@
                     "(defn skip [ctx] #_#?@(:clj []) (run-checks ctx :dropped))\n"
                     "(defmacro later [ctx] `(do #_(run-checks ~ctx :macro) nil))\n"
                     "(defmacro spawn [ctx] `(defn spawned [c#] ~ctx))\n"
+                    "(def snapshot `~(defn snapshot-fn [] :new))\n"
                     "(def quoted '#?(:clj (f)) #?(:cljs (run-checks ctx :quoted)))\n"
                     "(comment (run-checks {} :strict) (defn old-fn [ctx] ctx))\n"
                     "(clojure.core/comment (defn old-fn [ctx] ctx))\n"
@@ -132,6 +135,6 @@
    broken-path "(defn f ["})
 
 (def ^{:stratum 1} unchanged
-  {unchanged-path (str "(ns ai.y.main)\n\n(defn main [ctx]\n  " old-call "\n  " changed-var-call "\n  " nested-call "\n  " keyword-call "\n  " method-call "\n  " conditional-method-call "\n  " spliced-method-call "\n  " helper-call "\n  " dropped-call "\n  " templated-call "\n  " nested-method-call "\n  " spliced-nested-method-call "\n  " conditional-name-call "\n  " spliced-conditional-method-call "\n  " conditional-params-method-call "\n  " struct-call "\n  " inline-call "\n  " broken-call "\n  " dotted-call "\n  " constructor-call "\n  " extended-call "\n  " cljs-method-call ")\n")
+  {unchanged-path (str "(ns ai.y.main)\n\n(defn main [ctx]\n  " old-call "\n  " changed-var-call "\n  " nested-call "\n  " keyword-call "\n  " method-call "\n  " conditional-method-call "\n  " spliced-method-call "\n  " helper-call "\n  " dropped-call "\n  " templated-call "\n  " unquoted-call "\n  " nested-method-call "\n  " spliced-nested-method-call "\n  " conditional-name-call "\n  " spliced-conditional-method-call "\n  " conditional-params-method-call "\n  " struct-call "\n  " inline-call "\n  " broken-call "\n  " dotted-call "\n  " constructor-call "\n  " extended-call "\n  " cljs-method-call ")\n")
    unchanged-script-path (str script-call "\n" dotted-script-call "\n")
    unchanged-native-path (str "int main() {\n  " global-native-call "\n}\n")})

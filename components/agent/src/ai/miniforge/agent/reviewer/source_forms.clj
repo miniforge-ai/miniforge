@@ -21,6 +21,7 @@
    defines, and where its live code uses a name."
   (:require [ai.miniforge.agent.reviewer.source-bindings :as bindings]
             [ai.miniforge.agent.reviewer.source-platforms :as platforms]
+            [ai.miniforge.agent.reviewer.source-prefixes :as prefixes]
             [ai.miniforge.agent.reviewer.source-scope :as scope]
             [clojure.string :as str]
             [clojure.walk :as walk]
@@ -78,9 +79,6 @@
 (defn- ^{:stratum 0} keyword-of [form]
   (if (and (symbol? form) (str/starts-with? (str form) ":")) (keyword (subs (str form) 1)) form))
 
-(def ^{:stratum 0} ^:private prefix-heads
-  {:quote 'quote :syntax-quote 'syntax-quote :unquote 'clojure.core/unquote :unquote-splicing 'clojure.core/unquote-splicing :var 'var :deref 'clojure.core/deref})
-
 (defn ^{:stratum 0} definition
   "`[head bound]` symbols when FORM is a definition, `(defn f ...)` or any
    other list whose head names a `def` form and whose second element is a
@@ -118,7 +116,7 @@
        (or (nil? (namespace cited)) (= (namespace sym) (namespace cited)))))
 
 (defn- ^{:stratum 0} live? [mode sym]
-  (or (= :code mode) (bindings/keyword-symbol? sym) (and (= :shadowed mode) (some? (namespace sym)))))
+  (or (= :code mode) (bindings/keyword-symbol? sym) (and (= :shadowed mode) (some? (namespace sym))) (and (map? mode) (not (:quoted? mode)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -131,7 +129,7 @@
    metadata. A keyword reads as the symbol of its text, `:a/b` as `:a/b`,
    so it has a place too. A syntax-quote stays unexpanded, as
    `(syntax-quote FORM)`, so its template is code."
-  (merge (update-vals prefix-heads (fn [head] (platforms/prefixed #(list head %))))
+  (merge (update-vals prefixes/heads (fn [head] (platforms/prefixed #(list head %))))
          {:all          true
           :read-cond    :preserve
           :uneval       platforms/discarded
@@ -172,6 +170,10 @@
     (tagged-literal? form)                                     (scope/walks mode [(:form form)])
     (not (seq? form))                                          (when (coll? form) (scope/walks mode form))
     (= :data mode)                                             (scope/walks :data form)
+    (and (map? mode) (core-form? skipped-heads form))          (scope/walks (assoc mode :quoted? true) (rest form))
+    (and (map? mode) (core-form? definition-heads form) (symbol? (second form))) (scope/walks mode (drop 2 form))
+    (map? mode)                                                (prefixes/template-walks mode form)
+    (core-form? #{"syntax-quote"} form)                        (scope/walks {:outer mode :depth 1} (rest form))
     (core-form? skipped-heads form)                            nil
     (quoted? form)                                             (scope/walks :data (rest form))
     (core-form? #{"defmethod"} form)                           (method-walks local mode form)
@@ -207,9 +209,13 @@
   "Each place, `{:row :col :end-row :end-col}`, where FORMS' live code uses
    CITED, a symbol: a symbol of its name, and of its namespace or alias when
    it has one, or the keyword it names. A quote, and a form whose head is in
-   `skipped-heads`, hold no symbol use. A binding is no use, and in the
-   scope of a local of an unqualified CITED's name, as in a definition of
-   that name other than a `defmethod`, only a qualified symbol of it is."
+   `skipped-heads`, hold no symbol use. A syntax-quote's template is code no
+   local hides a name in, though a quote or skipped form in it holds no
+   symbol use and a definition in it does not use its name; each unquote
+   that leaves the template is code where the syntax-quote sits. A binding is
+   no use, and in the scope of a local of an unqualified CITED's name, as in
+   a definition of that name other than a `defmethod`, only a qualified
+   symbol of it is."
   [forms cited]
   (let [local (when-not (or (namespace cited) (bindings/keyword-symbol? cited)) (name cited))]
     (loop [todo (apply list (scope/walks :code forms)) found []]

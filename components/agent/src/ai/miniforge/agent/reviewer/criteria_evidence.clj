@@ -25,6 +25,7 @@
    as Clojure forms as defining each whole word it holds. Only in a Clojure file does a
    leading `:` mark a keyword, which names no definition."
   (:require [ai.miniforge.agent.reviewer.source-forms :as forms]
+            [ai.miniforge.agent.reviewer.source-prefixes :as prefixes]
             [ai.miniforge.agent.reviewer.source-text :as text]
             [ai.miniforge.agent.scope-paths :as paths]
             [clojure.string :as str]))
@@ -60,7 +61,8 @@
    (let [found (when (some-> (forms/definition form) first name defines?) (forms/definition form))
          inner (if (and (seq? form) (not= 'do (first form))) forms/definition-heads defines?)]
      (cond
-       (forms/core-form? #{"comment" "quote" "syntax-quote"} form) nil
+       (forms/core-form? #{"comment" "quote"} form) nil
+       (forms/core-form? #{"syntax-quote"} form)    (mapcat #(definitions inner %) (prefixes/unquoted form))
        (coll? form)                                 (concat (some-> found vector) (forms/defined-methods form) (mapcat #(definitions inner %) (cond->> form found (drop 2))))))))
 
 (defn- ^{:stratum 0} criterion-finding [n entries check]

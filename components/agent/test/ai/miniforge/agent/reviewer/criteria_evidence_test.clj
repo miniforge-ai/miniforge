@@ -80,11 +80,12 @@
     (is (nil? (problem (caller change/keyword-call ":x/run-checks" :file change/unchanged-path) change/unchanged)))
     (is (nil? (problem (caller change/dropped-call "dropped-fn" :file change/unchanged-path) change/unchanged)))
     (is (nil? (problem (caller change/templated-call "spawned" :file change/unchanged-path) change/unchanged))))
-  (testing "but not a use of a var or method a changed file defines, at top level, in a reader conditional inside a do, in a definition's initializer or in an extend-type, directly or in a reader conditional, nested or spliced, or named or given parameters by one, or in an extend's method map, or in a form whose head is qualified with cljs.core, whose changed behavior a test in the change shows; nor of one named by a dotted path or a record's constructor"
+  (testing "but not a use of a var or method a changed file defines, at top level, in a reader conditional inside a do, in a definition's initializer, in a syntax-quote's unquote or in an extend-type, directly or in a reader conditional, nested or spliced, or named or given parameters by one, or in an extend's method map, or in a form whose head is qualified with cljs.core, whose changed behavior a test in the change shows; nor of one named by a dotted path or a record's constructor"
     (doseq [[call cited] [[change/changed-var-call change/new-fn] [change/nested-call "nested-fn"] [change/helper-call "helper"] [change/struct-call "layout"] [change/inline-call "twice"]
                           [change/method-call "stop"] [change/conditional-method-call "halt"] [change/spliced-method-call "pause"] [change/nested-method-call "resume"] [change/spliced-nested-method-call "retire"]
                           [change/conditional-name-call "guard"] [change/spliced-conditional-method-call "drain"] [change/conditional-params-method-call "reset"]
-                          [change/dotted-call "ai.x.core.run-checks"] [change/constructor-call "Job."] [change/extended-call "finish"] [change/cljs-method-call "settle"]]]
+                          [change/dotted-call "ai.x.core.run-checks"] [change/constructor-call "Job."] [change/extended-call "finish"] [change/cljs-method-call "settle"]
+                          [change/unquoted-call "snapshot-fn"]]]
       (is (= :evidence/changed-definition (problem (caller call cited :file change/unchanged-path) change/unchanged)) cited)))
   (testing "nor a use of a whole word of a changed file not read as Clojure forms, which may define it, the word cited whole or as the last part of a qualified name, a global `::` name too, though not a word inside another name"
     (is (= :evidence/changed-definition (problem (caller change/script-call "run_checks" :file change/unchanged-script-path) change/unchanged)))

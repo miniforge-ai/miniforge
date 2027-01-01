@@ -98,6 +98,18 @@ empty splice also drops a different form from Clojure's reader:
 `(f #_#?@(:clj []) (g) (h))` reads as `(f (g) (h))`, where Clojure reads
 `(f (h))`. So the checker keeps its own read of each platform.
 
+Its ninth review found two unquotes the checker missed, both from keeping
+a syntax-quote unexpanded. An unquote runs as the syntax-quote builds its
+form, so its forms are code. `definitions` skipped the whole syntax-quote,
+unquotes too. So ``(def snapshot `~(defn helper [] :new))`` defined no
+`helper`, and a left-alone call of it was not refused. A quote in a
+template read its unquotes as data. So in
+``(defmacro m [ctx] `(quote ~(run ctx)))`` the evaluated `(run ctx)`
+showed no use. The review also found that a macro parameter hid the same
+name in the template, as `run` in ``(defmacro m [run] `(run ~run))``. A
+syntax-quote resolves its template's names in its own namespace, so no
+local of the macro hides them.
+
 ## How it works
 
 - **Files the change left alone.** An entry's `:file` is looked up in the
@@ -157,10 +169,16 @@ empty splice also drops a different form from Clojure's reader:
   platform, that is the form after it, as Clojure's reader does.
 - **Syntax-quote.** A syntax-quote stays unexpanded, as
   `(syntax-quote FORM)`. So the names in its template read as code, and a
-  `#_` inside it drops its form. Every `(quote ...)` is then a quote the
-  source wrote, so the checker no longer marks a reader quote's head. A
-  `defn` in a template still defines nothing, as when the template was
-  expanded: the macro writes it only where the macro is used.
+  `#_` inside it drops its form. A syntax-quote resolves its template's
+  names in its own namespace, so no local hides them. A quote or `comment`
+  block in a template holds no symbol use, and a definition there does not
+  use its name. Each unquote is code in the scope around the syntax-quote,
+  even inside such a quote or block. Every `(quote ...)` is then a quote
+  the source wrote, so the checker no longer marks a reader quote's head.
+  A `defn` in a template still defines nothing, as when the template was
+  expanded: the macro writes it only where the macro is used. A `defn` in
+  an unquote does define its name, since the unquote runs as the
+  syntax-quote builds its form.
 - **Aliases per platform.** Each platform's read resolves `::k` and `::a/k`
   through the `ns` form as that platform reads it. So an alias a reader
   conditional gives resolves to that platform's namespace.
@@ -169,13 +187,16 @@ empty splice also drops a different form from Clojure's reader:
 
 | File | Change |
 |------|--------|
-| `components/agent/src/ai/miniforge/agent/reviewer/criteria_evidence.clj` | `findings` takes the left-alone map. New `definitions` and `defined-in` collect the names the changed files define, and treat each word of a changed file not read as Clojure as defined. A qualified name or a constructor counts by its last part. `entry-problem` reads a cited file from either map, refuses a left-alone use of a changed definition, skips only a Clojure file's keywords, and refuses a `:file` citation of a file the change did not add or edit. A rich comment block's head is read through `core-form?`. `definitions` skips a syntax-quote's template, as it skips a quote |
+| `components/agent/src/ai/miniforge/agent/reviewer/criteria_evidence.clj` | `findings` takes the left-alone map. New `definitions` and `defined-in` collect the names the changed files define, and treat each word of a changed file not read as Clojure as defined. A qualified name or a constructor counts by its last part. `entry-problem` reads a cited file from either map, refuses a left-alone use of a changed definition, skips only a Clojure file's keywords, and refuses a `:file` citation of a file the change did not add or edit. A rich comment block's head is read through `core-form?`. `definitions` skips a syntax-quote's template, as it skips a quote, but reads each unquote the template leaves, since that runs as the syntax-quote builds its form |
 | `components/agent/src/ai/miniforge/agent/reviewer/source_platforms.clj` | New. `platforms` gives the platforms the reader conditionals in a file name, and `platform-read` gives forms read with their reader conditionals kept as one platform reads them. `discarded` drops a `#_` whose form reads as one form on every platform and marks any other, and `prefixed` marks a reader prefix with the form it builds. A platform's read drops, or wraps, the next form it reads after each mark |
-| `components/agent/src/ai/miniforge/agent/reviewer/source_forms.clj` | New `definition-heads`, the core heads that define a name inside another form, and `defined-methods`, the methods a type, protocol or `extend-type` form names and the keys of an `extend` call's method maps. `read-forms` keeps each `#_` as `discarded` marks it and reads each platform through `platform-read`, with `::` aliases from that platform's `ns` form, in place of `top-level`, which gave a top-level conditional's branches. The walk's reader-conditional clause goes, and `uses` lists each place once. `core-form?` becomes public and takes a head qualified with `cljs.core` too. `literal-quote` goes: each reader prefix reads through `platforms/prefixed`, with `prefix-heads` naming the head it builds, and a syntax-quote stays unexpanded. `quoted?` takes every `(quote ...)` |
+| `components/agent/src/ai/miniforge/agent/reviewer/source_forms.clj` | New `definition-heads`, the core heads that define a name inside another form, and `defined-methods`, the methods a type, protocol or `extend-type` form names and the keys of an `extend` call's method maps. `read-forms` keeps each `#_` as `discarded` marks it and reads each platform through `platform-read`, with `::` aliases from that platform's `ns` form, in place of `top-level`, which gave a top-level conditional's branches. The walk's reader-conditional clause goes, and `uses` lists each place once. `core-form?` becomes public and takes a head qualified with `cljs.core` too. `literal-quote` goes: each reader prefix reads through `platforms/prefixed`, with `source-prefixes/heads` naming the head it builds, and a syntax-quote stays unexpanded. `quoted?` takes every `(quote ...)`. The walk reads a syntax-quote's template in a mode of its own: no local hides a name there, a quote or skipped form holds no symbol use, a definition does not use its name, and each unquote is code in the scope around the syntax-quote |
 | `components/agent/src/ai/miniforge/agent/reviewer/source_bindings.clj` | `binds?` loses its reader-conditional clause, which no read form holds now |
-| `components/agent/test/ai/miniforge/agent/reviewer/criteria_evidence_test.clj` | A use in a left-alone file holds, unless it names a var or method a changed file defines: at top level, in a reader conditional inside a `do`, in a definition's initializer, or in an `extend-type`, directly or in a reader conditional, nested or spliced, or named or given parameters by one, or in an `extend`'s method map, or in a form whose head is qualified with `cljs.core`, or by a dotted name or a record's constructor. So does a `defstruct` or `definline` in an initializer, and any word of a changed script or a changed Clojure file that does not parse, cited whole or as a qualified name's last part, a C++ `::` name too. A keyword use holds, and so does a use of a var defined only in a `cljs.core/comment` block or a `defn` every platform discards or a syntax-quote template holds. A call every platform discards or quotes, or a discarded call in a syntax-quote, is no use. A `:file` citation of a left-alone or deleted file does not, and a file in neither map is not found |
-| `components/agent/test/ai/miniforge/agent/reviewer/criteria_evidence_test_support.clj` | The changed file gains the definitions those tests cite, a record, an `extend`, a `cljs.core` form and a discarded `defn` and call among them, a macro whose syntax-quote discards a call, a macro whose template defines a function, and a call quoted behind a conditional. The change gains a deleted file. Three left-alone files: Clojure, Python and C++ |
-| `components/agent/test/ai/miniforge/agent/reviewer/source_forms_test.clj` | A file reads once per platform, taking `:default` where a platform has no branch. A method a reader conditional holds, or whose parameters one gives, is no call of its name. A conditional binds and names per platform, a use outside any conditional is one place, and `::a/k` resolves through the alias that platform's `ns` form gives. A use inside a `cljs.core/comment` block, or hidden by a `cljs.core/let` local, is none. A `#_` before a conditional a platform reads as nothing drops the form after it on that platform, once for each `#_`. A `#_` before a conditional's key leaves the key, for the form order and for an `ns` alias the conditional gives. A quote or tag before a conditional a platform reads as nothing takes the form after it. A discarded call in a syntax-quote is no use |
+| `components/agent/src/ai/miniforge/agent/reviewer/source_prefixes.clj` | New. `heads` gives the head each reader prefix builds its form with. `template-walks` gives each part of a syntax-quote's template with the mode it reads in, and `unquoted` gives the forms a syntax-quote evaluates as it builds its template |
+| `components/agent/src/ai/miniforge/agent/reviewer/source_scope.clj` | The `walks` docstring names the template mode |
+| `components/agent/test/ai/miniforge/agent/reviewer/criteria_evidence_test.clj` | A use in a left-alone file holds, unless it names a var or method a changed file defines: at top level, in a reader conditional inside a `do`, in a definition's initializer, or in an `extend-type`, directly or in a reader conditional, nested or spliced, or named or given parameters by one, or in an `extend`'s method map, or in a form whose head is qualified with `cljs.core`, or by a dotted name or a record's constructor. So does a `defstruct` or `definline` in an initializer, and any word of a changed script or a changed Clojure file that does not parse, cited whole or as a qualified name's last part, a C++ `::` name too. So does a `defn` a syntax-quote's unquote holds. A keyword use holds, and so does a use of a var defined only in a `cljs.core/comment` block or a `defn` every platform discards or a syntax-quote template holds. A call every platform discards or quotes, or a discarded call in a syntax-quote, is no use. A `:file` citation of a left-alone or deleted file does not, and a file in neither map is not found |
+| `components/agent/test/ai/miniforge/agent/reviewer/criteria_evidence_test_support.clj` | The changed file gains the definitions those tests cite, a record, an `extend`, a `cljs.core` form and a discarded `defn` and call among them, a macro whose syntax-quote discards a call, a macro whose template defines a function, a `def` whose syntax-quote unquotes a `defn`, and a call quoted behind a conditional. The change gains a deleted file. Three left-alone files: Clojure, Python and C++ |
+| `components/agent/test/ai/miniforge/agent/reviewer/source_forms_test.clj` | A file reads once per platform, taking `:default` where a platform has no branch. A method a reader conditional holds, or whose parameters one gives, is no call of its name. A conditional binds and names per platform, a use outside any conditional is one place, and `::a/k` resolves through the alias that platform's `ns` form gives. A use inside a `cljs.core/comment` block, or hidden by a `cljs.core/let` local, is none. A `#_` before a conditional a platform reads as nothing drops the form after it on that platform, once for each `#_`. A `#_` before a conditional's key leaves the key, for the form order and for an `ns` alias the conditional gives. A quote or tag before a conditional a platform reads as nothing takes the form after it. A discarded call in a syntax-quote is no use. In a template a macro parameter hides no name, and an unquote inside a quote or `comment` block is a use. A template definition's name, and a call in a template's `comment` block, are not |
+| `components/agent/test/ai/miniforge/agent/reviewer/source_prefixes_test.clj` | New. `unquoted` gives a syntax-quote's own unquotes and a doubled unquote inside a nested syntax-quote, not the nested one's own |
 | `docs/pull-requests/2027-01-01-claude-evidence-checker-left-alone.md` | This doc |
 
 ## What this leaves out
@@ -199,7 +220,8 @@ name. A file with only `#?(:clj ...)` is never read as another platform
 would read it, where the conditional gives nothing. Each platform takes
 only its own feature or `:default`, so a Babashka read does not fall back
 to a `:clj` branch as Babashka does. A map whose key a platform's read
-drops pairs the rest of its forms wrongly on that read.
+drops pairs the rest of its forms wrongly on that read. A syntax-quote's
+template reads as code, even where a macro builds data from it.
 
 clj-kondo's analysis could replace this reader, since it already reads
 reader conditionals per platform. This PR keeps the checker's own reader
@@ -207,10 +229,10 @@ and leaves that change open.
 
 ## Testing
 
-- The checker, source-forms and source-text tests pass: 14 tests with 130
-  assertions and 0 failures. They are `criteria-evidence-test`,
-  `source-forms-test` and `source-text-test`, under
-  `ai.miniforge.agent.reviewer`.
+- The checker, source-forms, source-prefixes and source-text tests pass:
+  15 tests with 136 assertions and 0 failures. They are
+  `criteria-evidence-test`, `source-forms-test`, `source-prefixes-test` and
+  `source-text-test`, under `ai.miniforge.agent.reviewer`.
 - With `source_forms.clj` as #3801 has it, without the reader-conditional
   fix, 3 assertions fail. A method in a reader conditional, plain or
   spliced, reads as a call of its name. A left-alone use of `halt` or
@@ -256,10 +278,19 @@ and leaves that change open.
 - Without `syntax-quote` among the heads `definitions` skips, a
   left-alone use of `spawned`, which only a syntax-quote template defines,
   is refused, and its test fails.
+- With the checker as ab7349ac3b has it, the new tests fail 4 assertions.
+  An unquote in a template's quote or `comment` block shows no use, and a
+  macro parameter hides the same name in its template. A left-alone use of
+  `snapshot-fn`, which only an unquote in a changed syntax-quote defines,
+  is not refused.
+- The template mode has its own clauses for a definition and a skipped
+  form. Without them, 2 assertions fail: a template `defn`'s name and a call
+  in a template's `comment` block read as uses.
 - A scan read all 6648 Clojure files in the repository with the reader as
   33b6c5c6d6 has it and as this PR has it. Every file read on both, and
   none changed from readable to unreadable.
 - Without the new de-duplication in `uses`, a use outside any conditional
   is listed once per platform, and its test fails.
 - clj-kondo, cljfmt and stratum-lint report nothing on the changed files.
-  `bb commit-budget`: 97 and 11 of 200 lines for the two latest commits.
+  `bb commit-budget`: 97, 11 and 89 of 200 lines for the three latest
+  commits.

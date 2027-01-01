@@ -75,10 +75,14 @@
     (is (empty? (places "(ns a.b (:require #?(:clj [c.d :as d] :cljs [e.f :as d]))) #?(:cljs (def x ::d/k))" ":c.d/k")))
     (is (= [[1 62]] (places "(ns a.b (:require #?(#_:x :clj [c.d :as d]))) #?(:clj (def x ::d/k))" ":c.d/k")))
     (is (= [[1 25]] (places "(ns a.b) (def x [::e/k (run)])" "run"))))
-  (testing "a quote holds no symbol use, though a keyword in it counts and a syntax-quote's template is code"
+  (testing "a quote holds no symbol use, though a keyword in it counts and a syntax-quote's template is code, where no local hides a name, a skipped form or a definition's name is no use, and each unquote is code in the scope around it"
     (is (empty? (places "(def a '(run ctx)) (def b (quote (run ctx)))" "run")))
     (is (= [[1 10]] (places "(def a '[:config/key])" ":config/key")))
     (is (= [[1 19]] (places "(defmacro m [x] `(run ~x))" "run")))
+    (is (= [[1 29]] (places "(defmacro m [ctx] `(quote ~(run ctx)))" "run")))
+    (is (= [[1 30]] (places "(ns app) (defmacro m [run] `(run ~run))" "run")))
+    (is (empty? (places "(defmacro spawn [ctx] `(defn spawned [c#] ~ctx))" "spawned")))
+    (is (= [[1 38]] (places "(defmacro m [x] `(comment (run ~x) ~(run x)))" "run")))
     (is (empty? (places "(defmacro m [ctx] `(do #_(run ~ctx) nil))" "run"))))
   (testing "a skipped head may be qualified with clojure.core or cljs.core, and a definition holds no use wherever it sits"
     (is (empty? (places "(clojure.core/comment (run ctx)) (do (defn run [ctx] (run ctx)))" "run")))

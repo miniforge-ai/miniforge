@@ -25,7 +25,8 @@
 (defn ^{:stratum 0} walks
   "Each of FORMS paired with MODE: `:code`, where a symbol is a use;
    `:shadowed`, code where a local hides the cited name, so only a
-   qualified symbol is; or `:data`, where only a keyword is."
+   qualified symbol is; `:data`, where only a keyword is; or a map, code in
+   a syntax-quote's template."
   [mode forms]
   (map #(vector mode %) forms))
 
