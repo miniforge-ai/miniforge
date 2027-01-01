@@ -1,0 +1,101 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.sandbox.orders-clone-integration-test
+  (:require
+   [ai.miniforge.sandbox-http.baseline :as baseline]
+   [ai.miniforge.sandbox-http.clone-access :as access]
+   [ai.miniforge.sandbox-http.orders-clone :as clone]
+   [ai.miniforge.sandbox.baseline-fixtures :as fixtures]
+   [clojure.test :refer [deftest is]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} side [spec]
+  {:ticket (get-in spec [:binding :ticket]) :storage-id (random-uuid)
+   :credential-digest (get-in spec [:credential-pin :verifier])})
+
+(defn- ^{:stratum 0} deny! [pair request]
+  (let [deliver! #(clone/deliver! pair %)]
+    (let [fence (java.util.concurrent.locks.ReentrantLock.)
+          called (atom false)
+          lost (-> pair
+                   (assoc-in [:source :service :fence] fence)
+                   (assoc-in [:source :service :storage!]
+                             (fn [& _] (.unlock fence) (get-in request [:source :storage-id])))
+                   (assoc :authorized? (fn [& _] (reset! called true) false)))]
+      (.lock fence)
+      (try
+        (is (nil? (clone/deliver! lost request)))
+        (is (false? @called))
+        (finally (when (.isHeldByCurrentThread fence) (.unlock fence)))))
+    (is (nil? (clone/deliver! (dissoc pair :operation) request)))
+    (is (nil? (clone/deliver! (assoc pair :operation (random-uuid)) request)))
+    (is (nil? (deliver! (assoc request :revision 2))))
+    (is (nil? (deliver! (assoc request :project "elsewhere"))))
+    (is (nil? (deliver! (assoc-in request [:destination :storage-id] (get-in request [:source :storage-id])))))
+    (is (nil? (clone/deliver! (assoc-in pair [:source :service :storage!] (constantly (random-uuid))) request)))
+    (is (nil? (clone/deliver! (assoc pair :authorized? (constantly false)) request)))
+    (is (nil? (clone/deliver! (assoc-in pair [:source :service :allowed?] (constantly false)) request)))
+    (is (nil? (clone/deliver! (assoc-in pair [:source :spec :pod] (str (random-uuid))) request)))
+    (is (nil? (clone/deliver! (assoc-in pair [:source :spec :credential-pin :verifier] (apply str (repeat 64 "c"))) request)))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} exercise! [boundary service spec source _]
+  (let [[destination other state] (fixtures/destination! service spec)
+        request {:source (side spec) :destination (side other) :revision 1 :project "orders-copy"}
+        allowed (atom true)
+        op (fixtures/action! service spec :clone)
+        permitted? (fn [id action r] (and @allowed (= op id) (= request r)
+                                          (contains? #{:create-destination :read-source :seed :read} action)))
+        from (constantly (get-in request [:source :storage-id]))
+        to (constantly (get-in request [:destination :storage-id]))
+        pair {:operation op
+              :source {:service (assoc service :storage! from) :spec spec}
+              :destination {:service (assoc destination :storage! to) :spec other} :authorized? permitted?}]
+    (reset! (:acknowledge? source) true)
+    (is (= {:revision 1} (baseline/deliver! service spec)))
+    (is (= 1 (:ledger/revision (baseline/verify! service spec))))
+    (deny! pair request)
+    (is (empty? @(:calls state)))
+    (is (nil? (clone/deliver! pair request)))
+    (is (nil? (clone/deliver! pair request)))
+    (is (= [:seed] @(:calls state)))
+    (reset! allowed false)
+    (is (nil? (clone/reconcile! pair request)))
+    (reset! allowed true)
+    (is (= 1 (:ledger/revision (clone/reconcile! pair request))))
+    (case boundary
+      :action (fixtures/stop! service op 1)
+      :source (let [cancel! (fn [id action r]
+                              (when (= :read action)
+                                (fixtures/stop! service (get-in request [:source :ticket :operation]) 3))
+                              (permitted? id action r))]
+                (is (not (access/permitted? (assoc pair :authorized? cancel!)
+                                            request :read (:binding other) (:pod other))))))
+    (is (nil? (clone/reconcile! pair request)))
+    (is (= [:seed :read] @(:calls state)))
+    (is (= [:seed :read] @(:calls source)))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-reconcile-a-distinct-copy-after-lost-acknowledgement
+  (doseq [boundary [:source :action]]
+    (fixtures/bounded! #(fixtures/exercise! (partial exercise! boundary)))))
+
+(comment (test-reconcile-a-distinct-copy-after-lost-acknowledgement))
