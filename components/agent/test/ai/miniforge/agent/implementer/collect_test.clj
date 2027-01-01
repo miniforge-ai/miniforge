@@ -108,7 +108,22 @@
         (testing "given the same session in a capsule → only that file"
           (is (= [task-file]
                  (:code/files (sut/collect-session-artifact
-                               {:execution/execute-fn local-exec} :capsule dir pre nil true))))))
+                               {:execution/execute-fn local-exec :execution/capsule-workdir dir}
+                               :capsule dir pre nil true))))))
+      (finally (fs/delete-tree dir)))))
+
+(deftest ^{:stratum 2} capsule-files-are-collected-from-the-capsule-checkout-test
+  (let [dir (repo)]
+    (try
+      (spit (io/file dir "earlier.clj") "(ns earlier)")
+      (let [pre (session! dir [task-file])
+            collect #(:code/files (sut/collect-session-artifact
+                                   {:execution/execute-fn local-exec :execution/capsule-workdir dir}
+                                   :capsule "/nonexistent/host-worktree" pre nil %))]
+        (testing "given a governed run's host worktree as the working dir → the capsule checkout's promoted tree, earlier work included"
+          (is (= #{"earlier.clj" "src/a.clj"} (set (map :path (collect true))))))
+        (testing "given a call that failed → the same, since the session wrote a file in the capsule's checkout"
+          (is (= #{"earlier.clj" "src/a.clj"} (set (map :path (collect false)))))))
       (finally (fs/delete-tree dir)))))
 
 (deftest ^{:stratum 2} checkpoint-alone-is-no-artifact-test

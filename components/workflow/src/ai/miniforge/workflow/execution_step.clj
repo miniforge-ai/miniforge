@@ -11,6 +11,7 @@
             [ai.miniforge.workflow.execution-dag :as dag]
             [ai.miniforge.workflow.execution-lifecycle :as lifecycle]
             [ai.miniforge.workflow.execution-transition :as transition]
+            [ai.miniforge.workflow.governed-host-reads :as host-reads]
             [ai.miniforge.workflow.runner-outcome :as outcome]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -46,6 +47,18 @@
               :boundary boundary :anomaly failure}
         error (outcome/make-execution-error :phase-callback-failed message data)]
     (-> context (update :execution/errors conj error) fail)))
+
+(defn- ^{:stratum 0} refused-host-read
+  "CONTEXT failed on a governed run's phase the guard refuses
+   (`governed-host-reads/refusal`): nothing of the phase runs, the run ends
+   rather than redirecting to another phase, and `:execution/governed-refusal`
+   tells the phase-boundary persist there is nothing to commit or push."
+  [context {:keys [phase gates message]} fail]
+  (-> context
+      (update :execution/errors conj
+              (outcome/make-execution-error :governed-host-read-refused message {:phase phase :gates gates}))
+      (assoc :execution/governed-refusal {:phase phase :gates gates})
+      fail))
 
 (defn- ^{:stratum 0} advance [pipeline context interceptor result ports]
   (let [phase (:execution/current-phase context)
@@ -89,12 +102,16 @@
 
 (defn ^{:stratum 2} execute-selected
   "Nil/non-anomaly callback results retain legacy observer semantics.
-   An anomaly refuses the boundary; no subsequent phase effect or transition runs."
+   An anomaly refuses the boundary; no subsequent phase effect or transition runs.
+   A governed run's phase that would read the host worktree is refused
+   before its start callback, so it neither starts nor runs."
   [pipeline context callbacks interceptor ports]
-  (let [active (active-context context interceptor)
-        receipt (invoke (:on-phase-start callbacks) active interceptor)]
-    (if (anomaly/any-anomaly? receipt)
-      (refused active :on-phase-start receipt (:fail ports))
-      (execute-entered pipeline active callbacks interceptor ports))))
+  (let [active (active-context context interceptor)]
+    (if-let [host-read (host-reads/refusal interceptor active)]
+      (refused-host-read active host-read (:fail ports))
+      (let [receipt (invoke (:on-phase-start callbacks) active interceptor)]
+        (if (anomaly/any-anomaly? receipt)
+          (refused active :on-phase-start receipt (:fail ports))
+          (execute-entered pipeline active callbacks interceptor ports))))))
 
 (comment ::acknowledged-phase-boundaries)

@@ -8,6 +8,7 @@
   (:require
    [ai.miniforge.llm.messages :as msg]
    [ai.miniforge.llm.protocols.impl.llm-client.backend-registry :as backend-registry]
+   [ai.miniforge.llm.protocols.impl.llm-client.capsule-exec :as capsule-exec]
    [ai.miniforge.llm.protocols.impl.llm-client.completion :as completion]
    [ai.miniforge.llm.protocols.impl.llm-client.responses :as responses]))
 
@@ -53,6 +54,18 @@
       (and streaming? (:streaming? backend-config)) (conj (:stream-exec-fn client)))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} capsule-client
+  "`client` marked governed (`governed-client`), with its buffered and its
+   streaming calls run in the task `capsule` (`capsule-exec/capsule-exec-fn`,
+   `capsule-exec/capsule-stream-exec-fn`), whatever exec functions it had.
+   A value that is not a map is returned unchanged, as `governed-client`
+   returns it."
+  [client capsule]
+  (cond-> client
+    (map? client) (-> (assoc :exec-fn (capsule-exec/capsule-exec-fn capsule)
+                             :stream-exec-fn (capsule-exec/capsule-stream-exec-fn capsule))
+                      governed-client)))
 
 (defn ^{:stratum 1} host-exec-refusal
   "The failed response for a call a governed client must not make, or nil.

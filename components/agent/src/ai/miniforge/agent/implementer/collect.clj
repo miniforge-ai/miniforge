@@ -29,7 +29,10 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} collect-promoted-artifact
-  "Collect code files from the current promoted worktree/container state."
+  "Collect code files from the current promoted worktree/container state.
+   A capsule session's files are read from the capsule's checkout
+   (`artifact-session/capsule-workdir`), not `working-dir`, the host
+   worktree a governed run also holds."
   [context session-mode working-dir]
   (let [base-refs (impl-session/base-ref-candidates context)]
     (if (= :capsule session-mode)
@@ -38,7 +41,7 @@
          exec!
          (:execution/executor context)
          (:execution/environment-id context)
-         working-dir
+         (artifact-session/capsule-workdir context)
          base-refs))
       (file-artifacts/collect-worktree-files working-dir base-refs))))
 
@@ -67,7 +70,8 @@
 
 (defn- ^{:stratum 0} collect-written-artifact
   "Collect the files this session wrote, measured against its pre-session
-   snapshot."
+   snapshot, from the capsule's checkout for a capsule session, as in
+   `collect-promoted-artifact`."
   [context session-mode working-dir pre-session-snapshot]
   (if (= :capsule session-mode)
     (when-let [exec! (:execution/execute-fn context)]
@@ -76,7 +80,7 @@
        exec!
        (:execution/executor context)
        (:execution/environment-id context)
-       working-dir))
+       (artifact-session/capsule-workdir context)))
     (file-artifacts/collect-written-files pre-session-snapshot
                                           working-dir)))
 

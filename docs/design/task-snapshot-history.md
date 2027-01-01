@@ -71,11 +71,10 @@ names, so a changed store no longer matches. Changing the history unnoticed mean
 purpose, which ordinary git use cannot do. That ordinary git use is what happened on 2026-08-06. The plan also adds
 the snapshot root to `:bash/deny-patterns` (PR 4).
 
-Governed mode does not change this yet. A command that runs inside the capsule sees its own workdir, a tmpfs unless the
-plan mounts one. It sees only the host paths its plan mounts, so it cannot reach a store on the host. But the governed
-agent CLI still runs on the host, in the host worktree (Executor wiring). So its `Bash` reaches the store exactly as a
-local agent's does. Governed mode keeps the store out of reach by construction only once the implementer runs inside the
-capsule (N11 §6.1).
+In governed mode, a command that runs inside the capsule sees its own workdir, a tmpfs unless the plan mounts one. It
+sees only the host paths its plan mounts, so it cannot reach a store on the host. The governed agent CLI runs inside the
+capsule too (N11 §6.1), through the run's capsule client (`runner_preparation.clj`, `llm/capsule-client`), so its
+`Bash` reaches only those host paths as well.
 
 ## Design
 
@@ -260,14 +259,14 @@ fakes.
 `:workspace/snapshot-failed`, and the gap shows in evidence. This follows the rule N11 §7.3 (No Silent Downgrade,
 `N11-task-capsule-isolation.md`) sets for a downgrade: a failure is logged and recorded in evidence.
 
-Governed mode also acquires a host worktree (`governed-environment/acquire!`), and today the agent works in it. The
-governed record's `:worktree-path` is that host worktree, the implementer resolves its working dir from it
-(`resolve-execution-workdir`), and the host LLM subprocess runs there. `runner_preparation.clj` sets
-`:execution/exec-fn` to the capsule, but no production code reads it. So governed runs keep snapshots of the host
-worktree, the same as local runs. Keeping the wrapper on is not enough by itself. `attach-capsule` builds the governed
-record from the capsule and keeps only the host worktree's path and executor pair, so the host baseline result is
-dropped. The context then holds only the capsule pair, and `snapshot-workspace!` on that unwrapped pair returns nil. So
-PR 4 makes `attach-capsule` keep the host record's `:workspace/snapshot`. The context gains
+Governed mode also acquires a host worktree (`governed-environment/acquire!`). The governed record's `:worktree-path`
+is that host worktree, and the implementer resolves its working dir from it (`resolve-execution-workdir`). The agent
+CLI runs in the capsule's own checkout (`:capsule-workdir`), through the run's capsule client. Governed runs keep
+snapshots of the host worktree, the same as local runs. Keeping the wrapper on is not enough by itself.
+`attach-capsule` builds the governed record from the capsule and keeps only the host worktree's path and executor
+pair, so the host baseline result is dropped. The context then holds only the capsule pair, and
+`snapshot-workspace!` on that unwrapped pair returns nil. So PR 4 makes `attach-capsule` keep the host record's
+`:workspace/snapshot`. The context gains
 `:execution/snapshot-executor` and `:execution/snapshot-environment-id`: the host worktree pair in governed mode, the
 main pair in local mode. Phase, final and restore calls use that pair. Release already reaches the host pair through
 `release-acquired-environments!`, so the release fallback needs no change. Governed host-worktree snapshots are turned
@@ -350,8 +349,9 @@ versus `/Volumes/Work`, with 105 MB of objects. Clones need their own design (fo
    overflow. So a large tree fails rather than exhausting memory. What a tree larger than that ceiling needs is a
    transfer that streams to disk, not into `:out-bytes`. If that is wanted later, the same store and events apply, fed
    by `tar -c` streamed into a host staging dir.
-4. This decision covers the capsule only. Until the implementer runs inside the capsule (N11 §6.1), a governed run's
-   agent edits the host worktree. That worktree gets snapshots as in local mode (Executor wiring).
+4. This decision covers the capsule only. A governed run's agent CLI runs inside the capsule (N11 §6.1) and edits
+   the capsule's checkout. Snapshots are still taken of the host worktree only, as in local mode (Executor wiring),
+   not of the capsule's checkout.
 
 ### 4. Pruning and disk growth
 

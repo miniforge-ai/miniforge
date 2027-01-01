@@ -19,9 +19,12 @@
   "Exec functions that run the agent CLI in a task capsule, not on the host
    (N11 §6.1, §6.2): a buffered call through the executor's `execute!`, a
    streaming one by running only the executor's exec argv (`podman exec`,
-   `kubectl exec`) on the host. The CLI runs in the capsule's checkout. A
-   prompt on stdin goes in as a file: the in-capsule supervisor gives the
-   command an empty stdin. The executor comes in a `capsule` map, so this
+   `kubectl exec`) on the host. The CLI runs in the capsule's checkout, with
+   HOME a new empty directory for each call, so config one call's agent
+   writes to HOME (`~/.codex/config.toml`, `~/.claude.json`,
+   `~/.cursor/cli-config.json`) is not the next CLI's. A prompt on stdin
+   goes in as a file: the in-capsule supervisor gives the command an empty
+   stdin. The executor comes in a `capsule` map, so this
    component does not depend on the executor's:
    {:executor e :env-id id :workdir path
     :execute!  (fn [executor env-id command opts]) -> result
@@ -41,15 +44,24 @@
 
 (def ^{:stratum 0} run-in-workdir
   "POSIX sh, run as `sh -c <script> sh <workdir> <argv>`: the argv in the
-   workdir."
-  "cd \"$1\" || exit 1; shift; exec \"$@\"")
+   workdir, its HOME a new empty directory under /tmp, removed when the argv
+   exits. Its exit status is the argv's, taken in an `if`, so an exported
+   errexit does not skip the removal. A run the supervisor stops (its
+   process group is killed) leaves the directory, until the capsule goes."
+  (str "h=$(mktemp -d /tmp/miniforge-home.XXXXXX) || exit 1; "
+       "cd \"$1\" || { rm -rf \"$h\"; exit 1; }; shift; "
+       "if HOME=$h \"$@\"; then s=0; else s=$?; fi; rm -rf \"$h\"; exit $s"))
 
 (def ^{:stratum 0} run-in-workdir-reading
-  "POSIX sh, run as `sh -c <script> sh <workdir> <prompt-file> <argv>`: the
-   argv in the workdir, with the prompt file as its stdin. The file is
-   removed once it is open, or when the workdir is missing and the argv does
-   not run."
-  "p=$2; cd \"$1\" || { rm -f \"$p\"; exit 1; }; shift 2; { rm -f \"$p\"; exec \"$@\"; } < \"$p\"")
+  "POSIX sh, run as `sh -c <script> sh <workdir> <prompt-file> <argv>`: as
+   `run-in-workdir`, with the prompt file as the argv's stdin. The file is
+   removed once it is open, or when the argv does not run. The redirection
+   is in a subshell: one that fails ends only the subshell, so HOME is
+   still removed."
+  (str "p=$2; h=$(mktemp -d /tmp/miniforge-home.XXXXXX) || { rm -f \"$p\"; exit 1; }; "
+       "cd \"$1\" || { rm -rf \"$p\" \"$h\"; exit 1; }; shift 2; "
+       "if ( { rm -f \"$p\"; HOME=$h exec \"$@\"; } < \"$p\" ); then s=0; else s=$?; fi; "
+       "rm -rf \"$p\" \"$h\"; exit $s"))
 
 (def ^{:stratum 0} capsule-meta
   "The metadata `completion/capsule-exec?` reads."
