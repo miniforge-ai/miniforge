@@ -4,6 +4,7 @@
 (ns ai.miniforge.workflow.boundary.signed-dag
   "Use the DAG scheduler only with a controller-resolved graph and delegated tasks."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.phase.interface :as phase]
             [ai.miniforge.workflow.boundary.signed-child :as child]
             [ai.miniforge.workflow.dag-loop :as scheduler]
             [ai.miniforge.workflow.dag-plan :as dag-plan]
@@ -46,7 +47,8 @@
       (let [{:execution/keys [id status mode task-branch pushed-sha artifacts] :as result}
             (verified-result! request owner receipt)]
         (when (and (= id (:workflow/id request)) (= :completed status) (= :governed mode)
-                   (not (anomaly/any-anomaly? result)) (not (contains? result :status))
+                   (not (anomaly/any-anomaly? result)) (phase/succeeded? result)
+                   (not-any? #(contains? result %) [:status :step/status :chain/status])
                    (string? task-branch) (not (str/blank? task-branch))
                    (string? pushed-sha) (re-matches #"[0-9a-f]{40}(?:[0-9a-f]{24})?" pushed-sha)
                    (empty? (:execution/unpublished-phases result)) (vector? artifacts) (seq artifacts))

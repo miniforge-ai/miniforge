@@ -21,13 +21,15 @@ Validate the resolved graph, pinned parent and backend before scheduling. Reuse 
 and governed sub-workflow builder. Bind the generated definition, private task input, merge parents
 and child UUID in the admission. Pin the UUID, branch and pushed commit of every predecessor.
 Verify the completion and published work before releasing an edge.
-Return the verified child UUIDs by task.
+Check inner failures before selecting the result fields. Return the verified child UUIDs by task.
+Count only batches that leave every task unresolved against the scheduler's safety limit.
 
 ## Testing Plan
 
 Use a native parent, delegated children and separate signed journals. Exercise a multi-parent merge
 followed by a single-parent task,
 missing and cyclic dependencies, wrong definitions, conflicting results and unpublished work.
+Run 102 serial batches for both a dependency chain and independent tasks. Check the stall limit.
 
 ## Deployment Plan
 

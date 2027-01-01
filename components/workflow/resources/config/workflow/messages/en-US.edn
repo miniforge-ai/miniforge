@@ -130,6 +130,7 @@
   :dag/task-failure           "task {task-id}: {message}"
   :dag/task-work-not-pushed   "The task's work after {phases} is not on its branch {branch}: it was not pushed, and no later push carried it, so the task failed"
   :dag/task-failure-separator "; "
+  :dag/no-progress            "The scheduler stopped after too many batches without progress. Check task limits and retries."
   :dag/unverified-child       "The controller could not verify a delegated task. Check the plan, signed start, and published results."
   :dag/sub-workflow-failed    "Sub-workflow failed"
   :dag/combined-no-base       "Could not find where the tasks' combined commit {sha} meets the run's checkout: {error}"

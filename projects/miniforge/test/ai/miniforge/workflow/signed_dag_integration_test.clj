@@ -42,6 +42,8 @@
              :execution/status :completed :execution/artifacts [task]
              :execution/task-branch (str "task/" task)
              :execution/pushed-sha (apply str (repeat 40 (if (= a task) "1" "2")))}
+      (= :inner-failure fault) (assoc :result {:status :failed})
+      (= :conflicting-status fault) (assoc :step/status :failed)
       (= :missing fault) (dissoc :execution/pushed-sha)
       (= :wrong-id fault) (assoc :execution/id (random-uuid))
       (= :unpublished fault) (assoc :execution/unpublished-phases [:build]))))
@@ -86,7 +88,7 @@
              [a b c d] (repeatedly 4 random-uuid)
              plan (graph parent a b c d)
              [logger _] (log/collecting-logger)]
-         (doseq [fault [nil :definition :wrong-id :unpublished :missing]]
+         (doseq [fault [nil :definition :wrong-id :unpublished :missing :inner-failure :conflicting-status]]
            (let [sent (atom {})
                  results (atom {})
                  approved (if fault (-> plan (update :tasks dissoc b) (assoc-in [:tasks c :task/deps] [a])) plan)
