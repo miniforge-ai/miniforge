@@ -36,17 +36,28 @@
   ;; that reads a cluster here must still check the embedded mode.
   (when-let [[_ option] (and arg (re-matches #"-([a-z][a-z-]+)" arg))]
     (let [k (keyword option)]
+      ;; The execute alias forwards resume and from-phase to run.
       ;; A missing value or a following option makes the pinned parser split
       ;; a single-hyphen name into short flags instead.
-      (and (not= k :execution-mode) (contains? spec k)
+      (and (not= k :execution-mode) (or (#{:resume :from-phase} k) (contains? spec k))
            value (not= "-" (option-style value))
            (not (contains? (:opts (cli/parse-args [arg value] {:spec spec})) :execution-mode))))))
+
+(defn- ^{:stratum 1} keyword-value? [entry tail pending]
+  ;; In keyword mode, :m and :execution-mode produce identical options
+  ;; as flags. Only a value consumed by another option preserves the spelling.
+  (let [before (vec (take (- (count tail) (count pending)) tail))
+        opts (select-keys entry [:spec :args->opts])
+        read-prefix (fn [token]
+                      (:opts (cli/parse-args (conj before token ":local") opts)))]
+    (and (seq before) (= ":" (option-style (peek before)))
+         (not= (read-prefix ":m") (read-prefix ":execution-mode")))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} canonical
   "Return the replay arguments and agreed mode, or nil for a conflicting or invalid assertion."
-  [args {:keys [cmds spec]}]
+  [args {:keys [cmds spec] :as entry}]
   ;; Scalar parsing on the JVM can put a repeated value into the positional
   ;; slot. Give each option an attached value and leave every other token alone.
   (when-let [[prefix tail] (leaf-args args cmds)]
@@ -62,7 +73,8 @@
           ;; A loose short-option cluster can hide -m behind an untyped flag.
           ;; Only replay known boolean prefixes. The typed -b consumes its suffix.
           (and (nil? flag) (not long?) (not keyword-opts?) (re-matches #"-(?![-0-9])[^=bm]*m.*" arg)) nil
-          (nil? flag) (recur (next pending) (conj out arg) mode style)
+          (or (nil? flag) (and keyword-opts? (keyword-value? entry tail pending)))
+          (recur (next pending) (conj out arg) mode style)
           :else
           (let [[prefix attached] flag
                 raw (or attached value)

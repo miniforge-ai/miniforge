@@ -131,4 +131,25 @@
     (let [args ["workflow" "execute" opt "-m" "local" "build.edn"]]
       (is (= :execution-mode (:option (parsed args))) (str args)))))
 
+(deftest ^{:stratum 1} keyword-values-can-look-like-mode-options
+  (doseq [[cmd option k] [["run" ":worktree" :worktree] ["resume" ":workflow-id" :workflow-id]
+                          ["run" ":w" :worktree] ["resume" ":w" :workflow-id]]
+          token [":m" ":execution-mode"]]
+    (let [args [cmd option token ":execution-mode" ":local"]]
+      (is (= {k (cli/parse-keyword token) :execution-mode :local} (parsed args)) (str args))
+      (is (= :execution-mode (:option (parsed (into args [":m" ":governed"])))))))
+  (is (= {:execution-mode :local :worktree :m :spec "build.edn"}
+         (parsed ["run" ":worktree" ":m" ":execution-mode" ":local" "build.edn"])))
+  (is (= :execution-mode (:option (parsed ["run" ":quiet" ":m" ":governed" ":m" ":local"]))))
+  (is (= :execution-mode (:option (parsed ["run" ":worktree" ":quiet" ":m" ":governed" ":m" ":local"])))))
+
+(deftest ^{:stratum 1} workflow-execute-preserves-the-resume-target
+  (doseq [[flag k value] [["-resume" :resume "id"] ["-from-phase" :from-phase "plan"]]
+          :let [args ["workflow" "execute" flag value "-m" "local" "build.edn"]
+                spec (:spec (first (filter #(= ["workflow" "execute"] (:cmds %)) main/dispatch-table)))]]
+    (if (= value (get (:opts (cli/parse-args [flag value] {:spec spec})) k))
+      (is (= {k value :execution-mode :local :spec "build.edn"} (parsed args)))
+      (is (= :execution-mode (:option (parsed args)))))
+    (is (= :execution-mode (:option (parsed (into args ["-m" "governed"])))))))
+
 (comment ::mode-assertions)
