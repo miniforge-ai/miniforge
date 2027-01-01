@@ -328,15 +328,17 @@
         placed (when uid (assoc target :target/uid uid :target/cluster-uid cluster-uid
                                 :target/placement-id (:environment/placement-id request)))
         environment-uid (when uid (handle/environment-uid cluster-uid uid))
-        pending (when placed (workload/start! settings run isolation placed request clock))
+        read-pod (if guard cluster/observe-pod cluster/pod-state)
+        pending (when placed (workload/start! settings run isolation placed request clock read-pod))
         first-step (step/named :step/namespace (namespace-outcome created uid))]
     (if (or refused? (and guard (cluster/unsent? created)))
       (doto (delay protocol/not-submitted) force)
       (delay
-        (let [pod (when pending @pending)]
-          (assoc pod
-                 :provision/uid environment-uid
-                 :provision/steps (into [first-step] (:provision/steps pod))))))))
+        (let [pod (when pending @pending)
+              steps (into [first-step] (:provision/steps pod))]
+          (cond-> (assoc pod :provision/uid environment-uid :provision/steps steps)
+            (and guard (some #(= :outcome/uncertain (:step/outcome %)) steps))
+            (assoc :provision/reconcile? true)))))))
 
 (defn- ^{:stratum 1} observe
   "The namespace's state, or `cluster-mismatch` when the target's UID names

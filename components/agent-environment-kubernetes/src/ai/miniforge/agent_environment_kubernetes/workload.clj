@@ -26,6 +26,7 @@
    [ai.miniforge.agent-environment-kubernetes.room-setup :as room-setup]
    [ai.miniforge.agent-environment-kubernetes.step :as step]
    [ai.miniforge.agent-environment-kubernetes.worker-guard :as guard]
+   [ai.miniforge.anomaly.interface :as anomaly]
    [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -40,11 +41,13 @@
 
 (defn- ^{:stratum 0} ready-steps
   "Use the observation after the wait, never the wait's exit or identity."
-  [settings run runtime isolation {namespace :namespace pod :name} uid]
+  [settings run runtime isolation {namespace :namespace pod :name} uid read-pod]
   (cluster/await-ready! run namespace pod (:kubernetes/ready-timeout-seconds settings))
-  (let [seen (cluster/pod-state run namespace pod)
+  (let [seen (read-pod run namespace pod)
         original (when (or (nil? uid) (= uid (:pod/uid seen))) seen)]
-    (readiness/steps settings runtime (name isolation) original)))
+    (if (anomaly/anomaly? seen)
+      [(step/named :step/pod-ready :outcome/uncertain)]
+      (readiness/steps settings runtime (name isolation) original))))
 
 (defn- ^{:stratum 0} applied? [steps]
   (every? #(= :outcome/applied (:step/outcome %)) steps))
@@ -77,7 +80,7 @@
 (defn ^{:stratum 2} start!
   "Attach only the identity from create, independent of the later readiness check.
    Read the deadline clock after room setup and do not send an expired workload."
-  [settings run isolation placed request clock]
+  [settings run isolation placed request clock read-pod]
   (let [runtime (get-in settings [:kubernetes/runtimes isolation])
         access (pod-access settings run placed request)
         policy (when (and (:target/placement-id placed) (applied? access)) (guard/install! settings run placed))
@@ -97,4 +100,4 @@
       (cond-> {:provision/steps steps}
         uid (assoc :provision/workload-uid uid)
         (and pod (cluster/ok? pod))
-        (update :provision/steps into (ready-steps settings run runtime isolation (:metadata manifest) uid))))))
+        (update :provision/steps into (ready-steps settings run runtime isolation (:metadata manifest) uid read-pod))))))

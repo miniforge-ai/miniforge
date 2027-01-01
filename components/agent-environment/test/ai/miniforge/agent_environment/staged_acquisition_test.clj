@@ -66,8 +66,8 @@
     (swap! grants assoc (:grant/id record) record)
     record))
 
-(deftest ^{:stratum 0} test-require-a-confirmed-release-for-a-refused-submission
-  (doseq [reply [:ok :missing :failed]]
+(deftest ^{:stratum 0} test-release-only-confirmed-unsent-submissions
+  (doseq [reply [:ok :missing :failed :pending :created]]
     (let [fake (env/fake-provider)
           provider (reify
                      protocol/EnvironmentProvider
@@ -81,7 +81,13 @@
                      (cancel! [_ _] (throw (AssertionError. "unexpected cancellation")))
                      (deprovision! [_ _] (throw (AssertionError. "unexpected cleanup")))
                      protocol/StagedProvision
-                     (start-provision! [_ _ _] (doto (delay protocol/not-submitted) force)))
+                     (start-provision! [_ _ _]
+                       (if (#{:pending :created} reply)
+                         (delay {:provision/reconcile? true
+                                 :provision/uid (when (= reply :created) "created-uid")
+                                 :provision/steps [{:step/name (if (= reply :created) :step/pod-ready :step/namespace)
+                                                    :step/outcome :outcome/uncertain}]})
+                         (doto (delay protocol/not-submitted) force))))
           {:keys [c a] :as w} (fx/world provider :isolation/shared-kernel)
           settle! controller/settle-provision!
           down :anomalies.agent-environment/ledger-unavailable
@@ -91,8 +97,11 @@
                        :missing (do (apply settle! args) nil)
                        :failed (anomaly/sub-anomaly :unavailable down "Ledger unavailable" {})))
           refusal (with-redefs [controller/settle-provision! release!]
-                    (env/start-initial-acquisition! c a (fx/provision-grant w a) (fx/request w a)))]
+                    (force (env/start-initial-acquisition! c a (fx/provision-grant w a) (fx/request w a))))]
       (is (anomaly/anomaly? refusal))
+      (when (#{:pending :created} reply)
+        (is (= [:outcome/uncertain] (fx/outcomes w :environment/acquire)))
+        (is (= [:state/provisioning] (mapv (comp :entry/state :ledger/entry) (store/entries (:controller/ledger c))))))
       (when (= reply :failed)
         (is (= down (anomaly/subtype refusal)))
         (is (= down (:receipt/reason (last @(:receipts w))))))

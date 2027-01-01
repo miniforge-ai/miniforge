@@ -113,6 +113,12 @@
 (defn- ^{:stratum 0} target-for [request generation]
   {:target/namespace (lease/namespace-name request) :target/uid nil :target/generation generation})
 
+(defn- ^{:stratum 0} pending-recovery! [c acting request steps]
+  (let [reason :anomalies.agent-environment/provisioning-failed
+        emitted (controller/record! c (receipt/request-subject acting request)
+                                    :environment/acquire :outcome/uncertain steps reason)]
+    (refusal/reason-anomaly reason {:receipt/ids [(:receipt/id emitted)]})))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} recovered-uid
@@ -175,12 +181,15 @@
         (delay
           (let [provisioned @pending
                 steps (support/reported-steps provisioned :provision/steps)
-                env (if (:provision/uid provisioned)
-                      (created-environment request target provisioned)
-                      (support/environment request target (recovered-uid c target steps)))]
-            (if (and env (= :outcome/applied (receipt/steps-outcome steps)))
-              (adopted c acting request target env steps)
-              (provision-failed c acting request target env steps))))]
+                reconcile? (:provision/reconcile? provisioned)
+                env (cond
+                      reconcile? nil
+                      (:provision/uid provisioned) (created-environment request target provisioned)
+                      :else (support/environment request target (recovered-uid c target steps)))]
+            (cond
+              reconcile? (pending-recovery! c acting request steps)
+              (and env (= :outcome/applied (receipt/steps-outcome steps))) (adopted c acting request target env steps)
+              :else (provision-failed c acting request target env steps))))]
     (cond
       (not staged?) @completion
       (and (delay? pending) (realized? pending) (= protocol/not-submitted @pending))

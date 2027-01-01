@@ -17,6 +17,7 @@
 ;; limitations under the License.
 (ns ai.miniforge.agent-environment-kubernetes.guarded-provider-test
   (:require
+   [ai.miniforge.agent-environment-kubernetes.boundary.staging :as staging]
    [ai.miniforge.agent-environment-kubernetes.fixtures :as fx]
    [ai.miniforge.agent-environment-kubernetes.handle :as handle]
    [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]
@@ -119,6 +120,48 @@
          (reset! observed (random-uuid))
          (is (= [:anomalies.agent-environment-kubernetes/cluster-mismatch] (protocol/probe guarded fx/request)))))
      #(Files/delete dir))))
+
+(deftest ^{:stratum 1} guarded-submission
+  (doseq [scenario [:withdraw :distrust :timeout :unreadable]]
+    (let [dir (Files/createTempDirectory "submit-" (make-array FileAttribute 0))
+          root (.toPath (.getCanonicalFile (.toFile dir)))
+          cluster (random-uuid)
+          identified? (atom false)
+          revoked (atom nil)
+          creates (atom [])
+          run (fn [_ args stdin]
+                (case (vec (take 2 args))
+                  ["config" "view"] (fx/result 0 (if (some #{"--flatten"} args) transport fx/server))
+                  ["get" "namespace"] (do (reset! identified? true) (fx/result 0 (fx/listing (str cluster) nil)))
+                  ["create" "-f"] (let [manifest (json/parse-string stdin true)]
+                                    (swap! creates conj (:kind manifest))
+                                    (if (= scenario :timeout)
+                                      (anomaly/anomaly :timeout "No reply" {})
+                                      (reply (assoc-in manifest [:metadata :uid] (str (random-uuid))))))
+                  ["wait" "--for=condition=Ready"] (fx/result 0 "")
+                  ["get" "pod"] fx/unreachable))
+          provider (kube/guard-acquisition (kube/create-provider (fx/settings) run) cluster
+                                           #(not= :withdraw @revoked) root (hash/content-hash transport)
+                                           (fn [_ _] (not= :distrust @revoked)))
+          stage! staging/invoke!
+          intercept! (fn [directory body invoke!]
+                       (stage! directory body (fn [file]
+                                                (when @identified? (reset! revoked scenario))
+                                                (invoke! file))))]
+      (cleanup/finish!
+       (fn []
+         (with-redefs [staging/invoke! intercept!]
+           (let [pending (protocol/start-provision! provider (fx/target-with nil) fx/request)]
+             (is (= scenario @revoked))
+             (if (#{:withdraw :distrust} scenario)
+               (do (is (empty? @creates))
+                   (is (realized? pending))
+                   (is (= protocol/not-submitted @pending)))
+               (do (is (= (if (= scenario :timeout) ["Namespace"] ["Namespace" "RoleBinding" "Pod"]) @creates))
+                   (is (not= protocol/not-submitted @pending))
+                   (is (true? (:provision/reconcile? @pending)))
+                   (is (= :outcome/uncertain (:step/outcome (last (:provision/steps @pending))))))))))
+       #(Files/delete dir)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

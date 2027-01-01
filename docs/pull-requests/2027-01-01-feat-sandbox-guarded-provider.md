@@ -23,11 +23,14 @@ a recovery worker sees.
 Pin the approved cluster, transport and workload profiles. Confirm
 endpoint trust before each staged call and permission before namespace
 submission. Require a conclusive pod read to report observed readiness
-on the guarded path. Preserve ordinary provider behavior.
+on the guarded path. Retain the reservation for authorized recovery
+when submission or the final read is uncertain. Preserve ordinary
+provider behavior.
 
 ## Testing Plan
 
 Simulate loss of endpoint trust between namespace and pod reads.
+Withdraw permission after staging and lose a reply after dispatch.
 Compare failed, malformed, missing, unready and healthy results.
 Run the controller and Kubernetes tests. Recheck the consuming Orders
 worker in its own integration PR.
