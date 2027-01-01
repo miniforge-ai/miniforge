@@ -27,9 +27,14 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn ^{:stratum 0} artifact [version]
-  (when (and (string? version) (<= (count version) 64)
-             (re-matches #"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?" version))
-    (str "miniforge-sandbox-client-" version ".jar")))
+  (let [candidate (when (and (string? version) (<= (count version) 64)) version)
+        [_ date] (when candidate (re-matches #"([0-9]{4}\.[0-9]{2}\.[0-9]{2})\.[1-9][0-9]*" candidate))
+        released? (when date
+                    (try
+                      (java.time.LocalDate/parse (str/replace date "." "-"))
+                      (catch java.time.format.DateTimeParseException _ nil)))]
+    (when (or (= "0.1.0-dev" candidate) released?)
+      (str "miniforge-sandbox-client-" candidate ".jar"))))
 
 (defn- ^{:stratum 0} invoke! [directory expected & args]
   (let [env (dissoc (into {} (System/getenv)) "BABASHKA_CLASSPATH" "BABASHKA_PRELOADS" "BABASHKA_EDN" "CLASSPATH")

@@ -42,6 +42,10 @@ a private directory under the resolved Unix `/tmp` by default. Set
 `MFS_SANDBOX_TEST_TMPDIR` to select another short, protected directory.
 The resolved socket path must fit in 100 UTF-8 bytes.
 
+The version resource accepts the current development marker
+`0.1.0-dev` or a DateVer release such as `2026.12.31.1`. A release
+requires a real calendar date and a positive daily build number.
+
 ## Deployment Plan
 
 The local trial needs a Unix-domain socket and a filesystem with POSIX

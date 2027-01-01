@@ -26,8 +26,10 @@
 
 (deftest ^{:stratum 0} independent-version
   (is (= "miniforge-sandbox-client-0.1.0-dev.jar" (package/artifact "0.1.0-dev")))
-  (is (= "miniforge-sandbox-client-1.2.3.jar" (package/artifact "1.2.3")))
-  (doseq [bad [nil "1" "0.1.0/other" "../1.2.3" " 1.2.3" "0.1.0-" "1.2.3\n" (apply str (repeat 80 "1"))]]
+  (is (= "miniforge-sandbox-client-2026.12.31.1.jar" (package/artifact "2026.12.31.1")))
+  (is (= "miniforge-sandbox-client-2028.02.29.10.jar" (package/artifact "2028.02.29.10")))
+  (doseq [bad [nil "2026.02.29.1" "2026.1.01.1" "2026.01.01.0" "2026.01.01.01" "1.2.3"
+               "1" "0.1.0/other" "../1.2.3" " 1.2.3" "0.1.0-" "1.2.3\n" (apply str (repeat 80 "1"))]]
     (is (nil? (package/artifact bad)))))
 
 (deftest ^{:stratum 0} inspect-archive
