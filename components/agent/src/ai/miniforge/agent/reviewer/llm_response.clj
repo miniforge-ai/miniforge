@@ -149,7 +149,7 @@
         (not (issues/review-has-blocking? llm-issues))
         (empty? blocking))))
 
-(def ^{:stratum 0} ^:private approval-decisions
+(def ^{:stratum 0} approval-decisions
   "Review decisions that let the change proceed."
   #{:approved :conditionally-approved})
 

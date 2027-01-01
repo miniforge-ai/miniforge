@@ -21,6 +21,7 @@
   (:require
    [ai.miniforge.agent.artifact-session :as artifact-session]
    [ai.miniforge.agent.reviewer.decision :as decision]
+   [ai.miniforge.agent.reviewer.evidence-gate :as evidence-gate]
    [ai.miniforge.agent.usage :as usage]
    [clojure.string :as str]))
 
@@ -36,19 +37,12 @@
   (let [response (get failed :response)]
     (if (map? response) response {})))
 
-(defn- ^{:stratum 0} evidence-entries
-  [review]
-  (let [entries (:review/criteria-evidence review)]
-    (when (sequential? entries) entries)))
-
-;------------------------------------------------------------------------------ Layer 1
-
-(defn- ^{:stratum 1} combine-parsed-reviews
+(defn- ^{:stratum 0} combine-parsed-reviews
   [reviews]
   (let [multiple? (> (count reviews) 1)
         summaries (seq (keep :review/summary reviews))
         named-blockers (seq (mapcat :review/blocking-issues reviews))
-        evidence (seq (mapcat evidence-entries reviews))]
+        evidence (seq (mapcat evidence-gate/cited-evidence reviews))]
     (cond-> {:review/decision (decision/strongest-review-decision reviews)
              :review/issues (vec (mapcat #(get % :review/issues []) reviews))
              :review/out-of-scope-observations
@@ -69,9 +63,9 @@
       named-blockers (assoc :review/blocking-issues (vec named-blockers))
       evidence (assoc :review/criteria-evidence (vec evidence)))))
 
-;------------------------------------------------------------------------------ Layer 2
+;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 2} combine-normalized-review-results
+(defn ^{:stratum 1} combine-normalized-review-results
   "Combine split reviewer calls into one normalized result. Any split session
    that fails to parse or times out keeps the combined result failed; only an
    all-parseable set is merged into a ReviewArtifact. Either result holds
