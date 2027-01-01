@@ -56,5 +56,6 @@
   (when-let [live (permitted? service spec action)]
     (let [{:keys [lease grant-id]} binding
           observed (env/initial-acquisition controller acting grant-id (:environment live))]
-      (when (and (running? service (:ticket binding)) (= lease (:environment/lease observed)) (= pod (:environment/workload-uid observed)))
+      (when (and (= lease (:environment/lease observed)) (= pod (:environment/workload-uid observed))
+                 (= live (permitted? service spec action)))
         live))))

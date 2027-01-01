@@ -21,11 +21,23 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.execution-grant.interface :as grant]
    [ai.miniforge.sandbox-http.baseline :as baseline]
+   [ai.miniforge.sandbox-http.orders-access :as access]
    [ai.miniforge.sandbox.baseline-fixtures :as fixtures]
    [ai.miniforge.sandbox.worker-fixtures :as w]
    [clojure.test :refer [deftest is]]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} withdraw! [service spec {:keys [permission]} _]
+  (let [acquired env/initial-acquisition
+        observe! (fn [& args]
+                   (let [answer (apply acquired args)]
+                     (reset! permission false)
+                     answer))]
+    (is (some? (access/current! service spec :read)))
+    (with-redefs [env/initial-acquisition observe!]
+      (is (false? (some? (access/current! service spec :read))))
+      (is (false? @permission)))))
 
 (defn- ^{:stratum 0} invalid! [{:keys [fence] :as service} spec]
   (.unlock fence)
@@ -98,6 +110,9 @@
 (defn- ^{:stratum 1} reconcile! [service spec state _]
   (invalid! service spec)
   (deliver! service spec state))
+
+(deftest ^{:stratum 1} test-withdraw-while-checking-the-workload
+  (fixtures/exercise! withdraw!))
 
 (deftest ^{:stratum 1} test-confirm-after-one-acknowledged-seed
   (fixtures/exercise! confirmed!))

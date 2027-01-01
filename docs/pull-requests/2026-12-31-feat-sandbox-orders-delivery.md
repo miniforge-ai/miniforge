@@ -36,6 +36,9 @@ observation and current inventory before publishing readiness.
 
 ## Testing Plan
 
+Withdraw permission during acquisition lookup. Require the same live
+authorization after the workload check before using its result.
+
 Lose a seed response, release the lock during placement lookup and
 revoke the grant before the next read. Change the session, workload,
 plan, lease generation, timeout, credential pin and installation store.
