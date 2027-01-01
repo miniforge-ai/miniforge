@@ -7,7 +7,9 @@
             [ai.miniforge.phase-opsv.boundary.kubernetes-effect-authorization :as authority]
             [ai.miniforge.phase-opsv.boundary.kubernetes-effect-http :as http]
             [ai.miniforge.phase-opsv.boundary.kubernetes-forward-dispatch :as dispatch]
+            [ai.miniforge.phase-opsv.boundary.kubernetes-recovery-dispatch :as recovery-dispatch]
             [ai.miniforge.phase-opsv.interface :as phase]
+            [ai.miniforge.phase-opsv.kubernetes-forward-execution-fixtures :as forward]
             [ai.miniforge.phase-opsv.kubernetes-baseline-restoration-execution-fixtures :as recovery]
             [ai.miniforge.phase-opsv.kubernetes-handoff-workers :as worker]
             [ai.miniforge.phase-opsv.kubernetes-launch-timing-fixtures :as timing]
@@ -36,6 +38,7 @@
   (let [prepared (prepare settings record)
         id (:effect/grant-id record)]
     (case change
+      :full-stop (forward/stop-record! fixture)
       :expiry (reset! clock (.plusNanos (:grant/expires-at (recovery/current-grant fixture id)) 1))
       :revoke (is (some? (:grant/revoked-at (grant/revoke-stored! (:authority-directory runtime) id
                                                                   :revocation/operator @clock))))
@@ -86,11 +89,11 @@
   (with-redefs [http/prepare (partial change-after-preparation! http/prepare change fixture)]
     (refused! fixture)))
 
-(defn- ^{:stratum 1} check-final-read! [{:keys [host/clock] :as fixture}]
+(defn- ^{:stratum 1} check-final-read! [guard {:keys [host/clock] :as fixture}]
   (let [reads (atom 0)
         elapsed (atom 0)]
-    (with-redefs [authority/call! (partial timing/delayed-admission! authority/call! reads elapsed @clock)]
-      (refused! fixture))
+    (with-redefs-fn {guard (partial timing/delayed-admission! @guard reads elapsed @clock)}
+      (partial refused! fixture))
     (is (= 2 @reads))
     (is (pos? @elapsed))))
 
@@ -114,10 +117,11 @@
   (recovery/with-input check-restoration!))
 
 (deftest ^{:stratum 2} test-expiry-during-final-restoration-read-refuses-patch
-  (recovery/with-input check-final-read!))
+  (doseq [guard [#'authority/call! #'recovery-dispatch/launch-if-current!]]
+    (recovery/with-input (partial check-final-read! guard))))
 
 (deftest ^{:stratum 2} recovery-rechecks-authority-after-preparation
-  (doseq [change [:expiry :revoke :policy]]
+  (doseq [change [:expiry :revoke :policy :full-stop]]
     (recovery/with-input (partial check-refusal! change))))
 
 (deftest ^{:stratum 2} stop-does-not-report-a-handed-off-replica-effect-as-settled

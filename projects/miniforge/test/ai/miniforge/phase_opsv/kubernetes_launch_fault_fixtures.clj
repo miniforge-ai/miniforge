@@ -1,0 +1,54 @@
+;; Title: Miniforge.ai
+;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+(ns ai.miniforge.phase-opsv.kubernetes-launch-fault-fixtures
+  "Inject faults on either side of the sender handoff."
+  (:require [ai.miniforge.execution-grant.run-authority-fixtures :as authority]
+            [ai.miniforge.phase-opsv.boundary.kubernetes-launch :as launch]
+            [ai.miniforge.phase-opsv.interface :as phase]
+            [ai.miniforge.phase-opsv.kubernetes-forward-execution-fixtures :as forward]
+            [ai.miniforge.phase-opsv.kubernetes-permit-release-fixtures :as permit]
+            [ai.miniforge.phase-opsv.kubernetes-replica-trial-execution-fixtures :as trial]
+            [clojure.test :refer [is]]
+            [slingshot.slingshot :refer [throw+ try+]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} transfer! [owner]
+  (-> owner (update :authority/fence-generation inc) (assoc :workflow/attempt-id (random-uuid))))
+
+(defn- ^{:stratum 0} fail-start! [sender fatal]
+  (reset! sender (Thread/currentThread))
+  (throw+ fatal))
+
+(defn- ^{:stratum 0} fail-worker-exit! [permit! submit!]
+  (let [reply (permit! (partial permit/fail-after! submit! (java.io.IOException.)))]
+    (is (= :unavailable (:anomaly/type reply)))
+    (is (= :uncertain (get-in reply [:anomaly/data :launch/outcome])))
+    reply))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} change! [change {:keys [host/record host/runtime ctx] :as fixture}]
+  (case change
+    :transfer (swap! record update :authority/attempt transfer!)
+    :durable-stop (forward/stop-record! fixture)
+    :local-fence (phase/fence-attempt-control! (:control runtime) (:execution/id ctx) authority/identity-digest)
+    (trial/change! change fixture)))
+
+(defn- ^{:stratum 1} check-start! [permit! caller]
+  (let [fatal (AssertionError.)
+        sender (atom nil)
+        start! (partial fail-start! sender fatal)
+        caught (try+ (launch/start! permit! start!) nil (catch Error error error))]
+    (is (some? @sender))
+    (is (not (identical? caller @sender)))
+    (is (identical? fatal caught))
+    (is (empty? (.getSuppressed fatal)))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} check-error-transfer! [permit! caller]
+  (check-start! permit! caller)
+  (check-start! (partial fail-worker-exit! permit!) caller))
+
+(comment ::guarded-launch-faults)
