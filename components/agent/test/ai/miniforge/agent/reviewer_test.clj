@@ -399,6 +399,20 @@
       (is (= "Split reviewer sessions completed."
              (:review/summary result))))))
 
+(deftest ^{:stratum 0} split-reviews-keep-every-sessions-evidence-test
+  (let [combine #'r-combine/combine-parsed-reviews
+        entry   (fn [n] {:criterion n :met? true :kind :file :file "README.md"})]
+    (testing "given sessions that cite evidence → every entry, in session order"
+      (is (= [(entry 1) (entry 2)]
+             (:review/criteria-evidence
+              (combine [{:review/decision :approved :review/criteria-evidence [(entry 1)]}
+                        {:review/decision :approved :review/criteria-evidence [(entry 2)]}])))))
+    (testing "given none, or a value that is not a list → no such key"
+      (is (not (contains? (combine [{:review/decision :approved}
+                                    {:review/decision :approved
+                                     :review/criteria-evidence (entry 1)}])
+                          :review/criteria-evidence))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} scripted-chat

@@ -18,7 +18,7 @@
 (ns ai.miniforge.phase-software-factory.task-criteria-test
   "The acceptance criteria in a run's input, and the planner's and the
    reviewer's tasks carrying them; the reviewer's also carries the plan's
-   tasks that depend on a DAG task."
+   tasks that depend on a DAG task, and asks for evidence of the spec's."
   (:require
    [ai.miniforge.phase-software-factory.plan-agent :as plan-agent]
    [ai.miniforge.phase-software-factory.review-task :as review-task]
@@ -61,6 +61,16 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(deftest ^{:stratum 1} spec-criteria-test
+  (testing "given the spec's criteria → true"
+    (is (true? (task-criteria/spec-criteria? {:acceptance-criteria spec-criteria}))))
+  (testing "given a DAG task's criteria, even none beside the spec's → false"
+    (is (false? (task-criteria/spec-criteria? {:task/acceptance-criteria task-criteria})))
+    (is (false? (task-criteria/spec-criteria? {:task/acceptance-criteria []
+                                               :acceptance-criteria spec-criteria}))))
+  (testing "given no criteria → false"
+    (is (false? (task-criteria/spec-criteria? {})))))
+
 (def ^{:stratum 1} ^:private inputs
   "Input of a spec's run, of a DAG task's, and of a run with no criteria."
   {:spec {:title "t" :description "d" :acceptance-criteria spec-criteria}
@@ -85,3 +95,10 @@
                          (reviewer-task (assoc (:task inputs) :task/dependent-tasks dependents))))))
     (testing "given none → the reviewer's task has no such key"
       (is (not (contains? (reviewer-task (:task inputs)) :task/dependent-tasks))))))
+
+(deftest ^{:stratum 2} only-the-spec-level-reviewer-cites-evidence-test
+  (testing "given the spec's criteria → the reviewer's task asks for evidence"
+    (is (true? (:task/criteria-evidence? (reviewer-task (:spec inputs))))))
+  (testing "given a DAG task's criteria or none → it does not"
+    (doseq [input [(:task inputs) (:none inputs)]]
+      (is (not (contains? (reviewer-task input) :task/criteria-evidence?))))))

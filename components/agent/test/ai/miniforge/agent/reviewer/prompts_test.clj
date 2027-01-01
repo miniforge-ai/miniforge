@@ -42,6 +42,10 @@
                    :tokens      0
                    :test-output "Ran 29073 tests containing 81234 assertions. 0 failures, 0 errors."}})
 
+(def ^{:stratum 0} ^:private evidence-heading
+  "The heading of the section asking the review of a spec's change for evidence."
+  "### Evidence for Each Criterion")
+
 ;------------------------------------------------------------------------------ format-artifact-for-review
 (deftest ^{:stratum 0} format-artifact-for-review-test
   (testing "CodeArtifact with :code/files renders each file as a markdown block"
@@ -321,6 +325,29 @@
      dependents (assoc :task/dependent-tasks dependents))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} build-review-prompt-asks-the-spec-review-for-evidence-test
+  (let [prompt-with (fn [extra]
+                      (reviewer-prompts/build-review-prompt
+                       (merge {:task/title "t"
+                               :task/scope ["src"]
+                               :task/artifact {:code/files []}
+                               :task/acceptance-criteria ["The gate passes" "It logs"]}
+                              extra)))]
+    (testing "given the spec's criteria → numbered, with the evidence section before the code"
+      (let [prompt (prompt-with {:task/criteria-evidence? true})]
+        (is (str/includes? prompt "\n1. The gate passes\n2. It logs\n"))
+        (is (str/includes? prompt ":review/criteria-evidence"))
+        (is (< (.indexOf ^String prompt evidence-heading)
+               (.indexOf ^String prompt "## Code to Review")))))
+    (testing "given a DAG task's criteria → bullets and no evidence section"
+      (let [prompt (prompt-with {})]
+        (is (str/includes? prompt "\n- The gate passes\n- It logs\n"))
+        (is (not (str/includes? prompt evidence-heading)))))
+    (testing "given the flag with no criteria → no evidence section"
+      (is (not (str/includes? (prompt-with {:task/criteria-evidence? true
+                                            :task/acceptance-criteria nil})
+                              evidence-heading))))))
 
 (deftest ^{:stratum 1} build-review-prompt-renders-dependent-tasks-before-code-test
   (testing "given the plan's tasks that depend on this one → each renders with

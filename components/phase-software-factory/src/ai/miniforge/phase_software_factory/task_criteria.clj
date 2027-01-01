@@ -29,7 +29,17 @@
     (when (or (string? criteria) (coll? criteria))
       (not-empty criteria))))
 
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} spec-criteria?
+  "True when INPUT's acceptance criteria are its spec's, not a DAG task's
+   own: the review of the spec's whole change cites evidence for each."
+  [input]
+  (and (not (contains? input :task/acceptance-criteria))
+       (some? (from-input input))))
+
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
   (from-input {:acceptance-criteria ["The gate passes"]})
+  (spec-criteria? {:acceptance-criteria ["The gate passes"]})
   :leave-this-here)

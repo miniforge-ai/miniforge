@@ -190,6 +190,7 @@
        "has_constraints" (not (str/blank? (str constraints)))
        "has_acceptance_criteria" (some? acceptance-criteria)
        "acceptance_criteria" (map criteria/bullet-text acceptance-criteria)
+       "cite_evidence" (boolean (and acceptance-criteria (:task/criteria-evidence? input)))
        "has_dependent_tasks" (boolean (seq dependent-tasks))
        "dependent_tasks" (map dependent-task-entry dependent-tasks)
        "artifact_text" artifact-text

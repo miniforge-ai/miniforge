@@ -36,11 +36,19 @@
   (let [response (get failed :response)]
     (if (map? response) response {})))
 
-(defn- ^{:stratum 0} combine-parsed-reviews
+(defn- ^{:stratum 0} evidence-entries
+  [review]
+  (let [entries (:review/criteria-evidence review)]
+    (when (sequential? entries) entries)))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} combine-parsed-reviews
   [reviews]
   (let [multiple? (> (count reviews) 1)
         summaries (seq (keep :review/summary reviews))
-        named-blockers (seq (mapcat :review/blocking-issues reviews))]
+        named-blockers (seq (mapcat :review/blocking-issues reviews))
+        evidence (seq (mapcat evidence-entries reviews))]
     (cond-> {:review/decision (decision/strongest-review-decision reviews)
              :review/issues (vec (mapcat #(get % :review/issues []) reviews))
              :review/out-of-scope-observations
@@ -58,11 +66,12 @@
                                (or (first summaries) "Review completed."))}
       (not multiple?) (assoc :review/summary (or (first summaries)
                                                  "Review completed."))
-      named-blockers (assoc :review/blocking-issues (vec named-blockers)))))
+      named-blockers (assoc :review/blocking-issues (vec named-blockers))
+      evidence (assoc :review/criteria-evidence (vec evidence)))))
 
-;------------------------------------------------------------------------------ Layer 1
+;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 1} combine-normalized-review-results
+(defn ^{:stratum 2} combine-normalized-review-results
   "Combine split reviewer calls into one normalized result. Any split session
    that fails to parse or times out keeps the combined result failed; only an
    all-parseable set is merged into a ReviewArtifact. Either result holds
