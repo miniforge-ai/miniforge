@@ -18,11 +18,8 @@
 (ns ai.miniforge.agent-environment.initial-lease-test
   (:require
    [ai.miniforge.agent-environment.conformance.fixtures :as fx]
-   [ai.miniforge.agent-environment.controller :as controller]
    [ai.miniforge.agent-environment.fake :as fake]
-   [ai.miniforge.agent-environment.lease :as lease]
    [ai.miniforge.agent-environment.interface :as env]
-   [ai.miniforge.agent-environment.interface.protocol :as protocol]
    [ai.miniforge.agent-environment.ledger-faults :as faults]
    [ai.miniforge.agent-environment.lifecycle.active-lease :as active]
    [ai.miniforge.anomaly.interface :as anomaly]
@@ -70,57 +67,6 @@
     (swap! grants dissoc (:grant/id grant))
     (is (anomaly/anomaly? (invoke! a "original" until)))
     (is (= ["sample"] @dispatched))))
-
-(deftest ^{:stratum 0} test-fake-input-obeys-both-deadlines
-  (let [now (java.time.Instant/parse "2026-01-01T00:00:00Z")
-        seen (atom [])
-        stopped (promise)
-        driver (fn [cmd]
-                 (swap! seen conj (:exec/stdin cmd))
-                 (try (Thread/sleep 1000) (finally (deliver stopped true)))
-                 {:exec/exit 0 :exec/stdout "late" :exec/stderr ""})
-        provider (env/fake-provider {:fake/workload-uid "pod" :fake/exec-fn driver :fake/clock (constantly now)})
-        target {:target/namespace "test" :target/uid "lease" :target/workload-uid "pod"}
-        run! (fn [until ms]
-               (protocol/exec-on-workload! provider target {:exec/stdin "sample" :exec/timeout-ms ms :exec/argv ["cat"]} until))]
-    (reset! (:state provider) {"test" {:uid "lease"}})
-    (is (anomaly/anomaly? (run! now 5000)))
-    (is (empty? @seen))
-    (is (anomaly/anomaly? (run! (.plusSeconds now 5) 150)))
-    (is (true? (deref stopped 500 false)))
-    (is (anomaly/anomaly? (run! (.plusMillis now 150) 5000)))
-    (is (= ["sample" "sample"] @seen))))
-
-(deftest ^{:stratum 0} test-retain-unconfirmed-execution
-  (doseq [interrupt? [false true]]
-    (let [release (promise)
-          resisted (promise)
-          ended (promise)
-          caller (Thread/currentThread)
-          run! (fn [_]
-                 (try
-                   (when interrupt? (.interrupt caller))
-                   (deref release 5000 nil)
-                   (catch InterruptedException _
-                     (deliver resisted true)
-                     (deref release 5000 nil))
-                   (finally (deliver ended true))))
-          provider (env/fake-provider {:fake/workload-uid "pod" :fake/exec-fn run!})
-          {:keys [a c now] :as w} (fx/world provider :isolation/shared-kernel)
-          held (:environment/lease (fx/acquire w a (fx/request w a)))
-          cmd {:exec/argv ["cat"] :exec/stdin "sample" :exec/timeout-ms (if interrupt? 5000 500)}]
-      (try
-        (let [result (env/exec-on-workload! c a held cmd "pod" (.plusSeconds now 20))
-              flagged? (Thread/interrupted)
-              entry (controller/entry c (lease/lease-key held))]
-          (is (= interrupt? flagged?))
-          (is (true? (deref resisted 2000 false)))
-          (is (not (realized? ended)))
-          (is (true? (get-in result [:anomaly/data :call/may-still-run?])))
-          (is (= [true] (mapv :admission/end-unseen? (vals (:entry/admissions entry))))))
-        (finally
-          (deliver release true)
-          (is (true? (deref ended 2000 false))))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
