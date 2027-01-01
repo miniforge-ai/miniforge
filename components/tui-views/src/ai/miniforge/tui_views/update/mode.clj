@@ -18,13 +18,14 @@
 (ns ai.miniforge.tui-views.update.mode
   "Mode switching and command buffer manipulation.
 
-   Pure functions for switching between normal/command/search/filter modes.
-   Layer 3."
+   Pure functions for switching between normal/command/search/filter modes."
   (:require
    [clojure.string :as str]
    [ai.miniforge.tui-views.model :as model]
    [ai.miniforge.tui-views.transition :as transition]
-   [ai.miniforge.tui-views.update.filter :as filter]))
+   [ai.miniforge.tui-views.update.filter :as filter]
+   [ai.miniforge.tui-views.update.search-inputs :as inputs]
+   [ai.miniforge.tui-views.view.project.trees :as trees]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -60,18 +61,6 @@
   (update model :command-buf str ch))
 
 ;; Search filtering
-(defn ^{:stratum 0} search-lines
-  "Find line indices matching query in a vector of strings.
-   Returns vector of {:line-idx N :text line}."
-  [lines query]
-  (let [q (str/lower-case query)]
-    (into []
-          (keep-indexed
-           (fn [idx line]
-             (when (str/includes? (str/lower-case (or line "")) q)
-               {:line-idx idx :text line})))
-          lines)))
-
 (defn ^{:stratum 0} matching-indices
   "Return set of indices whose item matches query via name-fn."
   [items name-fn query]
@@ -80,38 +69,6 @@
        (filter (fn [[_ label]] (str/includes? (str/lower-case label) query)))
        (map first)
        set))
-
-(defn ^{:stratum 0} evidence-labels
-  "Build searchable label strings from evidence tree."
-  [model]
-  (let [phases (get-in model [:detail :phases] [])
-        evidence (get-in model [:detail :evidence])]
-    (into []
-          (concat
-           ["Intent"
-            (or (get-in evidence [:intent :description]) "")]
-           ["Phases"]
-           (map #(str (name (:phase %)) " " (name (get % :status :pending))) phases)
-           ["Validation"
-            (if (get-in evidence [:validation :passed?])
-              "All gates passed" "Errors")]
-           ["Policy"
-            (if (get-in evidence [:policy :compliant?])
-              "Policy compliant" "Policy violations")]))))
-
-(def ^{:stratum 0} workflow-field-names
-  "Recognized field qualifiers for workflow search."
-  #{"status" "name" "phase" "error"})
-
-(defn ^{:stratum 0} workflow-field-value
-  "Extract the string value for a field from a workflow."
-  [wf field-kw]
-  (case field-kw
-    :status (some-> (:status wf) name)
-    :name   (:name wf)
-    :phase  (some-> (:phase wf) name)
-    :error  (get wf :error "")
-    ""))
 
 ;; Filter mode (VS Code cmd+p style palette for PR fleet)
 (defn ^{:stratum 0} enter-filter-mode
@@ -137,6 +94,46 @@
              :filtered-indices nil :selected-idx 0
              :active-filter nil)))
 
+(defn ^{:stratum 0} compute-detail-search
+  "Find matches in scrollable content. Sets :search-matches."
+  [model query lines]
+  (if (str/blank? query)
+    (assoc model :search-matches [] :search-match-idx nil)
+    (let [matches (inputs/search-lines lines query)]
+      (assoc model :search-matches matches
+             :search-match-idx (when (seq matches) 0)
+             :filtered-indices nil))))
+
+(defn ^{:stratum 0} parse-workflow-query
+  "Parse a workflow search query into {:fields {kw [vals]} :text str}.
+   Supports field:value tokens like status:failed, name:deploy."
+  [query]
+  (let [tokens (remove str/blank? (str/split (str/trim (or query "")) #"\s+"))]
+    (reduce
+     (fn [acc token]
+       (if (str/includes? token ":")
+         (let [[field value] (str/split token #":" 2)]
+           (if (contains? inputs/workflow-field-names field)
+             (update-in acc [:fields (keyword field)] (fnil conj []) value)
+             (update acc :text (fn [t] (if (str/blank? t) token (str t " " token))))))
+         (update acc :text (fn [t] (if (str/blank? t) token (str t " " token))))))
+     {:fields {} :text ""}
+     tokens)))
+
+(defn ^{:stratum 0} workflow-matches-query?
+  "Test if a workflow matches a parsed query.
+   AND across fields, OR within same field, free-text matches name."
+  [wf parsed]
+  (let [{:keys [fields text]} parsed
+        text-match? (or (str/blank? text)
+                        (str/includes? (str/lower-case (get wf :name ""))
+                                       (str/lower-case text)))
+        fields-match? (every? (fn [[field-kw values]]
+                                (let [val (str/lower-case (or (inputs/workflow-field-value wf field-kw) ""))]
+                                  (some #(str/includes? val (str/lower-case %)) values)))
+                              fields)]
+    (and text-match? fields-match?)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} command-backspace [model]
@@ -154,46 +151,6 @@
         (assoc :filtered-indices (matching-indices items name-fn (str/lower-case query))
                :selected-idx 0
                :search-matches []))))
-
-(defn ^{:stratum 1} compute-detail-search
-  "Find matches in scrollable content. Sets :search-matches."
-  [model query lines]
-  (if (str/blank? query)
-    (assoc model :search-matches [] :search-match-idx nil)
-    (let [matches (search-lines lines query)]
-      (assoc model :search-matches matches
-             :search-match-idx (when (seq matches) 0)
-             :filtered-indices nil))))
-
-(defn ^{:stratum 1} parse-workflow-query
-  "Parse a workflow search query into {:fields {kw [vals]} :text str}.
-   Supports field:value tokens like status:failed, name:deploy."
-  [query]
-  (let [tokens (remove str/blank? (str/split (str/trim (or query "")) #"\s+"))]
-    (reduce
-     (fn [acc token]
-       (if (str/includes? token ":")
-         (let [[field value] (str/split token #":" 2)]
-           (if (contains? workflow-field-names field)
-             (update-in acc [:fields (keyword field)] (fnil conj []) value)
-             (update acc :text (fn [t] (if (str/blank? t) token (str t " " token))))))
-         (update acc :text (fn [t] (if (str/blank? t) token (str t " " token))))))
-     {:fields {} :text ""}
-     tokens)))
-
-(defn ^{:stratum 1} workflow-matches-query?
-  "Test if a workflow matches a parsed query.
-   AND across fields, OR within same field, free-text matches name."
-  [wf parsed]
-  (let [{:keys [fields text]} parsed
-        text-match? (or (str/blank? text)
-                        (str/includes? (str/lower-case (get wf :name ""))
-                                       (str/lower-case text)))
-        fields-match? (every? (fn [[field-kw values]]
-                                (let [val (str/lower-case (or (workflow-field-value wf field-kw) ""))]
-                                  (some #(str/includes? val (str/lower-case %)) values)))
-                              fields)]
-    (and text-match? fields-match?)))
 
 (defn ^{:stratum 1} update-filter-results
   "Recompute filtered indices from the current filter query."
@@ -213,14 +170,12 @@
         (assoc :mode :normal :command-buf "")
         (assoc :active-filter (when-not (str/blank? query) query)))))
 
-;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} compute-evidence-search
+(defn ^{:stratum 1} compute-evidence-search
   "Search evidence tree node labels."
   [model query]
-  (compute-detail-search model query (evidence-labels model)))
+  (compute-detail-search model query (mapv :label (trees/project-evidence-tree model))))
 
-(defn ^{:stratum 2} compute-workflow-search
+(defn ^{:stratum 1} compute-workflow-search
   "Faceted search over workflows. Supports status:failed, name:deploy, etc."
   [model query workflows]
   (if (str/blank? query)
@@ -232,6 +187,8 @@
                                  idx)))
                         workflows)]
       (assoc model :filtered-indices indices :selected-idx 0 :search-matches []))))
+
+;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} filter-append
   "Append character to filter buffer and recompute results."
@@ -250,9 +207,7 @@
           update-filter-results)
       (filter-escape model))))
 
-;------------------------------------------------------------------------------ Layer 3
-
-(defn ^{:stratum 3} compute-search-results
+(defn ^{:stratum 2} compute-search-results
   "Dispatch search by current view.
    Aggregate views: filter list items via :filtered-indices.
    Detail views: find-in-page via :search-matches."

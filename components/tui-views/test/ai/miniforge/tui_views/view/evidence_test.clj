@@ -2,6 +2,7 @@
 ;; Copyright 2025-2027 Christopher Lester. Licensed under Apache 2.0.
 (ns ai.miniforge.tui-views.view.evidence-test
   (:require [ai.miniforge.tui-views.messages :as msg]
+            [ai.miniforge.tui-views.update.mode :as mode]
             [ai.miniforge.tui-views.view.project :as project]
             [ai.miniforge.tui-views.views.evidence :as viewer]
             [clojure.test :refer [deftest is]]))
@@ -16,6 +17,10 @@
 (defn- ^{:stratum 0} verdicts [validation policy]
   {:validation {:passed? validation} :policy {:compliant? policy}})
 
+(defn- ^{:stratum 0} search [model text]
+  (:search-matches (mode/compute-search-results
+                    (assoc model :view :evidence :command-buf (str "/" text)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} check-results [evidence validation policy]
@@ -26,6 +31,16 @@
     (is (= [0 1 0 1 0 1 0 1] (mapv :depth nodes)))
     (is (= [(msg/t :evidence/validation) validation (msg/t :evidence/policy) policy]
            (vec (take-last 4 labels))))))
+
+(deftest ^{:stratum 1} evidence-search-matches-only-visible-labels-and-positions-test
+  (let [selected (evidence-screen nil)
+        aggregate (assoc-in selected [:detail :workflow-id] nil)
+        label (msg/t :evidence/no-policy)]
+    (is (= [{:text label :line-idx 7}] (search selected label)))
+    (is (empty? (search selected "violations")))
+    (is (empty? (search aggregate "verify")))
+    (is (= [{:text (msg/t :evidence/no-workflows) :line-idx 0}]
+           (search aggregate (msg/t :evidence/no-workflows))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
