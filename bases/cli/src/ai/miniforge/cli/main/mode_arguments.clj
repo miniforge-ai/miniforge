@@ -69,7 +69,9 @@
         (cond
           (nil? arg) [out mode]
           (and (not keyword-opts?) (= "--" arg)) [(into out pending) mode]
-          (contains? #{"--no-execution-mode" "-no-execution-mode" ":no-execution-mode"} arg) nil
+          (if keyword-opts?
+            (and (= ":no-execution-mode" arg) (not (keyword-value? entry tail pending)))
+            (re-matches #"--?no-execution-mode(?:=.*)?" arg)) nil
           ;; A loose short-option cluster can hide -m behind an untyped flag.
           ;; Only replay known boolean prefixes. The typed -b consumes its suffix.
           (and (nil? flag) (not long?) (not keyword-opts?) (re-matches #"-(?![-0-9])[^=bm]*m.*" arg)) nil

@@ -152,4 +152,20 @@
       (is (= :execution-mode (:option (parsed args)))))
     (is (= :execution-mode (:option (parsed (into args ["-m" "governed"])))))))
 
+(deftest ^{:stratum 1} negated-modes-are-checked-only-in-option-position
+  (doseq [[cmd option k] [["run" ":worktree" :worktree] ["resume" ":workflow-id" :workflow-id]]
+          token ["--no-execution-mode" "-no-execution-mode" ":no-execution-mode"]]
+    (let [args [cmd option token ":m" ":local"]
+          value (if (= ":no-execution-mode" token) :no-execution-mode token)]
+      (is (= {k value :execution-mode :local} (parsed args)) (str args))
+      (is (= :execution-mode (:option (parsed (into args [":m" ":governed"])))))))
+  (is (= {:worktree :no-execution-mode :execution-mode :local}
+         (parsed ["run" "--worktree" ":no-execution-mode" "-m" "local"])))
+  (doseq [args [["run" "--no-execution-mode" "-m" "local"]
+                ["resume" ":no-execution-mode" ":m" ":local"]
+                ["workflow" "execute" "build.edn" "-no-execution-mode" "-m" "local"]
+                ["workflow" "execute" "build.edn" "--no-execution-mode=false" "-m" "local"]
+                ["workflow" "execute" ":quiet" "true" ":no-execution-mode" ":m" ":local"]]]
+    (is (= :org.babashka/cli (:type (parsed args))) (str args))))
+
 (comment ::mode-assertions)
