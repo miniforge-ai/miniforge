@@ -2,10 +2,11 @@
 ;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.phase-opsv.artifact-model
-  "Pure phase-material selection and content-bound artifact identity."
+  "Construct content-bound artifacts and attach their acknowledged references."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.phase-opsv.boundary.verification-protection :as protection]
             [ai.miniforge.phase-opsv.boundary.verification-reporting :as reporting]
+            [ai.miniforge.phase-opsv.phase-materials :as materials]
             [ai.miniforge.phase-opsv.protected-material :as protected]
             [ai.miniforge.phase-opsv.verification-lineage :as lineage]))
 
@@ -23,16 +24,6 @@
 (defn ^{:stratum 0} recorded-output [output [_kind _type content-key] value]
   (assoc output content-key (:artifact/content value)))
 
-(def ^{:stratum 0} phase-materials
-  {:opsv/discover [[:experiment-pack :manifest :opsv/experiment-pack]]
-   :opsv/execute [[:metric-snapshot :telemetry :opsv/ramp-steps]]
-   :opsv/converge [[:convergence :review :opsv/convergence-result]]
-   :opsv/synthesize [[:policy :manifest :opsv/operational-policy]]
-   :opsv/verify [[:policy :manifest :opsv/operational-policy]
-                 [:verification :review :opsv/verification-result]
-                 [:verification-measurements :telemetry :opsv/verification-run]]
-   :opsv/actuate [[:actuation :review :opsv/actuation-record]]})
-
 (defn ^{:stratum 0} record [ctx output [kind type content-key]]
   (anomaly/let-ok [prepared (reporting/prepare (get output content-key))
                    prepared (if (and (contains? #{:verification :verification-measurements} kind)
@@ -42,9 +33,6 @@
     (protected/record ctx kind type (:artifact/content prepared) (:artifact/metadata prepared))))
 
 (def ^{:stratum 0} snapshot-kinds [:metric-snapshot :verification-measurements])
-
-(def ^{:stratum 0} verification-environment-material
-  [:verification-environment :opsv-verification-report :opsv/verification-environment])
 
 (defn- ^{:stratum 0} append-reference [references id]
   (vec (distinct (conj references id))))
@@ -60,22 +48,13 @@
       (update :opsv/phase-produced-artifact-refs append-reference id)
       (update :opsv/artifact-refs append-reference id)))
 
-(defn ^{:stratum 1} materials [phase-key output]
-  (cond-> (get phase-materials phase-key [])
-    (and (= :opsv/verify phase-key) (contains? output :opsv/verification-environment))
-    (conj verification-environment-material)
-    (and (= :opsv/actuate phase-key) (contains? output :opsv/effect-transactions))
-    (conj [:effect-transactions :review :opsv/effect-transactions])
-    (and (= :opsv/actuate phase-key) (contains? output :opsv/phase-failure))
-    (conj [:actuation-failure :review :opsv/phase-failure])))
-
-;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} records [ctx phase-key output]
-  (let [prepared (mapv (partial record ctx output) (materials phase-key output))]
+(defn ^{:stratum 1} records [ctx phase-key output]
+  (let [prepared (mapv (partial record ctx output) (materials/select-materials phase-key output))]
     (if (= :opsv/verify phase-key)
       (lineage/append-report ctx (:opsv/policy-hash output) prepared)
       prepared)))
+
+;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} confirmed-output [output]
   (if (contains? output :opsv/metric-snapshot-artifact-refs)
