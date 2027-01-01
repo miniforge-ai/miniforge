@@ -15,6 +15,13 @@
   (when (Thread/interrupted) (vreset! interrupted? true))
   @interrupted?)
 
+(defn- ^{:stratum 0} preflight! [prepare! defer! interrupted? interrupted unavailable]
+  ;; Only preparation is inside this catch. It cannot submit the mutation.
+  (try+ (prepare!)
+        (catch InterruptedException _ (vreset! interrupted? true) interrupted)
+        (catch Error fatal (defer! fatal) unavailable)
+        (catch exceptions/nonfatal? _ unavailable)))
+
 (defn- ^{:stratum 0} preserve-fatal! [stage defer! operation value]
   (try+ (operation value)
         (catch Error error
@@ -45,7 +52,7 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} launch-interruptibly! [launch! permit! defer! interrupted?]
+(defn- ^{:stratum 1} launch-interruptibly! [launch! permit! defer! interrupted?]
   (try+ (launch! permit! defer!)
         (finally (defer-interruption! interrupted?))))
 
@@ -64,6 +71,13 @@
       (when (#{::starting ::submitted} @stage) (throw+)))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} dispatch-after-preflight! [prepare! permit! defer! interrupted? refuse! interrupted unavailable]
+  (let [launch! (preflight! prepare! defer! interrupted? interrupted unavailable)]
+    (cond
+      (defer-interruption! interrupted?) (refuse! interrupted)
+      (keyword? launch!) (refuse! launch!)
+      :else (launch-interruptibly! launch! permit! defer! interrupted?))))
 
 (defn ^{:stratum 2} call! [settings record dispatch observe! diagnostics permit! defer!]
   (let [stage (atom ::admitting)
