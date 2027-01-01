@@ -18,6 +18,7 @@
 (ns ai.miniforge.agent-environment-kubernetes.confirmed-input-test
   (:require
    [ai.miniforge.agent-environment-kubernetes.boundary.process :as process]
+   [ai.miniforge.subprocess.interface :as subprocess]
    [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -48,6 +49,25 @@
         (is (= [:exited 0 "ok\nsample" 262144]
                [(:outcome result) (:exit result) (:out result) (count (:err result))])))
       (is (not (.isAlive child))))))
+
+(deftest ^{:stratum 0} test-overflow-stops-guarded-input
+  ;; Keep the child alive while the drain reports overflow, as during stop grace.
+  (doseq [[stage expected] [[:waiting []] [:checking [:check]] [:supplying [:check :supply]]]]
+    (let [child (.start (ProcessBuilder. ^java.util.List ["sh" "-c" "printf '!'; cat"]))
+          overflow (atom (= stage :waiting))
+          calls (atom [])
+          input {:confirm! #(do (swap! calls conj :check) (reset! overflow (= stage :checking)) true)
+                 :supply! #(do (swap! calls conj :supply) (reset! overflow true) "sample")}
+          limits {:max-bytes 512 :deadline-ms 1500 :grace-ms 100}
+          drain! subprocess/drain-stream
+          stdout (.getInputStream child)]
+      (with-redefs [subprocess/overflowed? (fn [_] @overflow)
+                    subprocess/drain-stream (fn [stream opts]
+                                              (when (identical? stdout stream) (swap! calls conj :released))
+                                              (drain! stream opts))]
+        (is (= :overflowed (:outcome (process/awaited child input limits))))
+        (is (= expected @calls))
+        (is (not (.isAlive child)))))))
 
 (deftest ^{:stratum 0} test-no-pending-private-write-for-a-stalled-reader
   (let [script "printf '!'; sleep 2; cat"

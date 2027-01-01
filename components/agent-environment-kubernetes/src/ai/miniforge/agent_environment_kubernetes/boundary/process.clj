@@ -53,17 +53,18 @@
     (.setDaemon true)
     (.start)))
 
-(defn- ^{:stratum 0} release! [^Process process payload deadline]
+(defn- ^{:stratum 0} release! [^Process process payload deadline err]
   ;; One write into the new, empty stdin pipe. The acknowledgement and
   ;; payload together must fit even the POSIX minimum atomic pipe write.
   ;; No private writer can remain active during termination grace.
   (let [frame (.getBytes (str "ok\n" payload) StandardCharsets/UTF_8)
         pipe-min 512]
     (with-open [in (.getOutputStream process)]
-      (if (and (<= (alength frame) pipe-min) (not (.isInterrupted (Thread/currentThread)))
-               (< (System/nanoTime) deadline))
-        (do (.write in frame) (.flush in) true)
-        :unconfirmed))))
+      (cond
+        (or (> (alength frame) pipe-min) (.isInterrupted (Thread/currentThread))) :unconfirmed
+        (>= (System/nanoTime) deadline) :unconfirmed
+        (subprocess/overflowed? err) :overflowed
+        :else (do (.write in frame) (.flush in) true)))))
 
 (defn- ^{:stratum 0} stopped
   "Stop the process tree and its drains, set the caller's interrupt again
@@ -104,12 +105,15 @@
     (let [out (.getInputStream process)]
       (loop []
         (cond
+          (subprocess/overflowed? err) :overflowed
           (or (not (.isAlive process)) (zero? (left-ns deadline))) :unconfirmed
           (zero? (.available out)) (do (Thread/sleep 2) (recur))
           (not= 33 (.read out)) :unconfirmed
+          (subprocess/overflowed? err) :overflowed
           (not (true? (confirm!))) :unconfirmed
+          (subprocess/overflowed? err) :overflowed
           (or (zero? (left-ns deadline)) (.isInterrupted (Thread/currentThread))) :unconfirmed
-          :else (release! process (supply!) deadline))))
+          :else (release! process (supply!) deadline err))))
     (catch InterruptedException _ :interrupted)
     (catch Object _
       (let [cause (:throwable &throw-context)]

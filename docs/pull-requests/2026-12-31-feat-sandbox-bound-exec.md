@@ -43,6 +43,8 @@ expiry after channel establishment and a replacement pod. Check that
 the approval callback refuses a malformed greeting, a failed check and
 an exception. Write 256 KiB of diagnostics before the greeting. Verify
 that the exchange completes under the limit and stops on overflow.
+Simulate overflow while waiting for readiness, checking identity and
+preparing the input. Confirm no frame is released during stop grace.
 Check both sides of the 509-byte payload limit, a stalled reader,
 an expired fake call and a blocked fake driver. On timeout and caller
 interruption, hold a driver active after cancellation and check that
