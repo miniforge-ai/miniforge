@@ -8,7 +8,8 @@
             [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]
             [ai.miniforge.agent-environment-kubernetes.step :as step]
             [ai.miniforge.agent-environment-kubernetes.worker-policy :as policy]
-            [ai.miniforge.anomaly.interface :as anomaly]))
+            [ai.miniforge.anomaly.interface :as anomaly]
+            [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -32,7 +33,13 @@
 (defn ^{:stratum 1} install! [settings run placed guarded?]
   (let [expected (policy/manifest settings placed)
         created (cluster/create! run expected)
-        uid (get-in (cluster/parsed created) [:metadata :uid])
+        {:keys [metadata] :as reply} (cluster/parsed created)
+        id (:uid metadata)
+        uid (when (or (not guarded?)
+                      (and (string? id) (not (str/blank? id)) (not (str/includes? id "/"))
+                           (nil? (:deletionTimestamp metadata))
+                           (= (:metadata expected) (select-keys metadata (keys (:metadata expected))))
+                           (= (dissoc expected :metadata) (select-keys reply [:apiVersion :kind :spec])))) id)
         identify (if guarded? cluster/guarded-identity cluster/namespace-identity)
         result (when uid
                  (anomaly/let-ok [verified (policy/verify run expected uid)
@@ -40,7 +47,7 @@
                    (and verified (current? settings placed known))))]
     {:policy/uid uid
      :policy/steps [(step/named :step/worker-policy (cluster/created-outcome created))
-                    (if (and guarded? (anomaly/anomaly? result))
+                    (if (and guarded? (or (anomaly/anomaly? result) (and (cluster/ok? created) (nil? uid))))
                       (step/named :step/worker-policy-verified :outcome/uncertain)
                       (step/checked :step/worker-policy-verified (true? result)))]}))
 

@@ -36,7 +36,7 @@
         complete? (fn [{:keys [spec metadata] :as item}]
                     (and (= version-name (get item :apiVersion version-name))
                          (= "NetworkPolicy" (get item :kind "NetworkPolicy"))
-                         (map? metadata) (map? (:podSelector spec))
+                         (map? metadata) (= namespace (:namespace metadata)) (map? (:podSelector spec))
                          (every? #(and (string? %) (not (str/blank? %))) (map metadata [:uid :name :namespace]))))]
     (if (and (= version-name apiVersion) (= "NetworkPolicyList" kind)
              (string? version) (not (str/blank? version))

@@ -200,6 +200,8 @@
        (testing "given a failed or mismatched read → recovery remains pending"
          (doseq [response [:wrong-list :wrong-item :no-uid :invalid-uid fx/unreachable fx/not-found (fx/result 0 "{") (reply {}) (named (assoc pod :kind "List"))
                            (named (assoc pod :spec {}))
+                           (fx/result nil "") (named (assoc pod :status {})) (named (assoc pod :status {:phase "Running"}))
+                           (named (answer "Unknown"))
                            (named (update pod :status dissoc :containerStatuses))
                            (named (assoc-in pod [:status :conditions] [{:type "Ready"}]))
                            (named (assoc-in pod [:status :containerStatuses] [{:name "workload"}]))

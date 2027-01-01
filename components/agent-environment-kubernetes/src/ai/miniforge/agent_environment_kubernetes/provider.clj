@@ -381,8 +381,10 @@
   protocol/RecoveryBinding
   (recovery-binding [this]
     (if-let [{:keys [cluster transport-hash]} (::acquisition this)]
-      (hash/content-hash [:kubernetes/cluster-uid (parse-uuid cluster) transport-hash
-                          (into (sorted-map) (for [level (keys (:kubernetes/runtimes settings))] [level (handle/profile-hash settings level)]))])
+      (let [profiles (for [level (keys (:kubernetes/runtimes settings))] [level (handle/profile-hash settings level)])
+            egress (:kubernetes/worker-egress settings)]
+        (hash/content-hash (cond-> [:kubernetes/cluster-uid (parse-uuid cluster) transport-hash (into (sorted-map) profiles)]
+                             egress (conj egress))))
       :recovery/unbound))
 
   protocol/WorkloadInput

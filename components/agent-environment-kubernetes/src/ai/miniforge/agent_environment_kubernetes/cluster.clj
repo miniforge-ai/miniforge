@@ -34,7 +34,7 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn ^{:stratum 0} ok? [result]
-  (and (not (anomaly/anomaly? result)) (zero? (:kubectl/exit result))))
+  (and (not (anomaly/anomaly? result)) (= 0 (:kubectl/exit result))))
 
 (def ^{:stratum 0} refusal-reasons
   "kubectl error reasons by which the API server refused a request outright,
@@ -266,6 +266,10 @@
          (map? status) (contains? names manifests/container-name)
          (entries? containers :name #(named? (:name %)))
          (entries? conditions :type #(and (named? (:type %)) (#{"True" "False" "Unknown"} (:status %))))
+         (or (and (#{"Pending" "Succeeded" "Failed"} (:phase status))
+                  (not (objects/condition? {:status status} "Ready")))
+             (and (contains? #{nil "Running"} (:phase status))
+                  (some #(and (= "Ready" (:type %)) (#{"True" "False"} (:status %))) conditions)))
          (entries? states :name #(and (names (:name %)) (boolean? (:ready %))))
          (or (not (objects/condition? {:status status} "Ready")) (= (count names) (count states))))))
 
