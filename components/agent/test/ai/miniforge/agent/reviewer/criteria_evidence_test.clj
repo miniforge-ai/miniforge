@@ -75,10 +75,11 @@
     (is (= :evidence/file-not-found (problem {:met? true :kind :file :file change/unchanged-path})))))
 
 (deftest ^{:stratum 1} unchanged-file-test
-  (testing "a live use in a file the change left alone shows a criterion met before the change: of a var a changed file defines only in rich comment blocks, bare or qualified, or that a changed file only passes to a call whose head starts with def, or only in a form every platform discards, or of a keyword; a rich comment block's head may be qualified with clojure.core or cljs.core"
+  (testing "a live use in a file the change left alone shows a criterion met before the change: of a var a changed file defines only in rich comment blocks, bare or qualified, or that a changed file only passes to a call whose head starts with def, or only in a form every platform discards or a syntax-quote template, or of a keyword; a rich comment block's head may be qualified with clojure.core or cljs.core"
     (is (nil? (problem (caller change/old-call change/old-fn :file change/unchanged-path) change/unchanged)))
     (is (nil? (problem (caller change/keyword-call ":x/run-checks" :file change/unchanged-path) change/unchanged)))
-    (is (nil? (problem (caller change/dropped-call "dropped-fn" :file change/unchanged-path) change/unchanged))))
+    (is (nil? (problem (caller change/dropped-call "dropped-fn" :file change/unchanged-path) change/unchanged)))
+    (is (nil? (problem (caller change/templated-call "spawned" :file change/unchanged-path) change/unchanged))))
   (testing "but not a use of a var or method a changed file defines, at top level, in a reader conditional inside a do, in a definition's initializer or in an extend-type, directly or in a reader conditional, nested or spliced, or named or given parameters by one, or in an extend's method map, or in a form whose head is qualified with cljs.core, whose changed behavior a test in the change shows; nor of one named by a dotted path or a record's constructor"
     (doseq [[call cited] [[change/changed-var-call change/new-fn] [change/nested-call "nested-fn"] [change/helper-call "helper"] [change/struct-call "layout"] [change/inline-call "twice"]
                           [change/method-call "stop"] [change/conditional-method-call "halt"] [change/spliced-method-call "pause"] [change/nested-method-call "resume"] [change/spliced-nested-method-call "retire"]

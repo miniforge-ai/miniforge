@@ -60,7 +60,7 @@
    (let [found (when (some-> (forms/definition form) first name defines?) (forms/definition form))
          inner (if (and (seq? form) (not= 'do (first form))) forms/definition-heads defines?)]
      (cond
-       (forms/core-form? #{"comment" "quote"} form) nil
+       (forms/core-form? #{"comment" "quote" "syntax-quote"} form) nil
        (coll? form)                                 (concat (some-> found vector) (forms/defined-methods form) (mapcat #(definitions inner %) (cond->> form found (drop 2))))))))
 
 (defn- ^{:stratum 0} criterion-finding [n entries check]
