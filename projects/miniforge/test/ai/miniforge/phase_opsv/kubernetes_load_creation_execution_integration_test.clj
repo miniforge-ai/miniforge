@@ -94,11 +94,6 @@
 (defn- ^{:stratum 0} arm-constructor-fault! [next? _fixture calls _options]
   (when (= fixtures/initial-root-read-count (count calls)) (reset! next? true)))
 
-(defn- ^{:stratum 0} track-dispatch! [returned? dispatch! & args]
-  (let [result (apply dispatch! args)]
-    (reset! returned? true)
-    result))
-
 (defn- ^{:stratum 0} signal-observation! [returned? observing observe! & args]
   (deliver observing @returned?)
   (apply observe! args))
@@ -149,7 +144,7 @@
         ;; The pending POST must outlive the stop worker's entire wait.
         timed (assoc-in fixture [:request :creation/provider :kubernetes/timeout-ms] (* 2 worker/timeout-ms))
         create! (partial fixtures/execute-response timed pending (constantly nil))]
-    (with-redefs [dispatch/dispatch! (partial track-dispatch! returned? dispatch/dispatch!)
+    (with-redefs [dispatch/dispatch! (partial forward/track-dispatch! returned? dispatch/dispatch!)
                   http/observe! (partial signal-observation! returned? observing http/observe!)]
       (let [creating (future (worker/run-until-finished! finished create!))]
         (try+

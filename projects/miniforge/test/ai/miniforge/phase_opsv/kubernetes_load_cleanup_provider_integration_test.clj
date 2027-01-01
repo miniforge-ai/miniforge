@@ -9,6 +9,7 @@
             [ai.miniforge.phase-opsv.boundary.http-transport :as transport]
             [ai.miniforge.phase-opsv.kubernetes-load-cleanup-provider-fixtures :as fixtures]
             [ai.miniforge.phase-opsv.kubernetes-load-recovery-provider-fixtures :as recovery]
+            [ai.miniforge.phase-opsv.prometheus-test-support :as wire]
             [cheshire.core :as json]
             [clojure.test :refer [deftest is]]))
 
@@ -31,6 +32,12 @@
         [result calls] (fixtures/execute changed)]
     (is (not= :succeeded (:effect/state result)))
     (is (empty? (fixtures/mutations calls)))))
+
+(defn- ^{:stratum 0} check-handoff [fixture]
+  (let [pending (wire/completed (wire/response (json/generate-string (fixtures/pod-response fixture))))
+        [result calls] (recovery/execute-handoff! fixtures/execute-response fixture pending)]
+    (is (= :succeeded (:effect/state result)))
+    (is (= 1 (count (fixtures/mutations calls))))))
 
 (defn- ^{:stratum 0} check-current-approval [fixture]
   (let [changed (assoc-in fixture [:recovery/runtime :context :execution/opts
@@ -83,6 +90,9 @@
   (doseq [response [fixtures/pod-response fixtures/status-response]
           status [transport/success-status transport/accepted-status]]
     (fixtures/with-proposed (partial check-confirmed response status))))
+
+(deftest ^{:stratum 1} recovery-delete-observes-after-admission-returns
+  (fixtures/with-proposed check-handoff))
 
 (deftest ^{:stratum 1} quiescence-is-reread-before-exact-cleanup-dispatch-test
   (fixtures/with-proposed check-current-quiescence))

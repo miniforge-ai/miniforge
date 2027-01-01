@@ -6,6 +6,7 @@
    NetworkPolicy allows are additive, including across different selectors."
   (:require [ai.miniforge.agent-environment-kubernetes.cluster :as cluster]
             [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]
+            [ai.miniforge.anomaly.interface :as anomaly]
             [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -27,18 +28,24 @@
     {:to [{:ipBlock {:cidr cidr}}]
      :ports [{:protocol protocol :port port}]}))
 
-;------------------------------------------------------------------------------ Layer 1
-
-(defn- ^{:stratum 1} sole-policy [run namespace]
-  (let [path (str "/apis/" api "/namespaces/" namespace "/networkpolicies")
+(defn- ^{:stratum 0} sole-policy [run namespace version-name]
+  (let [path (str "/apis/" version-name "/namespaces/" namespace "/networkpolicies")
         result (run ["get" "--raw" path] nil)
         {:keys [apiVersion kind metadata items]} (when (integer? (:kubectl/exit result)) (cluster/parsed result))
-        version (:resourceVersion metadata)]
-    (when (and (= api apiVersion) (= "NetworkPolicyList" kind)
-               (string? version) (not (str/blank? version))
-               (nil? (:continue metadata)) (nil? (:remainingItemCount metadata))
-               (vector? items) (= 1 (count items)))
-      (first items))))
+        version (:resourceVersion metadata)
+        complete? (fn [{:keys [spec metadata] :as item}]
+                    (and (= version-name (get item :apiVersion version-name))
+                         (= "NetworkPolicy" (get item :kind "NetworkPolicy"))
+                         (map? metadata) (= namespace (:namespace metadata)) (map? (:podSelector spec))
+                         (every? #(and (string? %) (not (str/blank? %))) (map metadata [:uid :name :namespace]))))]
+    (if (and (= version-name apiVersion) (= "NetworkPolicyList" kind)
+             (string? version) (not (str/blank? version))
+             (nil? (:continue metadata)) (nil? (:remainingItemCount metadata))
+             (vector? items) (every? complete? items))
+      (when (= 1 (count items)) (first items))
+      (cluster/unreadable result))))
+
+;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} manifest [settings {:target/keys [namespace uid generation placement-id]}]
   (let [owner (manifests/namespace-owner namespace uid)
@@ -54,21 +61,23 @@
             :policyTypes ["Egress"]
             :egress rules}}))
 
-;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} verified?
+(defn ^{:stratum 1} verify
   "Compare the complete spec. Typed Kubernetes lists can omit item TypeMeta."
   [run expected uid]
   (let [metadata (:metadata expected)
-        live (sole-policy run (:namespace metadata))
+        live (sole-policy run (:namespace metadata) api)
         seen (:metadata live)]
-    (and (seq (get-in expected [:spec :egress]))
-         (= (:spec expected) (:spec live))
-         (= api (get live :apiVersion api))
-         (= "NetworkPolicy" (get live :kind "NetworkPolicy"))
-         (string? uid) (not (str/blank? uid)) (= uid (:uid seen))
-         (nil? (:deletionTimestamp seen))
-         (= metadata (select-keys seen (keys metadata))))))
+    (if (anomaly/anomaly? live) live
+        (and (seq (get-in expected [:spec :egress]))
+             (= (:spec expected) (:spec live))
+             (string? uid) (not (str/blank? uid)) (= uid (:uid seen))
+             (nil? (:deletionTimestamp seen))
+             (= metadata (select-keys seen (keys metadata)))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} verified? [run expected uid]
+  (true? (verify run expected uid)))
 
 (comment
   (destinations {:gateway [{:ip "192.0.2.4" :port 443}] :dns [{:ip "192.0.2.53" :port 53}]}))

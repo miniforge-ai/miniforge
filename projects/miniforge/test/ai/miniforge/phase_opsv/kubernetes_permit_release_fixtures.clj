@@ -37,7 +37,7 @@
     (instance? InterruptedException interruption) (throw+ interruption)
     :else interruption))
 
-(defn- ^{:stratum 0} capture! [invoke!]
+(defn ^{:stratum 0} capture! [invoke!]
   (faults/capture-interruption! #(try+ (invoke!) (catch AssertionError error error))))
 
 ;------------------------------------------------------------------------------ Layer 1

@@ -7,7 +7,9 @@
             [ai.miniforge.artifact.interface :as artifact]
             [ai.miniforge.evidence-bundle.interface :as evidence]
             [ai.miniforge.phase-opsv.artifact-model :as model]
-            [ai.miniforge.phase-opsv.messages :as msg]))
+            [ai.miniforge.phase-opsv.evidence-acknowledgment :as acknowledgment]
+            [ai.miniforge.phase-opsv.messages :as msg]
+            [ai.miniforge.phase-opsv.runtime-context :as context]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -15,16 +17,17 @@
   (anomaly/anomaly :unavailable (msg/t :evidence/artifact-publication-failed)
                    {:opsv/phase-output (model/confirmed-output output)}))
 
-(defn- ^{:stratum 0} acknowledge! [ctx id]
-  (evidence/accumulate-opsv-evidence! (:opsv/evidence-assembly-store ctx)
-                                      (get-in ctx [:execution/input :opsv/evidence-bundle-id]) {:opsv/artifact-refs [id]}))
+(defn- ^{:stratum 0} acknowledged! [ctx id]
+  (let [bundle-id (get-in ctx [:execution/input :opsv/evidence-bundle-id])
+        store (:opsv/evidence-assembly-store ctx)
+        assembly (evidence/accumulate-opsv-evidence! store bundle-id {:opsv/artifact-refs [id]})]
+    (acknowledgment/matches? assembly (context/workflow-id ctx) bundle-id id)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} attach-acknowledged! [ctx output published]
-  (let [id (:artifact/id published)
-        assembly (acknowledge! ctx id)]
-    (if (contains? (:opsv/artifact-refs assembly) id)
+  (let [id (:artifact/id published)]
+    (if (acknowledged! ctx id)
       (model/attach output published)
       (assoc-in (failure output) [:anomaly/data :artifact/id] id))))
 

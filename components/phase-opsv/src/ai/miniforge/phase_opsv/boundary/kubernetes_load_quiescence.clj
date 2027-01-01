@@ -9,8 +9,14 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn ^{:stratum 0} read! [runtime plan]
-  (anomaly/let-ok [owned (ownership/read! runtime plan)]
+(defn- ^{:stratum 0} classify [observation]
+  (anomaly/let-ok [owned observation]
     (assoc owned :load/quiescence (quiescence/outcome owned))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} read!
+  ([runtime plan] (classify (ownership/read! runtime plan)))
+  ([runtime plan until] (classify (ownership/read! runtime plan (constantly until)))))
 
 (comment ::absence-failed-phase-delete-acknowledgement-and-deadline-expiry-are-not-termination)
