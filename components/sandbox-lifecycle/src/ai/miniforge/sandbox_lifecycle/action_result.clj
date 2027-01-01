@@ -90,11 +90,11 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} matches? [id item proof]
+(defn ^{:stratum 1} matches? [id item proof]
   (and (map? proof) (not (record? proof)) (not (sorted? proof))
        (= #{:operation :attempt :digest :source :project :target :lease :verifier :evidence :status}
           (set (keys proof)))
-       (= id (:source proof)) (= (:operation-id item) (:operation proof))
+       (string? id) (= id (:source proof)) (= (:operation-id item) (:operation proof))
        (= (:correlation item) (:attempt proof)) (= (:digest item) (:digest proof))
        (uuid? (:verifier proof)) (uuid? (:evidence proof)) (#{:passed :failed} (:status proof))
        (target? id item proof)))
@@ -116,7 +116,35 @@
                (held? fence))
       (audit/save! db custody scope row (expected pos) (view item proof pos stamps)))))
 
+(defn- ^{:stratum 1} finished? [row scope item proof now]
+  (let [{:keys [state projection]} (:ledger/entry row)
+        {:keys [high events revision]} state
+        times (mapv #(get % "recordedAt") events)
+        expected #(event scope item proof % (get times (dec %)))]
+    (and (= high 5) (= revision 3) (= :passed (:status proof))
+         (journal/decided? row scope (:source proof) item now)
+         (settlement/ordered? (into [(:requested-at item)] (conj times (str now))))
+         (= (view item proof high times) projection)
+         (every? #(= (expected %) (get events (dec %))) [3 4 5]))))
+
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} receipt! [{:keys [actor fence observe-result!] :as ports} journal op]
+  (try+
+    (let [read! #(record/authorized! ports journal op)
+          item (read!)
+          id (second (schema/action-path (:request item)))
+          scope {"version" "1.0" "tenantId" (str (get-in item [:identity :tenant])) "operationId" (str op)}
+          proof (when (and (map? item) (held? fence)) (observe-result! item))
+          now (when (and proof (held? fence)) ((:clock actor)))
+          snapshot! #(audit/load! % (:custody journal) scope)]
+      (when (and (instance? Instant now) (held? fence) (matches? id item proof)
+                 (finished? (service/with-pinned! journal snapshot!) scope item proof now)
+                 (held? fence) (= item (read!)) (held? fence))
+        (assoc (select-keys proof [:operation :attempt :source :target :digest :evidence :verifier :status])
+               :action (:action item) :request (:task-id item)
+               :mapping-revision (:mapping-revision item) :revision (:revision item))))
+    (catch java.io.IOException _ nil)))
 
 (defn ^{:stratum 2} complete! [{:keys [actor fence observe-result!] :as ports} journal row op step]
   (try+

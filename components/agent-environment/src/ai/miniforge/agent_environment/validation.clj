@@ -72,6 +72,7 @@
     [:emit! fn?]
     [:persist! fn?]
     [:ledger [:fn ledger?]]
+    [:authorize-recovery? {:optional true} fn?]
     [:current-grant {:optional true} fn?]
     [:model-grant-directory {:optional true} schema/NonBlank]
     [:model-authority-pin {:optional true} grant/ModelAuthorityPin]

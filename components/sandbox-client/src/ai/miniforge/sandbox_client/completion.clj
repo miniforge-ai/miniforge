@@ -16,8 +16,9 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.sandbox-client.completion
-  "Check an initial ready create against its authorized history before displaying success."
+  "Choose the replay from trusted admission before displaying a ready result."
   (:require
+   [ai.miniforge.resource-cleanup.interface :as cleanup]
    [ai.miniforge.sandbox-lifecycle.interface.discovery :as discovery]
    [ai.miniforge.sandbox-lifecycle.interface.page :as page]
    [ai.miniforge.sandbox-lifecycle.interface.polling :as poll]
@@ -45,34 +46,61 @@
     404 {:outcome :missing}
     {:outcome :uncertain :operation-id id}))
 
-(defn- ^{:stratum 0} advance [scope limit {:keys [after seen frames cursor ids]} {:keys [status body]}]
+(defn- ^{:stratum 0} advance [scope limit length {:keys [after seen frames cursor ids]} {:keys [status body]}]
   (let [data (when (= 200 status) (aclone ^bytes body))
         {:strs [events nextCursor]} (page/decode scope after limit data)
         through (+ after (count events))
         distinct-ids (into ids (map #(get % "eventId")) events)]
     (when (and (seq events) (= through (count distinct-ids))
-               (<= through verification/create-length) (not (contains? seen nextCursor)))
+               (<= through length) (not (contains? seen nextCursor)))
       {:after through :seen (conj seen nextCursor) :ids distinct-ids
        :frames (conj frames {:cursor cursor :body data}) :cursor nextCursor})))
 
+(defn- ^{:stratum 0} admitted! [{:keys [pins action-receipt!]} id view]
+  (let [receipt (try
+                  (when (fn? action-receipt!) (action-receipt! pins id))
+                  (catch Exception error
+                    (when-let [fatal (cleanup/fatal-cause error)] (cleanup/propagate! fatal))
+                    nil))]
+    (when (.isInterrupted (Thread/currentThread)) (throw (InterruptedException.)))
+    (when (and (map? receipt) (not (record? receipt)) (not (sorted? receipt))
+               (= pins (:pins receipt)) (= id (:operation receipt))
+               (get view "environmentId")
+               (= (case (:action receipt)
+                    :sandbox/create ["create" verification/create-length]
+                    :sandbox/reset ["reset" verification/action-length]
+                    :sandbox/clone ["clone" verification/action-length]
+                    nil)
+                  [(get view "action") (get view "position")]))
+      receipt)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} collect! [{:keys [pins limit] :as settings} fetch! id]
+(defn- ^{:stratum 1} collect! [{:keys [pins limit] :as settings} fetch! id length]
   (let [scope {"version" "1.0" "tenantId" (:tenant pins) "operationId" (str id)}]
     (loop [state {:after 0 :frames [] :seen #{} :ids #{} :cursor nil}]
       (let [reply (read-page! settings fetch! id (:cursor state))
-            step (advance scope limit state reply)]
+            step (advance scope limit length state reply)]
         (cond
           (nil? step) (refusal id (:after state) limit reply)
-          (= verification/create-length (:after step)) (:frames step)
+          (= length (:after step)) (:frames step)
           :else (recur step))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} verify! [{:keys [limit pins] :as settings} fetch! id view snapshot]
-  (let [history (collect! settings fetch! id)]
-    (cond
-      (map? history) history
-      (verification/confirmed? (parse-uuid (:tenant pins)) id limit snapshot history)
-      {:outcome :verified :value view}
-      :else {:outcome :uncertain :operation-id id})))
+(defn ^{:stratum 2} verify! [{:keys [limit pins] :as settings} fetch! id view snapshot recovery]
+  (if-let [receipt (admitted! settings id view)]
+    (let [create? (= :sandbox/create (:action receipt))
+          length (if create? verification/create-length verification/action-length)
+          history (collect! settings fetch! id length)
+          tenant (parse-uuid (:tenant pins))]
+      (cond
+        (map? history) history
+        create? (if (verification/confirmed? tenant id limit snapshot history)
+                  {:outcome :verified :value view}
+                  {:outcome :uncertain :operation-id id})
+        :else (case (verification/action-result tenant id limit snapshot history receipt)
+                :verified {:outcome :verified :value view}
+                :unproven (assoc recovery :outcome :uncertain)
+                {:outcome :uncertain :operation-id id})))
+    (assoc recovery :outcome :uncertain)))

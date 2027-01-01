@@ -311,18 +311,18 @@
       (is (str/includes? @reviewer-prompts/reviewer-system-prompt
                          "description or acceptance criteria ask for those lines to change")))))
 
-(def ^{:stratum 0} ^:private dependents-heading
-  "The review prompt's heading over the plan's tasks that depend on the one
-   under review."
-  "## Tasks That Depend on This One")
+(def ^{:stratum 0} ^:private other-tasks-heading
+  "The review prompt's heading over the plan's tasks whose work the change
+   under review does not hold."
+  "## Other Tasks in This Plan")
 
-(defn- ^{:stratum 0} prompt-with-dependents [dependents]
+(defn- ^{:stratum 0} prompt-with-other-tasks [other-tasks]
   (reviewer-prompts/build-review-prompt
    (cond-> {:task/title "t"
             :task/scope ["src"]
             :task/artifact {:code/files []}
             :task/acceptance-criteria ["The CLI compiles a remote document"]}
-     dependents (assoc :task/dependent-tasks dependents))))
+     other-tasks (assoc :task/other-plan-tasks other-tasks))))
 
 (deftest ^{:stratum 0} evidence-retry-prompt-names-each-finding-test
   (let [finding "Acceptance criterion 1 is not shown met: the review cites no evidence for it"
@@ -354,28 +354,29 @@
         (is (str/includes? prompt "\n- The gate passes\n- It logs\n"))
         (is (not (str/includes? prompt evidence-heading)))))))
 
-(deftest ^{:stratum 1} build-review-prompt-renders-dependent-tasks-before-code-test
-  (testing "given the plan's tasks that depend on this one → each renders with
-            its files and criteria, before the code"
-    (let [prompt (prompt-with-dependents
+(deftest ^{:stratum 1} build-review-prompt-renders-other-plan-tasks-before-code-test
+  (testing "given the plan's tasks whose work the change does not hold → each
+            renders with its files and criteria, before the code"
+    (let [prompt (prompt-with-other-tasks
                   [{:task/description "Add miniforge policy compile <url>"
                     :task/acceptance-criteria ["The command fetches the document"]
                     :task/exclusive-files ["bases/cli/src/policy.clj" "bases/cli/test/policy_test.clj"]}
                    {:task/description "Re-export the compiler"}
                    {:task/description nil}])]
-      (is (str/includes? prompt dependents-heading))
+      (is (str/includes? prompt other-tasks-heading))
       (is (str/includes? prompt (str "\n- Add miniforge policy compile <url>\n"
                                      "  Files: bases/cli/src/policy.clj, bases/cli/test/policy_test.clj\n"
                                      "  - The command fetches the document\n"
                                      "- Re-export the compiler\n")))
-      (is (str/includes? prompt "is the exception that A path a\nlater task completes describes."))
-      (is (< (.indexOf ^String prompt dependents-heading)
+      (is (str/includes? prompt "is the exception that A path another task\ncompletes describes."))
+      (is (< (.indexOf ^String prompt other-tasks-heading)
              (.indexOf ^String prompt "## Code to Review")))))
   (testing "given none → no section, and no exception for an unmet criterion"
-    (doseq [prompt (map prompt-with-dependents [nil []])]
-      (is (not (str/includes? prompt dependents-heading)))
-      (is (not (str/includes? prompt "A path a")))))
-  (testing "the system prompt keeps both rules where the list is absent"
+    (doseq [prompt (map prompt-with-other-tasks [nil []])]
+      (is (not (str/includes? prompt other-tasks-heading)))
+      (is (not (str/includes? prompt "A path another")))))
+  (testing "the system prompt names the list, and keeps both rules where it is absent"
+    (is (str/includes? @reviewer-prompts/reviewer-system-prompt "may list Other Tasks\n     in This Plan"))
     (is (str/includes? @reviewer-prompts/reviewer-system-prompt
                        "Without that list, as in the review of the whole run, both\n     rules stand."))))
 

@@ -18,6 +18,7 @@
 (ns ai.miniforge.agent-environment.staged-acquisition-test
   (:require
    [ai.miniforge.agent-environment.conformance.fixtures :as fx]
+   [ai.miniforge.agent-environment.controller :as controller]
    [ai.miniforge.agent-environment.fake.world :as world]
    [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
@@ -64,6 +65,49 @@
                             now)]
     (swap! grants assoc (:grant/id record) record)
     record))
+
+(deftest ^{:stratum 0} test-release-only-confirmed-unsent-submissions
+  (doseq [reply [:ok :missing :failed :pending :created]]
+    (let [fake (env/fake-provider)
+          provider (reify
+                     protocol/EnvironmentProvider
+                     (capabilities [_] (protocol/capabilities fake))
+                     (probe [_ request] (protocol/probe fake request))
+                     (provision! [_ _ _] (throw (AssertionError. "unexpected provision")))
+                     (observe [_ _] (throw (AssertionError. "unexpected observation")))
+                     (exec! [_ _ _] (throw (AssertionError. "unexpected command")))
+                     (write-file! [_ _ _ _] (throw (AssertionError. "unexpected write")))
+                     (read-file [_ _ _] (throw (AssertionError. "unexpected read")))
+                     (cancel! [_ _] (throw (AssertionError. "unexpected cancellation")))
+                     (deprovision! [_ _] (throw (AssertionError. "unexpected cleanup")))
+                     protocol/StagedProvision
+                     (start-provision! [_ _ _]
+                       (if (#{:pending :created} reply)
+                         (delay {:provision/reconcile? true
+                                 :provision/uid (when (= reply :created) "created-uid")
+                                 :provision/steps [{:step/name (if (= reply :created) :step/pod-ready :step/namespace)
+                                                    :step/outcome :outcome/uncertain}]})
+                         (doto (delay protocol/not-submitted) force))))
+          {:keys [c a] :as w} (fx/world provider :isolation/shared-kernel)
+          settle! controller/settle-provision!
+          down :anomalies.agent-environment/ledger-unavailable
+          release! (fn [& args]
+                     (case reply
+                       :ok (apply settle! args)
+                       :missing (do (apply settle! args) nil)
+                       :failed (anomaly/sub-anomaly :unavailable down "Ledger unavailable" {})))
+          refusal (with-redefs [controller/settle-provision! release!]
+                    (force (env/start-initial-acquisition! c a (fx/provision-grant w a) (fx/request w a))))]
+      (is (anomaly/anomaly? refusal))
+      (when (#{:pending :created} reply)
+        (is (= [:outcome/uncertain] (fx/outcomes w :environment/acquire)))
+        (is (= [:state/provisioning] (mapv (comp :entry/state :ledger/entry) (store/entries (:controller/ledger c))))))
+      (when (= reply :failed)
+        (is (= down (anomaly/subtype refusal)))
+        (is (= down (:receipt/reason (last @(:receipts w))))))
+      (is (= (= reply :ok) (true? (get-in refusal [:anomaly/data :environment/not-submitted?]))))
+      (is (nil? (get-in refusal [:anomaly/data :environment/pre-reservation?])))
+      (is (= 1 (count (fx/outcomes w :environment/acquire)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

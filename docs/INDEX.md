@@ -8,6 +8,7 @@
 
 ## Getting Started
 
+- **[Sandbox client](sandbox/README.md)** -- Check a local installation, recover a request and drain the service
 - **[Quickstart](quickstart.md)** -- Clone, bootstrap, run your first workflow in 5 minutes
 - **[Platform Support](platform-support.md)** -- macOS, Linux, Windows install paths and status matrix
 - **[Writing Specs](user-guide/writing-specs.md)** -- Task format, EDN syntax, acceptance criteria

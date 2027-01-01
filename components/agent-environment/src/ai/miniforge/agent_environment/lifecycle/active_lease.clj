@@ -18,10 +18,10 @@
 (ns ai.miniforge.agent-environment.lifecycle.active-lease
   "Confirm the provider identity and read the current active lease."
   (:require
-   [ai.miniforge.agent-environment.interface.protocol :as protocol]
    [ai.miniforge.agent-environment.lease :as lease]
    [ai.miniforge.agent-environment.lifecycle :as lifecycle]
    [ai.miniforge.agent-environment.lifecycle.support :as support]
+   [ai.miniforge.agent-environment.recovery :as recovery]
    [ai.miniforge.agent-environment.refusal :as refusal]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.ledger-store.interface :as ledger]
@@ -61,13 +61,13 @@
                (= (lease/request-key request) (lease/lease-key token)))
       token)))
 
-(defn- ^{:stratum 0} observed? [c row token request]
+(defn- ^{:stratum 0} observed? [c acting row token request]
   (let [{:environment/keys [namespace uid] :as environment} (get-in row [:ledger/entry :entry/environment])]
     (when (and (string? uid) (seq uid) (= token (lease/lease-for request uid 1))
                (= request (:environment/request environment))
                (= namespace (lease/namespace-name request)))
-      (anomaly/let-ok [seen (protocol/observe (support/provider c)
-                                              {:target/namespace namespace :target/uid uid :target/generation 1})]
+      (anomaly/let-ok [seen (recovery/observe! c acting (:ledger/entry row)
+                                               {:target/namespace namespace :target/uid uid :target/generation 1} false)]
         (and (= uid (:observed/uid seen)) (= 1 (:observed/generation seen)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -101,7 +101,7 @@
           db (:controller/ledger c)]
       (anomaly/let-ok [row (checked k (store/read-entry db k))
                        token (original-token row grant-id request #{:state/provisioned :state/cancelled})
-                       found? (when token (observed? c row token request))]
+                       found? (when token (observed? c acting row token request))]
         (when found? (confirmed-binding! db k row))))))
 
 (defn ^{:stratum 2} initial-acquisition [c acting grant-id request]

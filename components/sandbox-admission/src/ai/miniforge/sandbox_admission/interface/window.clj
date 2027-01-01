@@ -21,6 +21,7 @@
    [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.sandbox-admission.interface.containment :as containment]
    [ai.miniforge.sandbox-admission.lease-window :as window]
+   [ai.miniforge.sandbox-admission.window-publication :as publication]
    [ai.miniforge.tenancy.interface :as tenancy]
    [malli.core :as m]))
 
@@ -60,6 +61,19 @@
      [:clock fn?] [:preview! fn?]
      [:receipts [:fn window/buffer?]] [:receipt-limit pos-int?]]]))
 
+(defn ^{:stratum 1} publish!
+  "Run one step from a dedicated consumer outside the service fence.
+   Supply the protected ledger, expected store identity, custody and
+   original fence. Use a private queue for this principal and lease.
+   On :pending retain the queue and retry with the same installation.
+   :published acknowledges one durable receipt. :idle is a snapshot,
+   never proof of withdrawal, cleanup or complete history after restart."
+  [ports receipts principal lease]
+  (if (and (plain? ports) (window/buffer? receipts) (uuid? principal)
+           (plain? lease) (m/validate env/Lease lease))
+    (publication/publish! ports receipts principal lease)
+    :pending))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} arm
@@ -70,7 +84,11 @@
    Withdrawal must still capture receipts above the limit.
    Supply an idempotent preview stop for
    this generation. Check within-window? under that fence on every use,
-   alongside current authorization. On expiry, revocation, release or
+   alongside current authorization. For a binding check use confirm-active!
+   with the same target under the same fence. It performs the same fresh
+   check and returns the exact lease with its effective access deadline
+   or nil. Never cache that observation or use it to extend the lease.
+   On expiry, revocation, release or
    authority loss call withdraw! even when checks fail. Retain its audit
    debt separately. Start closed on restart and reconcile before rearming."
   [ports target prior]

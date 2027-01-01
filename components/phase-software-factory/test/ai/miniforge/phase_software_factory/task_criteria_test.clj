@@ -18,7 +18,7 @@
 (ns ai.miniforge.phase-software-factory.task-criteria-test
   "The acceptance criteria in a run's input, and the planner's and the
    reviewer's tasks carrying them; the reviewer's also carries the plan's
-   tasks that depend on a DAG task, and asks for evidence of the spec's."
+   other tasks of a DAG task, and asks for evidence of the spec's."
   (:require
    [ai.miniforge.phase-software-factory.plan-agent :as plan-agent]
    [ai.miniforge.phase-software-factory.review-task :as review-task]
@@ -88,13 +88,13 @@
     (testing (str "given no criteria → the " (name agent) "'s task has no such key")
       (is (not (contains? (build (:none inputs)) :task/acceptance-criteria))))))
 
-(deftest ^{:stratum 2} the-reviewer-is-given-the-tasks-that-depend-on-it-test
-  (let [dependents [{:task/description "Add the CLI command"}]]
-    (testing "given a DAG task's dependents → the reviewer's task has them"
-      (is (= dependents (:task/dependent-tasks
-                         (reviewer-task (assoc (:task inputs) :task/dependent-tasks dependents))))))
+(deftest ^{:stratum 2} the-reviewer-is-given-the-plan-s-other-tasks-test
+  (let [other-tasks [{:task/description "Add the CLI command"}]]
+    (testing "given a DAG task's other plan tasks → the reviewer's task has them"
+      (is (= other-tasks (:task/other-plan-tasks
+                          (reviewer-task (assoc (:task inputs) :task/other-plan-tasks other-tasks))))))
     (testing "given none → the reviewer's task has no such key"
-      (is (not (contains? (reviewer-task (:task inputs)) :task/dependent-tasks))))))
+      (is (not (contains? (reviewer-task (:task inputs)) :task/other-plan-tasks))))))
 
 (deftest ^{:stratum 2} only-the-spec-level-reviewer-cites-evidence-test
   (testing "given the spec's criteria → the reviewer's task asks for evidence"

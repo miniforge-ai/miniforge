@@ -35,7 +35,9 @@
      Returns `{:provision/uid s :provision/steps [Step]}`. Optional
      `:provision/workload-uid` identifies the workload returned by creation,
      never one inferred from later observations by name. A failed step
-     leaves earlier steps applied and later ones unattempted.")
+     leaves earlier steps applied and later ones unattempted. If a step is
+     uncertain, :provision/reconcile? true retains the reservation for
+     authorized recovery without immediate observation or cleanup.")
   (observe [provider target]
     "`{:observed/uid s-or-nil :observed/generation n-or-nil :observed/ready?
      bool}` for `target`; the generation is the one recorded at provision.
@@ -60,11 +62,25 @@
      [Step]}`; a delete accepted but not confirmed gone is
      `:outcome/uncertain`, never applied."))
 
+(def ^{:stratum 0} not-submitted
+  "Explicit synchronous refusal before any submission. Never use for an
+   attempted create, a missing reply, or an indeterminate transport."
+  {:provision/submission :not-submitted :provision/uid nil
+   :provision/steps [{:step/name :step/namespace :step/outcome :outcome/failed}]})
+
+(defprotocol ^{:stratum 0} RecoveryBinding
+  "Optional immutable identity of a provider installation. Return a lowercase
+   64-digit digest of the independently approved provider identity, or
+   :recovery/unbound for legacy installations. This grants no authority."
+  (recovery-binding [provider]))
+
 (defprotocol ^{:stratum 0} StagedProvision
   "Optional handoff for callers holding a submission fence."
   (start-provision! [provider target request]
     "Submit all creates synchronously. Return a delay that observes readiness
-     and produces the same report as provision! without further creation."))
+     and produces the same report as provision! without further creation.
+     Only when no create was sent, a provider may return an already
+     realized delay with the exact not-submitted report."))
 
 (defprotocol ^{:stratum 0} WorkloadInput
   "Optional delivery to a single workload under one deadline."

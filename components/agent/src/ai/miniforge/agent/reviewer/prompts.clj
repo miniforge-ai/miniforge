@@ -29,9 +29,9 @@
    - The artifact formatter that turns a `CodeArtifact` into the
      markdown the LLM sees (`format-artifact-for-review`).
    - The user-prompt builder, including the scope-bound `## Scope`
-     section, the task's acceptance criteria, the plan's tasks that depend on
-     it and the warnings implement's gates passed the change with
-     (`build-review-prompt`).
+     section, the task's acceptance criteria, the plan's tasks whose work
+     the change does not hold, and the warnings implement's gates passed
+     the change with (`build-review-prompt`).
    - The bounded enumeration-retry prompt used when the LLM rejects
      without enumerating blockers (`enumeration-retry-prompt`), and the one
      used when a spec-level approval's evidence does not hold (`evidence-retry-prompt`).
@@ -114,10 +114,10 @@
     (pr-str (cond-> tests
               (map? (get tests :metrics)) (update :metrics dissoc :test-output)))))
 
-(defn- ^{:stratum 0} dependent-task-entry [dependent]
-  (let [description (criteria/bullet-text (str (:task/description dependent)))
-        criterion-lines (map criteria/bullet-text (criteria/items (:task/acceptance-criteria dependent)))
-        files (:task/exclusive-files dependent)]
+(defn- ^{:stratum 0} plan-task-entry [task]
+  (let [description (criteria/bullet-text (str (:task/description task)))
+        criterion-lines (map criteria/bullet-text (criteria/items (:task/acceptance-criteria task)))
+        files (:task/exclusive-files task)]
     (cond-> {"description" description
              "criteria" criterion-lines}
       (seq files) (assoc "files" (str/join ", " files)))))
@@ -175,7 +175,7 @@
          tests (:task/tests input)
          codex-landings (:task/codex-landings input)
          gate-warnings (:task/gate-warnings input)
-         dependent-tasks (:task/dependent-tasks input)
+         other-plan-tasks (:task/other-plan-tasks input)
          base-diff (:task/base-diff input)
          review-scope (scope/effective-review-scope input)
          artifact-text (artifact-fmt artifact)]
@@ -193,8 +193,8 @@
        "has_acceptance_criteria" (some? acceptance-criteria)
        "acceptance_criteria" (map criteria/bullet-text acceptance-criteria)
        "cite_evidence" (evidence-gate/asks-evidence? input artifact)
-       "has_dependent_tasks" (boolean (seq dependent-tasks))
-       "dependent_tasks" (map dependent-task-entry dependent-tasks)
+       "has_other_plan_tasks" (boolean (seq other-plan-tasks))
+       "other_plan_tasks" (map plan-task-entry other-plan-tasks)
        "artifact_text" artifact-text
        "has_tests" (some? tests)
        "tests" (when (some? tests) (format-test-results tests))

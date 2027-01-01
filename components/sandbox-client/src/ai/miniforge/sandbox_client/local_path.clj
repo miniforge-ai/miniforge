@@ -17,9 +17,13 @@
 ;; limitations under the License.
 (ns ai.miniforge.sandbox-client.local-path
   "Owner and ancestry checks shared by the local settings and socket."
+  (:require
+   [ai.miniforge.file-durability.interface :as disk]
+   [ai.miniforge.resource-cleanup.interface :as cleanup])
   (:import
+   (java.io IOException)
    (java.nio.file Files LinkOption Path)
-   (java.nio.file.attribute PosixFilePermissions)))
+   (java.nio.file.attribute FileAttribute PosixFilePermissions)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -32,6 +36,9 @@
        (let [mode (Files/getAttribute directory "unix:mode" links)]
          (or (zero? (bit-and mode 8r022)) (bit-test mode 9)))))
 
+(defn ^{:stratum 0} link! [file tmp]
+  (Files/createLink file tmp))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} private-directory? [^Path dir owner links]
@@ -41,5 +48,24 @@
        (= dir (.toRealPath dir (make-array LinkOption 0)))
        (= owner (Files/getOwner dir links))
        (= "rwx------" (PosixFilePermissions/toString (Files/getPosixFilePermissions dir links)))))
+
+(defn ^{:stratum 1} receipts-ready? [{:keys [^Path path]}]
+  ;; Directory access alone does not establish no-replace publication.
+  ;; Probe on the same filesystem, never using a credential as the source.
+  (try
+    (let [dir (.getParent path)
+          root (.toFile dir)]
+      (when (and (Files/isWritable dir) (= root (disk/sync-ancestry! root)))
+        (let [mode (PosixFilePermissions/asFileAttribute (PosixFilePermissions/fromString "rw-------"))
+              tmp (Files/createTempFile dir ".receipt-" ".tmp" (into-array FileAttribute [mode]))
+              probe (.resolveSibling tmp (str (.getFileName tmp) ".link"))]
+          (cleanup/finish!
+           (fn []
+             (link! probe tmp)
+             (Files/delete probe))
+           #(Files/deleteIfExists tmp))
+          true)))
+    (catch UnsupportedOperationException _ false)
+    (catch IOException _ false)))
 
 (comment (private-directory? nil nil nil))

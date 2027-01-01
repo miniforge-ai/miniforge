@@ -18,11 +18,11 @@
 (ns ai.miniforge.sandbox-http.local-routes
   "API surface class 1. Bind each installed route to the authenticated local session."
   (:require
+   [ai.miniforge.sandbox-http.cancellation :as cancel]
    [ai.miniforge.sandbox-http.capabilities :as capabilities]
    [ai.miniforge.sandbox-http.catalog :as catalog]
    [ai.miniforge.sandbox-http.data-actions :as data]
    [ai.miniforge.sandbox-http.inventory :as inventory]
-   [ai.miniforge.sandbox-http.operations :as operations]
    [ai.miniforge.sandbox-http.plan :as plan]
    [ai.miniforge.sandbox-http.response :as response]
    [ai.miniforge.sandbox-http.timeline :as timeline]
@@ -81,6 +81,7 @@
         policy-project (get live :policy-project (get-in context [:targets :project]))
         clock (guard (:clock service))
         actor (assoc context :clock clock :confirm! (guard confirm!))
+        control (cancel/actor actor (:cancellations live) guard)
         actions (data/ports service actor (:actions live) guard)
         activity (when (response/plain? (:timeline live))
                    (-> (:timeline live)
@@ -93,6 +94,7 @@
       (not (and (= 4 (count command)) (= route (capabilities/operation command)))) {:status 400}
       (not (and (= target (:target live)) (ready? (:tenant command) policy-revision context))) {:status 503}
       (= :catalog route) (catalog/list! (constantly definitions) (partial visible? context) command)
+      (= :cancel route) (cancel/accept! service control (:mutation command))
       (= :activity route) (timeline/page! (:epoch service) context activity command)
       (#{:reset :clone} route) (data/admit! actions (:journal service) rows (:mutation command))
       (= :plan route)
@@ -103,9 +105,10 @@
       (inventory/perform! {:actor actor :request-session sid
                            :rows rows :policy-revision policy-revision :policy-project policy-project} command)
       (#{:create :events :status} route)
-      (operations/perform! (assoc service :context context :policy-project policy-project
-                                  :clock clock :allow? (guard allow?)
-                                  :read-action! (when actions (partial data/read! actions (:journal service)))) command)
+      (data/perform! actions (assoc service :context context :policy-project policy-project
+                                    :clock clock :allow? (guard allow?)
+                                    :read-action! (partial cancel/readable! service control
+                                                           (when actions (partial data/read! actions (:journal service))))) command)
       :else {:status 404})))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -119,7 +122,7 @@
   [service enabled]
   (when (and (response/plain? service) (fn? (:resolve! service)) (fn? (:clock service))
              (response/plain? (:owner service)) (uuid? (:target service))
-             (set? enabled) (every? #{:catalog :plan :list :inspect :reset :clone :activity :create :status :events} enabled))
+             (set? enabled) (every? #{:catalog :plan :list :inspect :reset :clone :activity :cancel :create :status :events} enabled))
     (let [route (fn [action]
                   (fn [sid command]
                     (try+

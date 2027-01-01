@@ -20,8 +20,6 @@
   (:require
    [ai.miniforge.sandbox-cli.application :as application]
    [ai.miniforge.sandbox-client.interface.installation :as installation]
-   [ai.miniforge.sandbox-client.interface.operations :as operations]
-   [ai.miniforge.sandbox-client.interface.socket :as socket]
    [clojure.java.io :as io]
    [clojure.string :as str])
   (:gen-class))
@@ -38,10 +36,8 @@
 
 (defn- ^{:stratum 0} settings [root]
   (let [version (some-> (io/resource "ai/miniforge/sandbox_cli/version.txt") slurp str/trim)]
-    (if-let [{:keys [endpoint owner timeout-ms limit] :as local} (installation/read! root)]
-      (let [client (assoc (select-keys local [:pins :profile :limit :path])
-                          :enrollment owner :send! (partial socket/exchange! endpoint timeout-ms limit))]
-        {:version version :limit limit :call! (partial operations/invoke! client)})
+    (if-let [local (installation/read! root)]
+      {:version version :limit (:limit local) :call! (partial installation/invoke! local)}
       {:version version})))
 
 ;------------------------------------------------------------------------------ Layer 1

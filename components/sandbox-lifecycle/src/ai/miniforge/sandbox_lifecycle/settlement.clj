@@ -44,7 +44,7 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} provisioned? [scope facts attempt requested events]
+(defn ^{:stratum 1} provisioned? [scope facts attempt requested events]
   (let [[first-event decision transition] events
         expected (fn [item position type payload]
                    (let [at (get item "recordedAt")]

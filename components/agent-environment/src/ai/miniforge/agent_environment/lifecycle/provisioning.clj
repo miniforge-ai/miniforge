@@ -47,6 +47,20 @@
       (anomaly/anomaly? refusal) (controller/refuse-anomaly! c subject :environment/acquire refusal)
       :else (controller/refuse! c subject :environment/acquire refusal []))))
 
+(defn- ^{:stratum 0} refused-submission! [c acting request generation]
+  (let [subject (receipt/request-subject acting request)
+        result (controller/settle-provision! c request generation :state/released nil)
+        {:ledger/keys [before after]} result
+        refusal (if (anomaly/anomaly? result)
+                  (controller/refuse-anomaly! c subject :environment/acquire result)
+                  (controller/refuse! c subject :environment/acquire :anomalies.agent-environment/provisioning-failed []))
+        confirmed? (and (not (anomaly/anomaly? result)) (= generation (:entry/generation before))
+                        (= :state/provisioning (:entry/state before))
+                        (= (:controller/id c) (get-in before [:entry/claim :claim/controller-id]))
+                        (= after (assoc before :entry/state :state/released :entry/claim nil :entry/environment nil)))]
+    (cond-> refusal
+      confirmed? (assoc-in [:anomaly/data :environment/not-submitted?] true))))
+
 (defn- ^{:stratum 0} uncleaned!
   "Record a failed provision nothing is deleted for: released when every
    step failed, so nothing exists, else cleanup-uncertain."
@@ -98,6 +112,17 @@
 
 (defn- ^{:stratum 0} target-for [request generation]
   {:target/namespace (lease/namespace-name request) :target/uid nil :target/generation generation})
+
+(defn- ^{:stratum 0} pending-recovery! [c acting request generation env steps]
+  (let [recorded (when env (controller/retain-created! c request generation env))
+        reason (or (support/ledger-reason recorded) :anomalies.agent-environment/provisioning-failed)
+        emitted (controller/record! c (support/subject-of acting request env)
+                                    :environment/acquire :outcome/uncertain steps reason)
+        data (assoc (select-keys env [:environment/uid :environment/workload-uid])
+                    :receipt/ids [(:receipt/id emitted)])]
+    (if (anomaly/anomaly? recorded)
+      (update recorded :anomaly/data merge data)
+      (refusal/reason-anomaly reason data))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -161,10 +186,17 @@
         (delay
           (let [provisioned @pending
                 steps (support/reported-steps provisioned :provision/steps)
-                env (if (:provision/uid provisioned)
-                      (created-environment request target provisioned)
-                      (support/environment request target (recovered-uid c target steps)))]
-            (if (and env (= :outcome/applied (receipt/steps-outcome steps)))
-              (adopted c acting request target env steps)
-              (provision-failed c acting request target env steps))))]
-    (if staged? completion @completion)))
+                reconcile? (:provision/reconcile? provisioned)
+                env (cond
+                      (:provision/uid provisioned) (created-environment request target provisioned)
+                      reconcile? nil
+                      :else (support/environment request target (recovered-uid c target steps)))]
+            (cond
+              reconcile? (pending-recovery! c acting request generation env steps)
+              (and env (= :outcome/applied (receipt/steps-outcome steps))) (adopted c acting request target env steps)
+              :else (provision-failed c acting request target env steps))))]
+    (cond
+      (not staged?) @completion
+      (and (delay? pending) (realized? pending) (= protocol/not-submitted @pending))
+      (refused-submission! c acting request generation)
+      :else completion)))

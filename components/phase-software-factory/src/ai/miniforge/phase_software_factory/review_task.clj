@@ -207,8 +207,8 @@
                (assoc :task/acceptance-criteria criteria)
                (task-criteria/spec-criteria? input)
                (assoc :task/criteria-evidence? true)
-               (seq (:task/dependent-tasks input))
-               (assoc :task/dependent-tasks (vec (:task/dependent-tasks input)))
+               (seq (:task/other-plan-tasks input))
+               (assoc :task/other-plan-tasks (vec (:task/other-plan-tasks input)))
                formatted
                (assoc :task/knowledge-context formatted)
                behavior-addendum

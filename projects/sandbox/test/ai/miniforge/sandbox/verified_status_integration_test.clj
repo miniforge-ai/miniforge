@@ -17,11 +17,14 @@
 ;; limitations under the License.
 (ns ai.miniforge.sandbox.verified-status-integration-test
   (:require
+   [ai.miniforge.file-durability.interface :as disk]
    [ai.miniforge.ledger-store.interface :as ledger]
    [ai.miniforge.ledger-store.interface.protocol :as store]
    [ai.miniforge.runtime-signing.interface :as signing]
    [ai.miniforge.sandbox-cli.application :as cli]
+   [ai.miniforge.sandbox-cli.main :as main]
    [ai.miniforge.sandbox-client.interface.operations :as client]
+   [ai.miniforge.sandbox-client.interface.socket :as socket]
    [ai.miniforge.sandbox-http.capabilities :as capabilities]
    [ai.miniforge.sandbox-http.handler :as handler]
    [ai.miniforge.sandbox-lifecycle.interface.acquisition :as acquisition]
@@ -127,12 +130,23 @@
    (fn [settings ports]
      (let [id (random-uuid)
            {:keys [snapshot pages all]} (history! ports settings id)
+           original settings
+           admit! (fn [pins operation]
+                    (when (= id operation) {:pins pins :operation operation :action :sandbox/create}))
+           settings (assoc settings :action-receipt! admit!)
            run! (partial status! (assoc settings :limit small-limit) id snapshot)
            page #(hash-map :status 200 :projection %)
            first-page (pages nil)
            next-page (pages (:nextCursor first-page))
            reused (assoc-in next-page [:events 0 "eventId"] (get-in first-page [:events 0 "eventId"]))
            expected {"outcome" "verified" "result" (json/parse-string (json/generate-string snapshot))}]
+       (doseq [lookup [nil (constantly nil)
+                       (fn [pins op] (assoc (admit! pins op) :operation (random-uuid)))
+                       (fn [pins op] (assoc (admit! pins op) :action :sandbox/clone))
+                       (fn [pins op] (assoc (admit! pins op) :action :sandbox/reset))]]
+         (let [opts (assoc original :limit small-limit :action-receipt! lookup)
+               [exit failure n] (status! opts id snapshot (comp page pages))]
+           (is (= [1 "uncertain" 2] [exit (get-in failure ["error" "code"]) n]))))
        (is (= [0 expected 16 false] (run! (comp page pages))))
        (is (= [0 expected 4 false] (status! (assoc settings :limit 8192) id snapshot (constantly (page all)))))
        (doseq [[reply code] [[{:status 401} "unauthenticated"] [{:status 404} "missing"]
@@ -161,7 +175,8 @@
            {:keys [snapshot pages]} (history! ports settings id)
            first-reply {:status 200 :projection (pages nil)}
            offer? (atom true)
-           opts (assoc settings :limit small-limit :offer-events? #(deref offer?))
+           opts (assoc settings :limit small-limit :offer-events? #(deref offer?)
+                       :action-receipt! (fn [pins op] (when (= op id) {:pins pins :operation id :action :sandbox/create})))
            withdraw! (fn [_] (reset! offer? false) first-reply)
            [exit failure calls] (status! opts id snapshot withdraw!)]
        (is (= [1 "uncertain" 5] [exit (get-in failure ["error" "code"]) calls]))
@@ -175,3 +190,90 @@
          (is (= 130 code))
          (is (= "interrupted" (get-in body ["error" "code"])))
          (is (= 4 n)))))))
+
+(deftest ^{:stratum 2} installed-create-survives-a-new-command
+  (exercise!
+   (fn [{:keys [path pins] :as settings} ports]
+     (let [dir (.toRealPath (.getParent path) (make-array java.nio.file.LinkOption 0))
+           profile (merge pins {:schema 1 :caller "operator" :created-ms 1700000000000
+                                :operator-name "Owner" :tenant-name "Example" :target-name "Local"
+                                :profile :isolation/shared-kernel :limit 8192 :timeout-ms 3000})
+           config (.resolve dir "local.edn")
+           secret (.resolve dir "operator.key")
+           id (random-uuid)
+           {:keys [snapshot all]} (history! ports settings id)
+           send! (transport (assoc settings :limit 8192 :path secret)
+                            {:create (constantly {:status 202 :operation-id id})
+                             :status (constantly {:status 200 :projection snapshot})
+                             :events (constantly {:status 200 :projection all})})
+           body {"version" "1.0" "arguments" {"planRef" "orders" "planDigest" (apply str (repeat 64 "f"))}}
+           run! (fn [args value]
+                  (let [bytes (.getBytes ^String value "UTF-8")
+                        result (main/execute! dir args (ByteArrayInputStream. bytes))]
+                    (json/parse-string (:stdout result))))
+           read! #(run! ["status" (str id)] "")
+           create! #(run! ["create" "--key" "intent"] (json/generate-string body))
+           status! #(get (read!) "outcome")
+           submit! #(get (create!) "outcome")
+           recover! (fn [result]
+                      (is (= "uncertain" (get-in result ["error" "code"])))
+                      (is (= (str id) (get-in result ["error" "details" "operationId"]))))]
+       (doseq [[file content] [[secret (apply str (repeat 64 "b"))] [config (pr-str profile)]]]
+         (Files/createFile file (into-array FileAttribute
+                                            [(PosixFilePermissions/asFileAttribute (PosixFilePermissions/fromString "rw-------"))]))
+         (spit (.toFile file) content))
+       (with-redefs [socket/exchange! (fn [_ _ _ req] (send! req))]
+         (is (not= "verified" (status!)))
+         (let [file (.resolve dir (str "create-" id ".receipt"))
+               partial! (fn [tmp _] (spit tmp "incomplete") (throw (java.io.IOException. "lost write")))]
+           (let [fatal (Error. "write failed")
+                 fail! (fn [tmp _]
+                         (Files/delete (.toPath tmp))
+                         (Files/createDirectory (.toPath tmp) (make-array FileAttribute 0))
+                         (spit (java.io.File. tmp "occupied") "fixture")
+                         (throw fatal))]
+             (with-redefs [disk/write-temporary-bytes! fail!]
+               (is (identical? fatal (try (submit!) (catch Error error error))))
+               (is (instance? java.nio.file.DirectoryNotEmptyException (first (.getSuppressed fatal))))))
+           (with-redefs [disk/write-temporary-bytes! partial!]
+             (recover! (create!))
+             (is (not (.exists (.toFile file)))))
+           (with-redefs [disk/write-temporary-bytes! (fn [& _] (throw (SecurityException. "private")))]
+             (recover! (create!)))
+           (with-redefs [disk/confirm! (constantly nil)]
+             (recover! (create!))
+             (recover! (read!)))
+           (with-redefs [disk/confirm! (fn [& _] (throw (SecurityException. "private")))]
+             (recover! (create!))
+             (recover! (read!)))
+           (let [sent (atom false)]
+             (with-redefs [disk/sync-ancestry! (constantly nil)
+                           socket/exchange! (fn [_ _ _ req] (reset! sent true) (send! req))]
+               (is (not= "accepted" (submit!)))
+               (is (false? @sent))))
+           (is (.exists (.toFile file))))
+         (is (= "accepted" (submit!)))
+         (is (= "verified" (status!)))
+         (is (= "accepted" (submit!)))
+         (is (= "verified" (status!)))
+         (let [receipt (.resolve dir (str "create-" id ".receipt"))
+               copy (.resolve dir "another")
+               private! #(Files/setPosixFilePermissions receipt (PosixFilePermissions/fromString %))]
+           (private! "rw-r-----")
+           (is (not= "verified" (status!)))
+           (private! "rw-------")
+           (Files/createLink copy receipt)
+           (is (not= "verified" (status!)))
+           (is (not= "accepted" (submit!)))
+           (is (.exists (.toFile copy)))
+           (Files/delete copy)
+           (is (= "verified" (status!)))
+           (let [orphan (.resolveSibling receipt (str (.getFileName receipt) "." (random-uuid) ".tmp"))]
+             (Files/createLink orphan receipt)
+             (is (= "accepted" (submit!)))
+             (is (not (.exists (.toFile orphan)))))
+           (is (= "verified" (status!)))
+           (spit (.toFile receipt) "foreign")
+           (is (not= "verified" (status!)))
+           (is (not= "accepted" (submit!)))
+           (is (= "foreign" (slurp (.toFile receipt))))))))))

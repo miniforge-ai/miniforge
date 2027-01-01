@@ -32,9 +32,9 @@
 (defn- ^{:stratum 0} held? [^ReentrantLock fence]
   (and (.isHeldByCurrentThread fence) (not (.isInterrupted (Thread/currentThread)))))
 
-(defn- ^{:stratum 0} connect [ports {:keys [provider leases expected persist! emit!]}]
+(defn- ^{:stratum 0} connect [ports {:keys [provider leases expected persist! emit! authorize-recovery?]}]
   (let [options {:provider provider :clock (:clock ports) :ledger (ledger/file-ledger leases)
-                 :emit! emit! :persist! persist!}]
+                 :emit! emit! :persist! persist! :authorize-recovery? (or authorize-recovery? (constantly false))}]
     (anomaly/let-ok [controller (environment/create-stored-controller (:directory ports) options)]
       (environment/pin-lease-controller controller expected))))
 
@@ -46,15 +46,15 @@
        (not (contains? environment :environment/placement-id))
        (not (contains? environment :environment/namespace-key?))))
 
-(defn- ^{:stratum 0} observe! [probe! {:keys [pending grant-id proposal]}]
-  (when (delay? pending)
+(defn- ^{:stratum 0} observe! [owner probe! {:keys [pending grant-id proposal] :as handle}]
+  (when (and (identical? owner (::owner handle)) (delay? pending))
     (when-let [lease (:environment/lease @pending)]
       (let [observed (probe! grant-id proposal)]
         (when (= lease (:lease observed)) observed)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} start! [fence ports {:keys [acting] :as runtime} grant-id proposal]
+(defn- ^{:stratum 1} start! [owner fence ports {:keys [acting] :as runtime} grant-id proposal]
   (when (and (held? fence) (uuid? grant-id) (matches? runtime proposal))
     (let [controller (connect ports runtime)
           issued (grant/confirmed-issuance! (:directory ports) grant-id)]
@@ -62,11 +62,14 @@
         ;; Only a positively confirmed preflight refusal rules out a launch.
         (let [pending (environment/start-initial-acquisition! controller acting issued (:sandbox/environment proposal))]
           (when-not (and (anomaly/anomaly? pending) (true? (get-in pending [:anomaly/data :environment/pre-reservation?])))
-            {:grant-id grant-id :proposal proposal :pending pending}))))))
+            {::owner owner :grant-id grant-id :proposal proposal :pending pending}))))))
 
-(defn- ^{:stratum 1} inspect! [ports {:keys [acting target] :as runtime} grant-id proposal]
+(defn- ^{:stratum 1} inspect! [ports {:keys [acting target] :as runtime} immediate? grant-id proposal]
   (when (matches? runtime proposal)
-    (let [controller (connect ports runtime)
+    (let [submitted? (fn [who scope] (and (= acting who) (= grant-id (:grant-id scope))
+                                          (= (:sandbox/environment proposal) (:request scope)) (= 1 (:generation scope))))
+          authorize (if immediate? submitted? (:authorize-recovery? runtime))
+          controller (connect ports (assoc runtime :authorize-recovery? authorize))
           lease (when-not (anomaly/anomaly? controller)
                   (:environment/lease (environment/observe-initial-acquisition
                                        controller acting grant-id (:sandbox/environment proposal))))]
@@ -78,8 +81,10 @@
 (defn ^{:stratum 2} attach
   "Supply trusted provider settings and acting context for the current target.
    Protect the grant directory and acknowledged lease store throughout.
-   Probe only through the matching recovery worker. An active lease does
-   not establish application readiness or permission to execute."
+   Pass the returned handle directly to this same worker for immediate
+   observation. For restarts use only :probe! and supply a separate
+   :authorize-recovery? in the runtime for a bound provider. Serialize
+   authority changes through recovery. No result grants execution access."
   [worker runtime]
   (try+
     (let [ports (when (response/plain? worker) (:ports worker))]
@@ -91,9 +96,10 @@
                  (= :file (get-in runtime [:expected :ledger/kind]))
                  (string? (:leases runtime)) (.isAbsolute (java.io.File. ^String (:leases runtime)))
                  (not (anomaly/anomaly? (connect ports runtime))))
-        (let [probe! (partial inspect! ports runtime)
-              observe (partial observe! probe!)]
-          (assoc worker :start! (partial start! (:fence worker) ports runtime) :observe! observe :probe! probe!))))
+        (let [owner (Object.)
+              probe! (partial inspect! ports runtime false)
+              observe (partial observe! owner (partial inspect! ports runtime true))]
+          (assoc worker :start! (partial start! owner (:fence worker) ports runtime) :observe! observe :probe! probe!))))
     (catch Object _
       (let [fatal (cleanup/fatal-cause (:throwable &throw-context))]
         (cond

@@ -25,8 +25,7 @@
    [ai.miniforge.sandbox-lifecycle.interface.inventory :as inventory]
    [ai.miniforge.sandbox-lifecycle.interface.page :as page]
    [ai.miniforge.sandbox-lifecycle.interface.plan :as plan]
-   [ai.miniforge.sandbox-lifecycle.interface.polling :as poll]
-   [ai.miniforge.sandbox-lifecycle.interface.verification :as verification])
+   [ai.miniforge.sandbox-lifecycle.interface.polling :as poll])
   (:import (java.time Instant)))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -64,10 +63,7 @@
         ("admitted" "provisioning" "seeding" "verifying") {:outcome :pending :value view}
         ("failed" "cancelled") (assoc recovery :outcome :failed)
         "refused" {:outcome :refused}
-        "ready" (if (and (= "create" (view "action")) (view "environmentId")
-                         (= verification/create-length (view "position")))
-                  (completion/verify! settings fetch! id view data)
-                  (assoc recovery :outcome :uncertain))
+        "ready" (completion/verify! settings fetch! id view data recovery)
         (assoc recovery :outcome :uncertain)))
     {:outcome :unavailable}))
 
@@ -97,7 +93,7 @@
     (= 409 status) {:outcome :conflict}
     (and (= :catalog verb) (= 200 status))
     (if-let [value (catalog/decode limit body)] {:outcome :read :value value} {:outcome :unavailable})
-    (#{:create :reset :clone} verb) (accepted status limit body)
+    (#{:create :reset :clone :cancel} verb) (accepted status limit body)
     (and (= :status verb) (= 200 status))
     (snapshot settings #(exchange! settings % identity) id (aclone ^bytes body))
     (and (= :events verb) (#{200 410} status)) (events (:tenant pins) id (or after 0) status limit body)
@@ -111,17 +107,22 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} invoke! [client command request]
-  ;; A read can outlive the profile that provisioned the environment.
-  (let [{:keys [pins limit profile] :as settings} (if (#{:capabilities :status :events :catalog :list :inspect :activity} (first request))
+  ;; A read or cancellation can outlive the profile that provisioned the environment.
+  (let [{:keys [pins limit profile] :as settings} (if (#{:capabilities :cancel :status :events :catalog :list :inspect :activity} (first request))
                                                     (dissoc client :profile)
                                                     client)
         {:keys [status body]} (exchange! settings [:capabilities] identity)
-        offer (when (= 200 status) (discovery/negotiate pins (first request) profile limit body))]
+        doctor? (= [:doctor] request)
+        verb (if doctor? :capabilities (first request))
+        offer (when (= 200 status) (discovery/negotiate pins verb profile limit body))]
     (cond
       (= 401 status) {:outcome :unauthenticated}
       (= 403 status) {:outcome :refused}
       (nil? offer) {:outcome :unavailable}
       (and (= :plan (first request)) (empty? (get offer "isolationProfiles"))) {:outcome :unavailable}
+      doctor? {:outcome :read
+               :value {"apiVersion" (get offer "apiVersion") "sandboxEventVersion" "1.0"
+                       "isolationProfile" (name profile) "operations" (get offer "operations")}}
       (= [:capabilities] request) {:outcome :read :value offer}
       :else
       (let [chosen (if profile [(name profile)] (get offer "isolationProfiles"))
@@ -129,5 +130,5 @@
             result (exchange! settings request (partial interpret (assoc settings :profiles chosen) frozen))]
         (case result
           nil {:outcome :unavailable}
-          :lost {:outcome (if (#{:create :plan :reset :clone} (first request)) :uncertain :unavailable)}
+          :lost {:outcome (if (#{:create :plan :reset :clone :cancel} (first request)) :uncertain :unavailable)}
           result)))))
