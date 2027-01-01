@@ -37,7 +37,10 @@ On a supported Unix host run `bb test:sandbox-client` for the opt-in
 integration check. It builds the jar and launches its doctor from an
 isolated home with a disposable enrollment. It requires exit zero
 and the expected shared-kernel profile from a local Unix socket.
-Child build diagnostics go to standard error.
+Child build diagnostics go to standard error. The enrolled check uses
+a private directory under the resolved Unix `/tmp` by default. Set
+`MFS_SANDBOX_TEST_TMPDIR` to select another short, protected directory.
+The resolved socket path must fit in 100 UTF-8 bytes.
 
 ## Deployment Plan
 

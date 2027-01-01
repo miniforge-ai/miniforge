@@ -17,6 +17,7 @@
 ;; limitations under the License.
 (ns ai.miniforge.sandbox.local-command-integration-test
   (:require
+   [ai.miniforge.resource-cleanup.interface :as cleanup]
    [ai.miniforge.sandbox-cli.main :as command]
    [ai.miniforge.sandbox-client.interface.installation :as installation]
    [ai.miniforge.sandbox-http.capabilities :as capabilities]
@@ -28,7 +29,7 @@
    [clojure.test :refer [deftest is]])
   (:import
    (java.io ByteArrayInputStream)
-   (java.nio.file Files LinkOption)
+   (java.nio.file Files LinkOption Paths)
    (java.nio.file.attribute FileAttribute PosixFilePermissions)
    (java.util.concurrent ScheduledThreadPoolExecutor)
    (java.util.concurrent.locks ReentrantLock)))
@@ -88,12 +89,28 @@
         config {:timer timer :endpoint endpoint :timeout-ms 3000 :request-limit 8192 :response-limit 8192
                 :settings! #(capabilities/settings offer) :fence (ReentrantLock.)}
         serve! (fn [server]
-                 (let [task (future (connection/serve-one! config (.accept server)))
-                       success? (check!)]
-                   (and success? (true? (deref task 5000 :stalled)))))]
+                 (let [task (future (connection/serve-one! config (.accept server)))]
+                   (try
+                     (and (check!) (true? (deref task 5000 :stalled)))
+                     (finally (future-cancel task)))))]
     (try
       (true? (listener/run-bound! endpoint 2 serve!))
       (finally (.shutdownNow timer)))))
+
+(defn- ^{:stratum 0} remove-files! [paths]
+  (let [step (fn [earlier! path]
+               (fn [] (cleanup/finish! earlier! #(Files/deleteIfExists path))))]
+    ((reduce step (constantly nil) paths))))
+
+(defn- ^{:stratum 0} short-home! []
+  (let [root (Paths/get (or (System/getenv "MFS_SANDBOX_TEST_TMPDIR") "/tmp") (make-array String 0))
+        real (.toRealPath root (make-array LinkOption 0))
+        attrs (PosixFilePermissions/asFileAttribute (PosixFilePermissions/fromString "rwx------"))]
+    (Files/createTempDirectory real "s" (into-array FileAttribute [attrs]))))
+
+(defn- ^{:stratum 0} check-path! [socket]
+  (when (> (alength (.getBytes (str socket) "UTF-8")) 100)
+    (throw (ex-info "Set MFS_SANDBOX_TEST_TMPDIR to a shorter protected Unix temp directory" {}))))
 
 (def ^{:private true :stratum 0} expected
   {"apiVersion" "1.0" "sandboxEventVersion" "1.0"
@@ -121,6 +138,24 @@
     (and (= :exited outcome) (= 0 exit)
          (= {"outcome" "read" "result" expected} (json/parse-string out)))))
 
+(defn- ^{:stratum 1} enrolled! [check!]
+  (let [home (short-home!)
+        dir (.resolve home ".miniforge-sandbox")
+        socket (.resolve dir "service.sock")
+        config (.resolve dir "local.edn")
+        key (.resolve dir "operator.key")
+        empty-config (.resolve home "bb.edn")]
+    (cleanup/finish!
+     (fn []
+       (check-path! socket)
+       (Files/createDirectory dir (into-array FileAttribute
+                                              [(PosixFilePermissions/asFileAttribute (PosixFilePermissions/fromString "rwx------"))]))
+       (private-file! config (pr-str (sample)))
+       (private-file! key (apply str (repeat 64 "a")))
+       (private-file! empty-config "{}")
+       (check! home dir))
+     #(remove-files! [key config socket dir empty-config home]))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-local-command
@@ -147,22 +182,27 @@
         (doseq [file [key config dir]] (Files/deleteIfExists file))))))
 
 (defn ^{:stratum 2} -main [jar]
-  (let [attrs (make-array FileAttribute 0)
-        home (.toRealPath (Files/createTempDirectory "mfs" attrs) (make-array LinkOption 0))
-        dir (.resolve home ".miniforge-sandbox")
-        config (.resolve dir "local.edn")
-        key (.resolve dir "operator.key")
-        empty-config (.resolve home "bb.edn")]
-    (try
-      (Files/createDirectory dir (into-array FileAttribute
-                                             [(PosixFilePermissions/asFileAttribute (PosixFilePermissions/fromString "rwx------"))]))
-      (private-file! config (pr-str (sample)))
-      (private-file! key (apply str (repeat 64 "a")))
-      (private-file! empty-config "{}")
-      (when-not (with-service! dir #(doctor! jar home))
-        (throw (ex-info "Packaged Sandbox doctor failed" {})))
-      (finally
-        (shutdown-agents)
-        (doseq [file [key config dir empty-config home]] (Files/deleteIfExists file))))))
+  (let [check! (fn [home dir]
+                 (when-not (with-service! dir #(doctor! jar home))
+                   (throw (ex-info "Packaged Sandbox doctor failed" {}))))]
+    (cleanup/finish! #(enrolled! check!) shutdown-agents)))
+
+(deftest ^{:stratum 2} packaged-check-preserves-failure
+  (let [home (atom nil)
+        failure (ex-info "fixture failed" {})
+        check! (fn [path dir]
+                 (reset! home path)
+                 (private-file! (.resolve dir "service.sock") "leftover")
+                 (throw failure))]
+    (is (identical? failure (try (enrolled! check!) (catch Exception problem problem))))
+    (is (some? @home))
+    (is (not (Files/exists @home (make-array LinkOption 0))))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"MFS_SANDBOX_TEST_TMPDIR"
+                          (check-path! (apply str (repeat 40 "界")))))))
+
+(deftest ^{:stratum 2} abandon-waiting-service
+  (enrolled! (fn [_ dir]
+               (is (false? (with-service! dir (constantly false))))
+               (is (not (Files/exists (.resolve dir "service.sock") (make-array LinkOption 0)))))))
 
 (comment (test-local-command))
