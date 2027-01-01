@@ -3,7 +3,13 @@
 const main = () => document.querySelector('#main')
 const connection = document.querySelector('#connection')
 const announcement = document.querySelector('#announcement')
-const header = (page) => page.querySelector('header')
+function sameNavigation(fresh) {
+  return ['header', 'nav'].every((selector) => {
+    const current = document.querySelector(selector)
+    const next = fresh.querySelector(selector)
+    return current === null ? next === null : current.isEqualNode(next)
+  })
+}
 const statuses = () => new Map([...document.querySelectorAll('[data-status]')].map((el) => [el.dataset.status, el.dataset.words]))
 const identity = (el) => [el.id, el.getAttribute('href'), el.form?.getAttribute('action'), el.textContent].join('|')
 
@@ -24,8 +30,8 @@ async function reread() {
   // That, signed out or no longer allowed: show the whole page, header included.
   if (!response.ok) return location.reload()
   if (!next) throw new Error('incomplete')
-  // Another session, tenant or target now answers: its header must match its page.
-  if (!header(fresh)?.isEqualNode(header(document))) return location.reload()
+  // A different target or operation list can change links outside the main region.
+  if (!sameNavigation(fresh)) return location.reload()
   if (next.isEqualNode(main())) return
   const active = document.activeElement
   const focused = main().contains(active) ? { is: identity(active), href: active.getAttribute('href') } : null

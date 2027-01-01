@@ -28,7 +28,14 @@
 
 (defn ^{:stratum 0} problem [answer] (:problem answer))
 
-(defn ^{:stratum 0} capabilities [session] (wire/fetch session "/v1/capabilities" responses/Capabilities))
+(defn- ^{:stratum 0} usable
+  "Every accepted change leads to a status page. Environment controls
+   also need inspection to review the revision before submission."
+  [offered]
+  (let [ops (set offered)]
+    (cond-> ops
+      (not (ops "status")) (disj "create" "cancel")
+      (not (and (ops "status") (ops "inspect"))) (disj "clone" "reset" "preview" "revoke-preview" "destroy"))))
 
 (defn ^{:stratum 0} definitions [session] (wire/fetch session "/v1/definitions" responses/Definitions))
 
@@ -43,6 +50,10 @@
   (wire/submit! session "/v1/plans" responses/Plan key {:arguments arguments}))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} capabilities [session]
+  (let [offer (wire/fetch session "/v1/capabilities" responses/Capabilities)]
+    (if (problem offer) offer (update offer :operations usable))))
 
 (defn ^{:stratum 1} create! [session key arguments]
   (wire/submit! session "/v1/environments" Accepted key {:arguments arguments}))

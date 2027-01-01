@@ -73,16 +73,16 @@
 (defn ^{:stratum 0} data-summary [{:keys [kind profile seed]}]
   (str (text/label :data kind) (when profile (str " · " profile)) (when seed (str " · " (t :dataset/seed {:seed seed})))))
 
-(defn- ^{:stratum 0} nav [current]
+(defn- ^{:stratum 0} nav [current operations]
   [:nav.tabs {:aria-label (t :nav/label)}
-   (for [[id href] [[:environments "/"] [:catalog "/catalog"]]]
+   (for [[id href operation] [[:environments "/" "list"] [:catalog "/catalog" "catalog"]] :when (operations operation)]
      [:a (cond-> {:href href} (= id current) (assoc :aria-current "page")) (t (keyword "nav" (name id)))])])
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} masthead [{:keys [target tenant operator]}]
+(defn- ^{:stratum 1} masthead [{:keys [target tenant operator operations]}]
   [:header.masthead
-   [:a.masthead__brand {:href "/"} logo [:strong (t :app/name)] [:span (t :app/product)]]
+   [:a.masthead__brand (when (contains? operations "list") {:href "/"}) logo [:strong (t :app/name)] [:span (t :app/product)]]
    (when target
      [:div.masthead__scope
       [:span [:strong (:name target)] " · " (text/label :mode (:mode target))]
@@ -109,7 +109,7 @@
      [:body
       [:a.skip {:href "#main"} (t :nav/skip)]
       (masthead scope)
-      (when scope (nav current))
+      (when (and scope (some (:operations scope) ["list" "catalog"])) (nav current (:operations scope)))
       [:p#connection.notice {:data-tone "warn" :role "status" :hidden true} (t :refresh/lost)]
       [:p#announcement.offscreen {:role "status"}]
       [:main#main (cond-> {:tabindex "-1"}

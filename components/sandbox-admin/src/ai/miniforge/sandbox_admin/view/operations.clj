@@ -45,8 +45,8 @@
                              :column/reason (when reasonCode [:code reasonCode])
                              :column/id [:code (str operationId)]))
    [:div.cluster
-    (when environmentId [:a.button {:href (str "/environments/" environmentId)} (t :operation-page/environment)])
-    (when cancellable
+    (when (and environmentId (contains? (:operations scope) "inspect")) [:a.button {:href (str "/environments/" environmentId)} (t :operation-page/environment)])
+    (when (and cancellable (contains? (:operations scope) "cancel"))
       (parts/form {:action (str "/operations/" operationId "/cancel") :csrf csrf :caller caller
                    :hidden {:key (new-key) :operationRevision (:operationRevision op)}}
                   [:button (t :verb/cancel)]))]))

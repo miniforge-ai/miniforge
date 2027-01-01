@@ -25,7 +25,8 @@
    [ai.miniforge.sandbox-admin.schema :as schema]
    [ai.miniforge.sandbox-admin.view.environments :as environments]
    [ai.miniforge.sandbox-admin.view.launch :as launch]
-   [ai.miniforge.sandbox-admin.view.operations :as operations]))
+   [ai.miniforge.sandbox-admin.view.operations :as operations]
+   [clojure.set :as set]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -45,7 +46,8 @@
   (answers/shown context (client/definitions session) launch/catalog))
 
 (defn ^{:stratum 0} detail [{:keys [session] :as context} {:keys [id]}]
-  (answers/shown context (client/environment session id) environments/detail))
+  (answers/shown context (client/environment session id)
+                 #(environments/detail %1 (update %2 :actions set/intersection (get-in %1 [:scope :operations])))))
 
 (defn ^{:stratum 0} operation [{:keys [session] :as context} {:keys [id]}]
   (answers/shown context (client/operation session id) operations/operation))

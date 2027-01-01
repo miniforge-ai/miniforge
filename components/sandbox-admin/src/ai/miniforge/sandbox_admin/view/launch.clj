@@ -23,14 +23,14 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} definition [{:keys [csrf caller new-key]} {:keys [id version project isolation lifetimeSeconds data description]}]
+(defn- ^{:stratum 0} definition [{:keys [scope csrf caller new-key]} {:keys [id version project isolation lifetimeSeconds data description]}]
   [:li
    [:span [:strong id] [:small (t :catalog/version {:version version :project (:name project)})]
     (when description [:small description])
     [:small (text/label :isolation isolation) " · " (parts/data-summary data) " · " (text/duration lifetimeSeconds)]]
-   (parts/form {:action "/plans" :csrf csrf :caller caller
-                :hidden {:key (new-key) :createKey (new-key) :project (:id project) :definition id :definitionVersion version}}
-               [:button {:aria-label (t :catalog/review-named {:id id :project (:name project)})} (t :catalog/review)])])
+   (when (contains? (:operations scope) "plan") (parts/form {:action "/plans" :csrf csrf :caller caller
+                                                             :hidden {:key (new-key) :createKey (new-key) :project (:id project) :definition id :definitionVersion version}}
+                                                            [:button {:aria-label (t :catalog/review-named {:id id :project (:name project)})} (t :catalog/review)]))])
 
 (defn- ^{:stratum 0} limits [{:keys [cpuMillicores memoryMib storageMib]}]
   (t :plan/limits {:cpu cpuMillicores :memory memoryMib :storage storageMib}))
@@ -76,7 +76,7 @@
                              :column/digest [:code planDigest]))
    (parts/panel (t :services/title)
                 [:ol.rows (for [{:keys [name artifact]} services] [:li [:span name] [:code artifact]])])
-   (when (:available isolation)
+   (when (and (:available isolation) (contains? (:operations scope) "create"))
      (parts/form {:action "/environments" :csrf csrf :caller caller :hidden {:key (:createKey form) :planRef planRef :planDigest planDigest}}
                  [:button {:data-primary true} (t :verb/create)]))
-   [:p [:a {:href "/catalog"} (t :plan/back)]]))
+   (when (contains? (:operations scope) "catalog") [:p [:a {:href "/catalog"} (t :plan/back)]])))

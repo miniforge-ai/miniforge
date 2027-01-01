@@ -36,9 +36,12 @@
 (def ^{:stratum 0} Capabilities
   "GET /v1/capabilities. The operator's `id` tells callers apart, because names may repeat."
   [:map
-   [:target [:map [:name :string] [:mode :string]]]
+   [:apiVersion [:= "1.0"]]
+   [:sandboxEventVersions [:and [:vector :string] [:fn #(boolean (some #{"1.0"} %))]]]
+   [:operations [:vector :string]]
+   [:target [:map [:id schema/Reference] [:name :string] [:mode :string]]]
    [:tenant schema/Named]
-   [:operator [:map [:id [:string {:min 1}]] [:name :string]]]])
+   [:operator schema/Named]])
 
 (def ^{:stratum 0} Definitions
   "GET /v1/definitions"
