@@ -27,10 +27,11 @@
 
 (defn- ^{:stratum 0} registered? [routes profiles]
   (and (response/plain? routes)
-       (every? #{:catalog :plan :list :inspect :activity :reset :clone :create :status :events} (keys routes))
+       (every? #{:catalog :plan :list :inspect :activity :reset :clone :cancel :create :status :events} (keys routes))
        (every? fn? (vals routes))
        (vector? profiles) (<= (count profiles) 2)
        (every? #{:isolation/shared-kernel :isolation/dedicated-kernel} profiles)
+       (or (not (contains? routes :cancel)) (and (contains? routes :status) (contains? routes :events)))
        (or (not (contains? routes :plan)) (seq profiles))
        (or (not-any? #(contains? routes %) [:create :reset :clone])
            (and (seq profiles) (contains? routes :status) (contains? routes :events)))))
@@ -61,6 +62,7 @@
          (re-matches #"/v1/environments/[a-zA-Z0-9_-]{1,256}/events" (:path read))) :activity
     (and (string? (:path mutation)) (re-matches #"/v1/environments/[a-zA-Z0-9_-]{1,256}/actions/reset" (:path mutation))) :reset
     (and (string? (:path mutation)) (re-matches #"/v1/environments/[a-zA-Z0-9_-]{1,256}/actions/clone" (:path mutation))) :clone
+    (and (string? (:path mutation)) (re-matches #"/v1/operations/[a-f0-9-]{36}/cancel" (:path mutation))) :cancel
     (= "/v1/plans" (:path mutation)) :plan
     (= "/v1/environments" (:path mutation)) :create
     (and (string? (:path read)) (= "1.0" (:version read)))
