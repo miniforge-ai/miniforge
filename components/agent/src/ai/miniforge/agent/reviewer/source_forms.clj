@@ -174,14 +174,16 @@
 
 (defn ^{:stratum 2} read-forms
   "TEXT's top-level forms as `read-opts` reads them, once for each platform
-   its reader conditionals name, and `::k` read in the namespace TEXT's `ns`
-   form names, `::a/k` in the one its alias `a` names; nil when TEXT does not
-   read as Clojure."
+   its reader conditionals name, one platform's forms after another's. On
+   each, `::k` reads in the namespace that platform's `ns` form names, and
+   `::a/k` in the one its alias `a` names. Nil when TEXT does not read as
+   Clojure."
   [text]
   (try+
-    (let [read  #(doall (platforms/platform-forms (edamame/parse-string-all (str text) (assoc read-opts :auto-resolve %))))
-          names (aliases (read unresolved))]
-      (read #(or (get names %) (unresolved %))))
+    (let [parse   #(edamame/parse-string-all (str text) (assoc read-opts :auto-resolve %))
+          kept    (parse unresolved)
+          read-as (fn [platform] (let [names (aliases (platforms/platform-read platform kept))] (platforms/platform-read platform (parse #(or (get names %) (unresolved %))))))]
+      (doall (mapcat read-as (platforms/platforms kept))))
     ;; edamame refuses syntax with an ex-info, whose data `try+` matches
     ;; (`map?`); text the JVM refuses, such as a bad regex, throws an
     ;; Exception. Either way TEXT does not read.

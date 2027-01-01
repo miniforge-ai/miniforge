@@ -41,6 +41,10 @@ or other languages' names:
 - a Python citation of a qualified name, `core.run_checks`, when a changed
   file defines `run_checks`.
 
+Its third review found that `::a/k` read through the first platform's
+`ns` aliases on every platform. So where `a` names `server.api` on `:clj`
+and `browser.api` on `:cljs`, a `:cljs` `::a/k` read as `:server.api/k`.
+
 Each fix for a reader-conditional shape had found the next shape it
 missed. So the checker no longer reads reader conditionals shape by shape.
 It reads each Clojure file once for each platform its conditionals name,
@@ -89,18 +93,21 @@ as that platform's reader would.
   every use of `run`. Now it hides the use on the `:clj` read only, and
   the `:cljs` read shows it. `uses` lists each place once, though a form
   outside any conditional is read once per platform.
+- **Aliases per platform.** Each platform's read resolves `::k` and `::a/k`
+  through the `ns` form as that platform reads it. So an alias a reader
+  conditional gives resolves to that platform's namespace.
 
 ## Changes in Detail
 
 | File | Change |
 |------|--------|
 | `components/agent/src/ai/miniforge/agent/reviewer/criteria_evidence.clj` | `findings` takes the left-alone map. New `definitions` and `defined-in` collect the names the changed files define, and treat each word of a changed file not read as Clojure as defined, and a qualified name by its last part. `entry-problem` reads a cited file from either map, refuses a left-alone use of a changed definition, and refuses a `:file` citation of a file the change did not add or edit |
-| `components/agent/src/ai/miniforge/agent/reviewer/source_platforms.clj` | New. `platform-forms` gives forms read with their reader conditionals kept as each platform they name reads them |
-| `components/agent/src/ai/miniforge/agent/reviewer/source_forms.clj` | New `definition-heads`, the core heads that define a name inside another form, and `defined-methods`, the methods a type, protocol or `extend-type` form names. `read-forms` reads each platform through `platform-forms`, in place of `top-level`, which gave a top-level conditional's branches. The walk's reader-conditional clause goes, and `uses` lists each place once |
+| `components/agent/src/ai/miniforge/agent/reviewer/source_platforms.clj` | New. `platforms` gives the platforms the reader conditionals in a file name, and `platform-read` gives forms read with their reader conditionals kept as one platform reads them |
+| `components/agent/src/ai/miniforge/agent/reviewer/source_forms.clj` | New `definition-heads`, the core heads that define a name inside another form, and `defined-methods`, the methods a type, protocol or `extend-type` form names. `read-forms` reads each platform through `platform-read`, with `::` aliases from that platform's `ns` form, in place of `top-level`, which gave a top-level conditional's branches. The walk's reader-conditional clause goes, and `uses` lists each place once |
 | `components/agent/src/ai/miniforge/agent/reviewer/source_bindings.clj` | `binds?` loses its reader-conditional clause, which no read form holds now |
 | `components/agent/test/ai/miniforge/agent/reviewer/criteria_evidence_test.clj` | A use in a left-alone file holds, unless it names a var or method a changed file defines: at top level, in a reader conditional inside a `do`, in a definition's initializer, or in an `extend-type`, directly or in a reader conditional, nested or spliced, or named or given parameters by one. So does a `defstruct` or `definline` in an initializer, and any word of a changed script or a changed Clojure file that does not parse, cited whole or as a qualified name's last part. A keyword use holds. A `:file` citation of a left-alone or deleted file does not, and a file in neither map is not found |
 | `components/agent/test/ai/miniforge/agent/reviewer/criteria_evidence_test_support.clj` | The changed file gains the definitions those tests cite, and the change gains a deleted file. Two left-alone files, one Clojure and one Python |
-| `components/agent/test/ai/miniforge/agent/reviewer/source_forms_test.clj` | A file reads once per platform, taking `:default` where a platform has no branch. A method a reader conditional holds, or whose parameters one gives, is no call of its name. A conditional binds and names per platform, and a use outside any conditional is one place |
+| `components/agent/test/ai/miniforge/agent/reviewer/source_forms_test.clj` | A file reads once per platform, taking `:default` where a platform has no branch. A method a reader conditional holds, or whose parameters one gives, is no call of its name. A conditional binds and names per platform, a use outside any conditional is one place, and `::a/k` resolves through the alias that platform's `ns` form gives |
 | `docs/pull-requests/2027-01-01-claude-evidence-checker-left-alone.md` | This doc |
 
 ## What this leaves out
@@ -131,7 +138,7 @@ and leaves that change open.
 
 ## Testing
 
-- The checker, source-forms and source-text tests pass: 14 tests with 108
+- The checker, source-forms and source-text tests pass: 14 tests with 110
   assertions and 0 failures. They are `criteria-evidence-test`,
   `source-forms-test` and `source-text-test`, under
   `ai.miniforge.agent.reviewer`.
@@ -153,7 +160,10 @@ and leaves that change open.
   use of it. Left-alone uses of a conditionally named `guard`, a `reset`
   with conditional parameters and a qualified `check.run_checks` are not
   refused.
+- With the checker as b95b240e87 has it, the tests for Copilot's third
+  review fail 2 assertions. A `:cljs` `::d/k` resolves through the `:clj`
+  alias `d`, so it reads as `:c.d/k`, not `:e.f/k`.
 - Without the new de-duplication in `uses`, a use outside any conditional
   is listed once per platform, and its test fails.
 - clj-kondo, cljfmt and stratum-lint report nothing on the changed files.
-  `bb commit-budget`: 123 of 200 lines for this commit.
+  `bb commit-budget`: 47 of 200 lines for the latest commit.

@@ -62,6 +62,8 @@
     (is (= [[1 40]] (places "(ns a.b (:require [c.d :as d])) (def x ::k)" ":a.b/k")))
     (is (= [[1 40]] (places "(ns a.b (:require [c.d :as d])) (def x ::d/k)" ":c.d/k")))
     (is (= [[1 49]] (places "(ns a.b (:require #?(:clj [c.d :as d]))) (def x ::k)" ":a.b/k")))
+    (is (= [[1 76]] (places "(ns a.b (:require #?(:clj [c.d :as d] :cljs [e.f :as d]))) #?(:cljs (def x ::d/k))" ":e.f/k")))
+    (is (empty? (places "(ns a.b (:require #?(:clj [c.d :as d] :cljs [e.f :as d]))) #?(:cljs (def x ::d/k))" ":c.d/k")))
     (is (= [[1 25]] (places "(ns a.b) (def x [::e/k (run)])" "run"))))
   (testing "a quote holds no symbol use, though a keyword in it counts and a syntax-quote's template is code"
     (is (empty? (places "(def a '(run ctx)) (def b (quote (run ctx)))" "run")))
