@@ -372,29 +372,16 @@
                     ;; enumeration-retry prompt; use the recovered review iff
                     ;; it now lists blockers OR corrects to a non-rejection.
                     ;; Otherwise the initial rejection stands as-is.
+                    ask-again #(recover-review-across-sessions context llm-client session-systems on-chunk % budget-usd)
                     retry (cond
-                            (and (not warnings-only?)
-                                 (llm-response/enumeration-retry?
-                                  initial-llm-decision initial-llm-issues gate-blocking))
-                            (do (log/info logger :reviewer
-                                          :reviewer/enumeration-retry
-                                          {:data {:initial-decision    initial-llm-decision
-                                                  :initial-issue-count (count initial-llm-issues)
-                                                  :gate-blocking-count (count gate-blocking)}})
-                                (llm-response/only-well-formed
-                                 (recover-review-across-sessions
-                                  context llm-client session-systems on-chunk
-                                  (reviewer-prompts/enumeration-retry-prompt user-prompt content)
-                                  budget-usd)))
+                            (and (not warnings-only?) (llm-response/enumeration-retry? initial-llm-decision initial-llm-issues gate-blocking))
+                            (do (log/info logger :reviewer :reviewer/enumeration-retry
+                                          {:data {:initial-decision initial-llm-decision :initial-issue-count (count initial-llm-issues) :gate-blocking-count (count gate-blocking)}})
+                                (llm-response/only-well-formed (ask-again (reviewer-prompts/enumeration-retry-prompt user-prompt content))))
 
                             initial-evidence-findings
                             (do (log/info logger :reviewer :reviewer/criteria-evidence-retry {:data {:finding-count (count initial-evidence-findings)}})
-                                (usable-evidence-retry
-                                 review-scope gate-blocking
-                                 (recover-review-across-sessions
-                                  context llm-client session-systems on-chunk
-                                  (reviewer-prompts/evidence-retry-prompt user-prompt content initial-evidence-findings)
-                                  budget-usd))))
+                                (usable-evidence-retry review-scope gate-blocking (ask-again (reviewer-prompts/evidence-retry-prompt user-prompt content initial-evidence-findings)))))
                     recovered-review (:parsed-content retry)
                     ;; The retry spent tokens whether or not its review is
                     ;; used, so every exit below reports both calls.
@@ -550,7 +537,12 @@
 
             ;; No LLM — gate-only fallback
             (let [gate-feedbacks (gates/run-gates-on-artifact gates artifact context logger)
-                  {:keys [decision blocking-issues warnings]} (gates/make-review-decision gate-feedbacks config)
+                  gate-decision (gates/make-review-decision gate-feedbacks config)
+                  ;; EVIDENCE GATE: a review with no backend cites no
+                  ;; evidence, so the review of a spec's whole change that
+                  ;; asks for it is not approved on its gates alone.
+                  evidence-findings (evidence-gate/findings input artifact nil (:decision gate-decision) nil)
+                  {:keys [decision blocking-issues warnings]} (cond-> gate-decision evidence-findings (assoc :decision :changes-requested :blocking-issues (into (:blocking-issues gate-decision) evidence-findings)))
                   counts (gates/calculate-gate-counts gate-feedbacks)
                   review (artifact/build-review-artifact gate-feedbacks decision blocking-issues warnings artifact-id counts)
                   duration (- (System/currentTimeMillis) start-time)]
