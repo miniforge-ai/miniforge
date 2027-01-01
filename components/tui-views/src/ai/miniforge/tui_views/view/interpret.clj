@@ -15,7 +15,6 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-
 (ns ai.miniforge.tui-views.view.interpret
   "Generic view-spec interpreter.
 
@@ -30,80 +29,32 @@
   (:require
    [clojure.java.io :as io]
    [clojure.edn :as edn]
-   [clojure.string :as str]
    [ai.miniforge.tui-engine.interface.layout :as layout]
    [ai.miniforge.tui-engine.interface.widget :as widget]
    [ai.miniforge.tui-views.messages :as msg]
    [ai.miniforge.tui-views.palette :as palette]
    [ai.miniforge.tui-views.view.project :as project]
+   [ai.miniforge.tui-views.view.widget-options :as options]
    [ai.miniforge.tui-views.views.tab-bar :as tab-bar]))
 
 ;------------------------------------------------------------------------------ Layer 0
-;; Screen spec loading
 
-(def screen-specs
+;; Screen spec loading
+(def ^{:stratum 0} screen-specs
   "Load screen specs from EDN at namespace init time."
   (-> (io/resource "config/tui/screens.edn") slurp edn/read-string))
 
-(defn get-screen-spec
-  "Look up a screen spec by view keyword."
-  [view-kw]
-  (get screen-specs view-kw))
-
-(defn screen-names
-  "Return all registered screen names."
-  []
-  (keys screen-specs))
-
-;------------------------------------------------------------------------------ Layer 1
 ;; Footer rendering
-
-(defn resolve-footer-segment
-  "Pick the right footer segment based on model state."
-  [model segments]
-  (let [sel-count (count (:selected-ids model))
-        visual? (:visual-anchor model)
-        filtered? (:filtered-indices model)]
-    (cond
-      (and (pos? sel-count) (:selected segments))
-      (str/replace (str (:selected segments)) "{n}" (str sel-count))
-
-      (and visual? (:visual segments))
-      (:visual segments)
-
-      (and filtered? (:filtered segments))
-      (str/replace (str (:filtered segments)) "{n}"
-                   (str (count filtered?)))
-
-      :else
-      (get segments :normal ""))))
-
-(defn render-footer
+(defn ^{:stratum 0} render-footer
   "Render a footer node. Appends flash message if present."
   [model theme [cols rows] segments]
-  (let [base (resolve-footer-segment model segments)
+  (let [base (options/resolve-footer-segment model segments)
         flash (:flash-message model)
         text (str " " base (when flash (str "  │ " flash)))]
     (layout/text [cols rows] text {:fg (get theme :fg-dim :default)})))
 
-;------------------------------------------------------------------------------ Layer 1
 ;; Widget rendering
-
-(defn resolve-columns
-  "Resolve :flex width columns to fill remaining space.
-   Accounts for 1-char inter-column gaps matching the table renderer."
-  [columns cols sel-w]
-  (let [total-cols (+ (count columns) (if (pos? sel-w) 1 0))
-        gap-total  (max 0 (dec total-cols))
-        fixed (reduce + sel-w (map (fn [c] (if (= :flex (:width c)) 0 (:width c)))
-                                   columns))
-        flex-count (count (filter #(= :flex (:width %)) columns))
-        flex-w (if (pos? flex-count)
-                 (max 10 (quot (- cols fixed gap-total) flex-count))
-                 0)]
-    (mapv (fn [c] (if (= :flex (:width c)) (assoc c :width flex-w) c)) columns)))
-
-(defn render-table-widget
+(defn ^{:stratum 0} render-table-widget
   "Render a table widget from spec."
   [model theme [cols rows] {:keys [data-fn columns selectable? selection-col? empty-msg]}]
   (let [project-fn (project/get-projection data-fn)
@@ -127,7 +78,7 @@
                data-raw)
         resolved-cols (cond-> []
                         show-sel? (conj {:key :sel :header "   " :width 3})
-                        true (into (resolve-columns columns cols sel-w)))]
+                        true (into (options/resolve-columns columns cols sel-w)))]
     (if (empty? data)
       (layout/text [cols rows]
                    (or empty-msg (msg/t :table/empty-default))
@@ -146,7 +97,7 @@
                        :selected-fg (get theme :selected-fg :white)
                        :selected-bg (get theme :selected-bg :blue)})))))
 
-(defn render-tree-widget
+(defn ^{:stratum 0} render-tree-widget
   "Render a tree widget from spec.
    When a :pane-id is present in the widget config, selection highlight is
    shown only when this pane is the focused pane (per-pane selection)."
@@ -178,72 +129,73 @@
                   :selected selected
                   :scroll-offset scroll})))
 
-(defn render-kanban-widget
+(defn ^{:stratum 0} render-kanban-widget
   "Render a kanban widget from spec."
   [model _theme [cols rows] {:keys [data-fn]}]
   (let [project-fn (project/get-projection data-fn)
         columns (project-fn model)]
     (widget/kanban [cols rows] {:columns columns})))
 
-;------------------------------------------------------------------------------ Layer 2
 ;; Recursive spec interpreter
+(defn- ^{:stratum 0} interpret-split
+  "Render both children at the sizes assigned by the split."
+  [render [cols rows] {:keys [type ratio children]}]
+  (let [vertical? (= type :node/split-v)
+        split (if vertical? layout/split-v layout/split-h)
+        fraction (if (and vertical? (= :footer ratio)) (/ (- rows 2.0) rows) ratio)]
+    (split [cols rows] fraction
+           #(render % (first children))
+           #(render % (second children)))))
 
-(declare interpret-node)
-
-(defn interpret-split-v
-  "Interpret a vertical split node."
-  [model theme [cols rows] {:keys [ratio children]}]
-  (let [r (if (= :footer ratio)
-            (/ (- rows 2.0) rows)
-            ratio)]
-    (layout/split-v [cols rows] r
-                    (fn [size] (interpret-node model theme size (first children)))
-                    (fn [size] (interpret-node model theme size (second children))))))
-
-(defn interpret-split-h
-  "Interpret a horizontal split node."
-  [model theme [cols rows] {:keys [ratio children]}]
-  (layout/split-h [cols rows] ratio
-                  (fn [size] (interpret-node model theme size (first children)))
-                  (fn [size] (interpret-node model theme size (second children)))))
-
-(defn interpret-box
+(defn- ^{:stratum 0} interpret-box
   "Interpret a box node."
-  [model theme [cols rows] {:keys [title title-fn child]}]
+  [render model theme [cols rows] {:keys [title title-fn child]}]
   (let [resolved-title (if title-fn
                          (let [ctx-fn (project/get-context title-fn)]
                            (ctx-fn model))
                          title)]
     (layout/box [cols rows]
                 {:title resolved-title :border :single :fg (get theme :border :default)
-                 :content-fn (fn [size] (interpret-node model theme size child))})))
+                 :content-fn (fn [size] (render size child))})))
 
-(defn interpret-text
+(defn ^{:stratum 0} interpret-text
   "Interpret a text node."
   [_model theme [cols rows] {:keys [content style]}]
   (layout/text [cols rows] content
                (merge {:fg (get theme :fg :default)} style)))
 
-(defn interpret-node
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} get-screen-spec
+  "Look up a screen spec by view keyword."
+  [view-kw]
+  (get screen-specs view-kw))
+
+(defn ^{:stratum 1} screen-names
+  "Return all registered screen names."
+  []
+  (keys screen-specs))
+
+(defn ^{:stratum 1} interpret-node
   "Interpret a single view-spec node, dispatching by :type.
    Type values are namespaced: :node/* for layout, :widget/* for widgets."
   [model theme size node]
-  (case (:type node)
-    :node/split-v  (interpret-split-v model theme size node)
-    :node/split-h  (interpret-split-h model theme size node)
-    :node/box      (interpret-box model theme size node)
-    :node/text     (interpret-text model theme size node)
-    :node/footer   (render-footer model theme size (:segments node))
-    :widget/table  (render-table-widget model theme size node)
-    :widget/tree   (render-tree-widget model theme size node)
-    :widget/kanban (render-kanban-widget model theme size node)
-    ;; Fallback
-    (layout/text size (msg/t :node/unknown-type))))
+  (letfn [(render [size node]
+            (case (:type node)
+              (:node/split-v :node/split-h) (interpret-split render size node)
+              :node/box (interpret-box render model theme size node)
+              :node/text (interpret-text model theme size node)
+              :node/footer (render-footer model theme size (:segments node))
+              :widget/table (render-table-widget model theme size node)
+              :widget/tree (render-tree-widget model theme size node)
+              :widget/kanban (render-kanban-widget model theme size node)
+              (layout/text size (msg/t :node/unknown-type))))]
+    (render size node)))
 
-;------------------------------------------------------------------------------ Layer 3
+;------------------------------------------------------------------------------ Layer 2
+
 ;; Top-level screen rendering
-
-(defn render-screen
+(defn ^{:stratum 2} render-screen
   "Render a complete screen from its spec.
    Handles tab-bar / title-bar header + body."
   [model theme [cols rows] screen-spec]
