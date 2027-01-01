@@ -85,9 +85,9 @@
     (is (true? (:retired? (retire!))))))
 
 (deftest ^{:stratum 1 :integration true} test-durable-sender-interrupts-waiting-caller
-  (doseq [[with-input execute! provider] interrupt/operations stage [:prepared :submitted :direct :wrapped]]
+  (doseq [[with-input execute! provider] interrupt/operations scenario interrupt/scenarios]
     (native/call-with-root
-     (fn [root] (with-input (partial registered! root) (partial interrupt/check! execute! provider stage))))))
+     (fn [root] (with-input (partial registered! root) (partial interrupt/check! execute! provider scenario))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

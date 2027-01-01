@@ -24,13 +24,9 @@
 (defn- ^{:stratum 0} transfer! [owner]
   (-> owner (update :authority/fence-generation inc) (assoc :workflow/attempt-id (random-uuid))))
 
-(defn- ^{:stratum 0} fail-start! [sender fatal]
+(defn ^{:stratum 0} fail-start! [sender failure & _]
   (reset! sender (Thread/currentThread))
-  (throw+ fatal))
-
-(defn- ^{:stratum 0} fail-authorization! [stage sender fatal & _]
-  (let [fail! (fn [] (reset! sender (Thread/currentThread)) (throw+ fatal))]
-    (if (= :prepare stage) (fail!) fail!)))
+  (throw+ failure))
 
 (defn- ^{:stratum 0} fail-worker-exit! [permit! submit!]
   (let [reply (permit! (partial permit/fail-after! submit! (java.io.IOException.)))]
@@ -39,6 +35,10 @@
     reply))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} fail-authorization! [stage sender failure & _]
+  (let [fail! (partial fail-start! sender failure)]
+    (case stage :prepare (fail!) :permit fail!)))
 
 (defn ^{:stratum 1} change! [change {:keys [host/record host/runtime ctx] :as fixture}]
   (case change
@@ -57,7 +57,9 @@
     (is (identical? fatal caught))
     (is (empty? (.getSuppressed fatal)))))
 
-(defn ^{:stratum 1} check-authorization-transfer! [control caller]
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} check-authorization-transfer! [control caller]
   (doseq [admit! [dispatch/launch-if-current! recovery/launch-if-current!]
           stage [:prepare :permit]]
     (let [fatal (AssertionError.)
@@ -70,8 +72,6 @@
       (is (not (identical? caller @sender)))
       (is (identical? fatal caught))
       (is (zero? @starts)))))
-
-;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} check-error-transfer! [permit! caller]
   (check-start! permit! caller)

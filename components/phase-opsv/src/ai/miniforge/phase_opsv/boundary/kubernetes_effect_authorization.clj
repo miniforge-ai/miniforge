@@ -14,16 +14,16 @@
 
 (defn- ^{:stratum 0} authorize! [failure check!]
   ;; Sender replies are public status only. If the caller has left, the
-  ;; sender still owns the error and must propagate it.
-  (try+ (critical/call! check!)
-        (catch Error fatal
-          (if (compare-and-set! failure nil fatal)
-            (admission/refused)
-            (throw+)))))
+  ;; sender still owns the error or interruption and must propagate it.
+  (critical/call! check!
+                  (fn [cause]
+                    (if (compare-and-set! failure nil cause)
+                      (admission/refused)
+                      (cleanup/propagate! cause)))))
 
 (defn- ^{:stratum 0} close! [failure]
-  (when-let [fatal (first (reset-vals! failure ::closed))]
-    (cleanup/propagate! fatal)))
+  (when-let [cause (first (reset-vals! failure ::closed))]
+    (cleanup/propagate! cause)))
 
 (defn ^{:stratum 0} after-approval! [permit! defer! prepare-and-launch!]
   ;; This permit allows preparation only. Do not hold it during the second

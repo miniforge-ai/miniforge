@@ -10,13 +10,6 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} capture-start! [start!]
-  ;; The sender's public reply is status only. Transfer critical failures through
-  ;; the same private slot as handles, never through a durable record.
-  (try+ (critical/call! start!)
-        (catch Error fatal fatal)
-        (catch InterruptedException interrupted interrupted)))
-
 (defn- ^{:stratum 0} relinquish! [value]
   ;; If the caller has already left, the sender still owns the failure.
   (cond
@@ -35,7 +28,8 @@
 
 (defn- ^{:stratum 1} submit! [slot start!]
   (when (compare-and-set! slot ::waiting ::starting)
-    (let [handle (capture-start! start!)]
+    ;; Transfer critical failures privately, like pending handles.
+    (let [handle (critical/call! start! identity)]
       (when-not (compare-and-set! slot ::starting handle)
         (relinquish! handle))
       ::attempted)))

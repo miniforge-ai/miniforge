@@ -8,9 +8,10 @@
 
 (defn ^{:stratum 0} call!
   "Expose critical causes to the stage that owns settlement and interrupt restoration."
-  [operation]
-  (try+ (operation)
-        (catch Object _
-          (if-let [cause (cleanup/fatal-cause (:throwable &throw-context))]
-            (throw+ cause)
-            (throw+)))))
+  ([operation] (call! operation (fn [cause] (throw+ cause))))
+  ([operation handle!]
+   (try+ (operation)
+         (catch Object _
+           (if-let [cause (cleanup/fatal-cause (:throwable &throw-context))]
+             (handle! cause)
+             (throw+))))))
