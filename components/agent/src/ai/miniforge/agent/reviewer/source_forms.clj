@@ -20,6 +20,7 @@
    quote or a rich comment block never counts as code: the tests a file
    defines, and where its live code uses a name."
   (:require [ai.miniforge.agent.reviewer.source-bindings :as bindings]
+            [ai.miniforge.agent.reviewer.source-platforms :as platforms]
             [ai.miniforge.agent.reviewer.source-scope :as scope]
             [clojure.string :as str]
             [clojure.walk :as walk]
@@ -84,13 +85,6 @@
   (when (and (seq? form) (symbol? (first form)) (symbol? (second form)))
     (when (str/starts-with? (name (first form)) "def") [(first form) (second form)])))
 
-(defn- ^{:stratum 0} branches [form]
-  (let [chosen (take-nth 2 (rest (:form form)))]
-    (cond
-      (not (reader-conditional? form)) [form]
-      (:splicing? form)                (mapcat branches (apply concat chosen))
-      :else                            (mapcat branches chosen))))
-
 (defn- ^{:stratum 0} core-form? [heads form]
   (let [head (when (seq? form) (first form))]
     (and (symbol? head) (contains? heads (name head)) (contains? #{nil "clojure.core"} (namespace head)))))
@@ -141,10 +135,9 @@
   (contains? clojure-extensions (last (str/split (str path) #"\."))))
 
 (defn ^{:stratum 1} defined-methods
-  "`[head method]` symbols for each method FORM names when it defines, reifies, proxies or extends a type or protocol,
-   a method a reader conditional holds among them."
+  "`[head method]` symbols for each method FORM names when it defines, reifies, proxies or extends a type or protocol."
   [form]
-  (when (core-form? type-heads form) (for [part (mapcat branches (rest form)) :when (scope/method-spec? part)] [(first form) (first part)])))
+  (when (core-form? type-heads form) (for [part (rest form) :when (scope/method-spec? part)] [(first form) (first part)])))
 
 (defn ^{:stratum 1} test-names
   "The names of the `deftest` forms among FORMS, a file's top-level forms."
@@ -153,8 +146,8 @@
 
 (defn- ^{:stratum 1} aliases
   "How FORMS' `ns` form resolves `::` keywords: `:current` to its namespace
-   and each alias to the namespace it names. An `ns` form the parser refuses,
-   as one holding a reader conditional, names no alias."
+   and each alias to the namespace it names. An `ns` form the parser refuses
+   names no alias."
   [forms]
   (let [ns-form (first (filter #(core-form? #{"ns"} %) forms))]
     (assoc (try+ (:aliases (edamame/parse-ns-form (walk/postwalk keyword-of ns-form)))
@@ -163,7 +156,6 @@
 
 (defn- ^{:stratum 1} children [local mode form]
   (cond
-    (reader-conditional? form)                                 (scope/walks mode (branches form))
     (tagged-literal? form)                                     (scope/walks mode [(:form form)])
     (not (seq? form))                                          (when (coll? form) (scope/walks mode form))
     (= :data mode)                                             (scope/walks :data form)
@@ -175,19 +167,19 @@
     (core-form? fn-heads form)                                 (scope/fn-walks local mode form)
     (and (core-form? #{"letfn"} form) (vector? (second form))) (letfn-walks local mode form)
     (core-form? local-heads form)                              (scope/local-walks local mode form)
-    (core-form? type-heads form)                               (type-walks local mode (mapcat branches form))
+    (core-form? type-heads form)                               (type-walks local mode form)
     :else                                                      (scope/walks mode form)))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} read-forms
-  "TEXT's top-level forms as `read-opts` reads them, a top-level reader
-   conditional giving each of its branches, and `::k` read in the namespace
-   TEXT's `ns` form names, `::a/k` in the one its alias `a` names; nil when
-   TEXT does not read as Clojure."
+  "TEXT's top-level forms as `read-opts` reads them, once for each platform
+   its reader conditionals name, and `::k` read in the namespace TEXT's `ns`
+   form names, `::a/k` in the one its alias `a` names; nil when TEXT does not
+   read as Clojure."
   [text]
   (try+
-    (let [read  #(doall (mapcat branches (edamame/parse-string-all (str text) (assoc read-opts :auto-resolve %))))
+    (let [read  #(doall (platforms/platform-forms (edamame/parse-string-all (str text) (assoc read-opts :auto-resolve %))))
           names (aliases (read unresolved))]
       (read #(or (get names %) (unresolved %))))
     ;; edamame refuses syntax with an ex-info, whose data `try+` matches
@@ -209,7 +201,7 @@
       (let [[mode form] (peek todo)
             use?        (and (symbol? form) (:row (meta form)) (same-name? form cited) (live? mode form))]
         (cond
-          (empty? todo) found
+          (empty? todo) (vec (distinct found))
           use?          (recur (pop todo) (conj found (meta form)))
           :else         (recur (into (pop todo) (reverse (children local mode form))) found))))))
 

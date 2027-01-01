@@ -28,10 +28,23 @@ change.
 
 Copilot's review of #3801 also found that a method inside a reader
 conditional got past the checker's guard. This PR fixes that too.
-Copilot's review of this PR found three more ways past the guard. One
+Copilot's first review of this PR found three more ways past the guard. One
 is a nested reader conditional. Another is a `defstruct` or `definline`
 inside another form, and the third a definition in a file not read as
-Clojure.
+Clojure. Its second review found four more, all from reader conditionals
+or other languages' names:
+
+- a definition whose name is a reader conditional, as
+  `(defn #?(:clj run :cljs go) ...)`;
+- a method whose parameter vector is a reader conditional;
+- a spliced conditional nested in another, which made the checker throw;
+- a Python citation of a qualified name, `core.run_checks`, when a changed
+  file defines `run_checks`.
+
+Each fix for a reader-conditional shape had found the next shape it
+missed. So the checker no longer reads reader conditionals shape by shape.
+It reads each Clojure file once for each platform its conditionals name,
+as that platform's reader would.
 
 ## How it works
 
@@ -54,27 +67,40 @@ Clojure.
 - **Files not read as Clojure.** A changed file the checker does not read
   as Clojure forms counts as defining each whole word it holds. That covers
   a Python script and a Clojure file that does not parse. So when a changed
-  `core.py` holds `run_checks`, a left-alone `app.py` may not cite it.
+  `core.py` holds `run_checks`, a left-alone `app.py` may not cite it. A
+  name qualified with `.` or `::`, as `core.run_checks`, counts by its last
+  part.
 - **Keywords.** A keyword is not a var, so a keyword citation skips the
   changed-definition check.
 - **`:file` citations.** A `:file` citation must name a file the change
   added or edited. A file the change left alone, or one it deleted, which
   has no content in the change, gives `:evidence/not-edited`.
-- **Methods in a reader conditional.** `defined-methods` reads the methods
-  each branch of a reader conditional holds, spliced, nested or not. Before, a
+- **Reader conditionals.** `read-forms` reads a file once for each
+  platform its reader conditionals name, one platform's forms after the
+  other's. A platform takes its own branch, else the `:default` one, else
+  nothing, and a spliced branch gives the forms it holds. After that no
+  step sees a reader conditional. So a name, a parameter vector or a method
+  a conditional holds is where that platform's reader puts it. Before, a
   walk of an `extend-type` read such a conditional as plain code. So
   `(extend-type T P #?(:clj (stop [x] x)))` counted as a call of `stop`,
   and the checker missed `stop` as a method the change defines.
+- **Bindings per platform.** A local bound on one platform only no longer
+  hides a use on another. Before, a parameter `#?(:clj run :cljs x)` hid
+  every use of `run`. Now it hides the use on the `:clj` read only, and
+  the `:cljs` read shows it. `uses` lists each place once, though a form
+  outside any conditional is read once per platform.
 
 ## Changes in Detail
 
 | File | Change |
 |------|--------|
-| `components/agent/src/ai/miniforge/agent/reviewer/criteria_evidence.clj` | `findings` takes the left-alone map. New `definitions` and `defined-in` collect the names the changed files define, and treat each word of a changed file not read as Clojure as defined. `entry-problem` reads a cited file from either map, refuses a left-alone use of a changed definition, and refuses a `:file` citation of a file the change did not add or edit |
-| `components/agent/src/ai/miniforge/agent/reviewer/source_forms.clj` | New `definition-heads`, the core heads that define a name inside another form, and `defined-methods`, the methods a type, protocol or `extend-type` form names. `branches` returns a form that is not a reader conditional as its own branch, and reads a nested conditional's branches, so `defined-methods` and the type walk read a conditional's methods. `read-forms` uses `branches` in place of `top-level`, which did the same work |
-| `components/agent/test/ai/miniforge/agent/reviewer/criteria_evidence_test.clj` | A use in a left-alone file holds, unless it names a var or method a changed file defines: at top level, in a reader conditional inside a `do`, in a definition's initializer, or in an `extend-type`, directly or in a reader conditional, nested or spliced. So does a `defstruct` or `definline` in an initializer, and any word of a changed script or a changed Clojure file that does not parse. A keyword use holds. A `:file` citation of a left-alone or deleted file does not, and a file in neither map is not found |
+| `components/agent/src/ai/miniforge/agent/reviewer/criteria_evidence.clj` | `findings` takes the left-alone map. New `definitions` and `defined-in` collect the names the changed files define, and treat each word of a changed file not read as Clojure as defined, and a qualified name by its last part. `entry-problem` reads a cited file from either map, refuses a left-alone use of a changed definition, and refuses a `:file` citation of a file the change did not add or edit |
+| `components/agent/src/ai/miniforge/agent/reviewer/source_platforms.clj` | New. `platform-forms` gives forms read with their reader conditionals kept as each platform they name reads them |
+| `components/agent/src/ai/miniforge/agent/reviewer/source_forms.clj` | New `definition-heads`, the core heads that define a name inside another form, and `defined-methods`, the methods a type, protocol or `extend-type` form names. `read-forms` reads each platform through `platform-forms`, in place of `top-level`, which gave a top-level conditional's branches. The walk's reader-conditional clause goes, and `uses` lists each place once |
+| `components/agent/src/ai/miniforge/agent/reviewer/source_bindings.clj` | `binds?` loses its reader-conditional clause, which no read form holds now |
+| `components/agent/test/ai/miniforge/agent/reviewer/criteria_evidence_test.clj` | A use in a left-alone file holds, unless it names a var or method a changed file defines: at top level, in a reader conditional inside a `do`, in a definition's initializer, or in an `extend-type`, directly or in a reader conditional, nested or spliced, or named or given parameters by one. So does a `defstruct` or `definline` in an initializer, and any word of a changed script or a changed Clojure file that does not parse, cited whole or as a qualified name's last part. A keyword use holds. A `:file` citation of a left-alone or deleted file does not, and a file in neither map is not found |
 | `components/agent/test/ai/miniforge/agent/reviewer/criteria_evidence_test_support.clj` | The changed file gains the definitions those tests cite, and the change gains a deleted file. Two left-alone files, one Clojure and one Python |
-| `components/agent/test/ai/miniforge/agent/reviewer/source_forms_test.clj` | A method a reader conditional holds, spliced, nested or not, is no call of its name |
+| `components/agent/test/ai/miniforge/agent/reviewer/source_forms_test.clj` | A file reads once per platform, taking `:default` where a platform has no branch. A method a reader conditional holds, or whose parameters one gives, is no call of its name. A conditional binds and names per platform, and a use outside any conditional is one place |
 | `docs/pull-requests/2027-01-01-claude-evidence-checker-left-alone.md` | This doc |
 
 ## What this leaves out
@@ -92,9 +118,20 @@ doc does.
 The checker reads a file by its content, not its action. So it treats a
 file the change emptied, or added empty, as deleted.
 
+The per-platform read covers only the platforms a file's conditionals
+name. A file with only `#?(:clj ...)` is never read as another platform
+would read it, where the conditional gives nothing. Each platform takes
+only its own feature or `:default`, so a Babashka read does not fall back
+to a `:clj` branch as Babashka does. A map whose key a platform's read
+drops pairs the rest of its forms wrongly on that read.
+
+clj-kondo's analysis could replace this reader, since it already reads
+reader conditionals per platform. This PR keeps the checker's own reader
+and leaves that change open.
+
 ## Testing
 
-- The checker, source-forms and source-text tests pass: 14 tests with 98
+- The checker, source-forms and source-text tests pass: 14 tests with 108
   assertions and 0 failures. They are `criteria-evidence-test`,
   `source-forms-test` and `source-text-test`, under
   `ai.miniforge.agent.reviewer`.
@@ -109,5 +146,14 @@ file the change emptied, or added empty, as deleted.
   a left-alone use of a `defstruct` or `definline` name from an
   initializer. Nor is one of a word in a changed Python script, or in a
   changed Clojure file that does not parse.
+- With the checker as 2dc5b69c82 has it, the new tests make the nested
+  splice throw, which stops the whole fixture. With only that throw patched out, 8 assertions fail. A file
+  does not read once per platform. A parameter bound on one platform
+  hides a use on the other, and a conditional definition name reads as a
+  use of it. Left-alone uses of a conditionally named `guard`, a `reset`
+  with conditional parameters and a qualified `check.run_checks` are not
+  refused.
+- Without the new de-duplication in `uses`, a use outside any conditional
+  is listed once per platform, and its test fails.
 - clj-kondo, cljfmt and stratum-lint report nothing on the changed files.
-  `bb commit-budget`: 55 of 200 lines for this commit.
+  `bb commit-budget`: 123 of 200 lines for this commit.

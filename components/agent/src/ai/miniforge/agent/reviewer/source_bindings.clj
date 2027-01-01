@@ -56,17 +56,16 @@
 (defn ^{:stratum 2} binds?
   "True when PATTERN, a binding form, binds a local named LOCAL: a symbol in
    it, or a name a map pattern's `:keys`, `:syms` or `:strs` lists or its
-   `:as` names, in either branch of a reader conditional. A map pattern's
-   lookup keys, a keyword and a default bind none. LOCAL is nil for a name
-   no local can hide: a keyword or a qualified symbol."
+   `:as` names. A map pattern's lookup keys, a keyword and a default bind
+   none. LOCAL is nil for a name no local can hide: a keyword or a qualified
+   symbol."
   [local pattern]
   (boolean
    (cond
-     (nil? local)                  false
-     (reader-conditional? pattern) (some #(binds? local %) (take-nth 2 (rest (:form pattern))))
-     (map? pattern)                (some #(binds? local %) (mapcat entry-patterns pattern))
-     (vector? pattern)             (some #(binds? local %) pattern)
-     :else                         (and (local-symbol? pattern) (= local (name pattern))))))
+     (nil? local)      false
+     (map? pattern)    (some #(binds? local %) (mapcat entry-patterns pattern))
+     (vector? pattern) (some #(binds? local %) pattern)
+     :else             (and (local-symbol? pattern) (= local (name pattern))))))
 
 ;; Rich comment
 (comment

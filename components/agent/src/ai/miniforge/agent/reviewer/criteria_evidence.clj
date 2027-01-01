@@ -20,13 +20,18 @@
    the text of each file it cites: the change's copy, or the repository's for a file it
    left alone. That file shows only a criterion met before the change, so may not cite a
    use of a var or method a changed file defines: a test in the change shows that. A
-   changed file not read as Clojure forms counts as defining each whole word it holds."
+   changed file not read as Clojure forms counts as defining each whole word it holds,
+   and so a name qualified with `.` or `::`, as `core.run_checks`, whose last part it holds."
   (:require [ai.miniforge.agent.reviewer.source-forms :as forms]
             [ai.miniforge.agent.reviewer.source-text :as text]
             [ai.miniforge.agent.scope-paths :as paths]
             [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} ^:private qualifier
+  "What joins a qualifier to the name it qualifies in other languages."
+  #"\.|::")
 
 (def ^{:stratum 0} ^:private required-keys
   "The entry keys each kind of evidence must give."
@@ -52,7 +57,6 @@
    (let [found (when (some-> (forms/definition form) first name defines?) (forms/definition form))
          inner (if (and (seq? form) (not= 'do (first form))) forms/definition-heads defines?)]
      (cond
-       (reader-conditional? form)                                                          (mapcat #(definitions defines? %) (:form form))
        (and (seq? form) (contains? #{'comment 'clojure.core/comment 'quote} (first form))) nil
        (coll? form)                                                                        (concat (some-> found vector) (forms/defined-methods form) (mapcat #(definitions inner %) (cond->> form found (drop 2))))))))
 
@@ -68,7 +72,7 @@
   (let [readings (for [[path content] texts] [content (when (forms/clojure-path? path) (forms/read-forms content))])
         names    (set (for [[_ parsed] readings [_ bound] (mapcat definitions parsed)] (name bound)))
         unread   (keep (fn [[content parsed]] (when (nil? parsed) content)) readings)]
-    (fn [cited] (or (contains? names cited) (some #(text/word-in? % cited) unread)))))
+    (fn [cited] (or (contains? names cited) (some #(text/word-in? % (or (last (str/split cited qualifier)) cited)) unread)))))
 
 (defn- ^{:stratum 1} entry-problem
   [changed unchanged defined {:keys [met? kind file] :or {kind :behavior} :as entry}]

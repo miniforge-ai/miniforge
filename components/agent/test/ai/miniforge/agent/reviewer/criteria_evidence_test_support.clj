@@ -66,6 +66,12 @@
 
 (def ^{:stratum 0} spliced-nested-method-call "(core/retire job)")
 
+(def ^{:stratum 0} conditional-name-call "(core/guard ctx)")
+
+(def ^{:stratum 0} spliced-conditional-method-call "(core/drain job)")
+
+(def ^{:stratum 0} conditional-params-method-call "(core/reset job)")
+
 (def ^{:stratum 0} struct-call "(struct core/layout 1)")
 
 (def ^{:stratum 0} inline-call "(core/twice ctx)")
@@ -73,6 +79,8 @@
 (def ^{:stratum 0} broken-call "(broken/f ctx)")
 
 (def ^{:stratum 0} script-call "run_checks(ctx)")
+
+(def ^{:stratum 0} dotted-script-call "check.run_checks(ctx)")
 
 (def ^{:stratum 0} helper-call "(core/helper ctx)")
 
@@ -86,6 +94,8 @@
                     "(do #?@(:clj [(defn nested-fn [ctx] ctx)]))\n"
                     "(extend-type String check/Runner (stop [s] s) #?(:clj (halt [s] s)) #?@(:cljs [(pause [s] s)])\n"
                     "  #?(:clj #?(:clj (resume [s] s))) #?@(:cljs [#?(:cljs (retire [s] s))]))\n"
+                    "(defn #?(:clj guard :cljs browser-guard) [ctx] ctx)\n"
+                    "(extend-type Long check/Runner #?@(:clj #?(:clj [(drain [n] n)])) (reset #?(:clj [n] :cljs [m]) n))\n"
                     "(def registry (do (defn helper [x] (default-of old-fn x)) (defstruct layout :id) (definline twice [x] x) {}))\n"
                     "(comment (run-checks {} :strict) (defn old-fn [ctx] ctx))\n"
                     "(clojure.core/comment (defn old-fn [ctx] ctx))\n")
@@ -97,5 +107,5 @@
    broken-path "(defn f ["})
 
 (def ^{:stratum 1} unchanged
-  {unchanged-path (str "(ns ai.y.main)\n\n(defn main [ctx]\n  " old-call "\n  " changed-var-call "\n  " nested-call "\n  " keyword-call "\n  " method-call "\n  " conditional-method-call "\n  " spliced-method-call "\n  " helper-call "\n  " nested-method-call "\n  " spliced-nested-method-call "\n  " struct-call "\n  " inline-call "\n  " broken-call ")\n")
-   unchanged-script-path (str script-call "\n")})
+  {unchanged-path (str "(ns ai.y.main)\n\n(defn main [ctx]\n  " old-call "\n  " changed-var-call "\n  " nested-call "\n  " keyword-call "\n  " method-call "\n  " conditional-method-call "\n  " spliced-method-call "\n  " helper-call "\n  " nested-method-call "\n  " spliced-nested-method-call "\n  " conditional-name-call "\n  " spliced-conditional-method-call "\n  " conditional-params-method-call "\n  " struct-call "\n  " inline-call "\n  " broken-call ")\n")
+   unchanged-script-path (str script-call "\n" dotted-script-call "\n")})

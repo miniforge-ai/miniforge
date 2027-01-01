@@ -28,8 +28,9 @@
 (deftest ^{:stratum 0} read-forms-test
   (testing "text that does not read as Clojure reads as nil"
     (is (nil? (forms/read-forms "(f"))))
-  (testing "a top-level reader conditional gives each of its branches"
-    (is (= '[(f) (g) (h)] (forms/read-forms "#?(:clj (f) :cljs (g)) (h)"))))
+  (testing "a file reads once for each platform its reader conditionals name, a platform without a branch taking the :default one"
+    (is (= '[(f) (h) (g) (h)] (forms/read-forms "#?(:clj (f) :cljs (g)) (h)")))
+    (is (= '[(f) (h) (g) (h)] (forms/read-forms "#?(:clj (f) :default (g)) (h)"))))
   (testing "a file's kind comes from its extension"
     (is (forms/clojure-path? "src/a/b.cljc"))
     (is (not (forms/clojure-path? "scripts/check.py")))))
@@ -78,8 +79,8 @@
     (is (= [[1 23]] (places "(let [{v :ns/run} m] (run v))" "run")))
     (is (= [[1 23]] (places "(for [x xs :let [run (run x)]] (run x))" "run")))
     (is (= [[1 15]] (places "(defn f ([x] (run x)) ([x run] (run x)))" "run"))))
-  (testing "a primitive let, a reader conditional, a map pattern's symbol key and a namespaced map pattern bind too, but a quoted lookup key binds nothing"
-    (is (empty? (places "(let* [run f] (run 1)) (loop* [run 1] (run 1)) (defn f [#?(:clj run :cljs x)] (run 1))" "run")))
+  (testing "a primitive let, a map pattern's symbol key and a namespaced map pattern bind too, but a quoted lookup key binds nothing"
+    (is (empty? (places "(let* [run f] (run 1)) (loop* [run 1] (run 1))" "run")))
     (is (empty? (places "(let [{run :k} m] (run 1))" "run")))
     (is (empty? (places "(let [#:api{:keys [run]} m] (run 1)) (let [#:api{:as run} m] (run 1))" "run")))
     (is (= [[1 20]] (places "(let [{x 'run} m] (run x))" "run"))))
@@ -91,4 +92,9 @@
     (is (= [[1 28]] (places "(extend-type T P (run [x] (run x)))" "run"))))
   (testing "a method a reader conditional holds, spliced, nested or not, is a method and not a call of it"
     (is (empty? (places "(extend-type T P #?(:clj (run [x] x)) #?@(:cljs [(run [y] y)]))" "run")))
-    (is (empty? (places "(extend-type T P #?(:clj #?(:clj (run [x] x))) #?@(:cljs [#?(:cljs (run [y] y))]))" "run")))))
+    (is (empty? (places "(extend-type T P #?(:clj #?(:clj (run [x] x))) #?@(:cljs [#?(:cljs (run [y] y))]))" "run")))
+    (is (empty? (places "(extend-type T P #?@(:clj #?(:clj [(run [x] x)])) (run #?(:clj [x] :cljs [y]) x))" "run"))))
+  (testing "a reader conditional binds and names as each platform reads it, and a use every platform reads is one place"
+    (is (= [[1 25]] (places "#?(:clj (a) :cljs (b)) (run 1)" "run")))
+    (is (= [[1 33]] (places "(defn f [#?(:clj run :cljs x)] (run 1))" "run")))
+    (is (empty? (places "(defn #?(:clj run :cljs go) [x] x)" "run")))))
