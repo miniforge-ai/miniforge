@@ -44,7 +44,9 @@ the approval callback refuses a malformed greeting, a failed check and
 an exception. Write 256 KiB of diagnostics before the greeting. Verify
 that the exchange completes under the limit and stops on overflow.
 Check both sides of the 509-byte payload limit, a stalled reader,
-an expired fake call and a blocked fake driver. Verify a valid exchange and withdrawal before retry.
+an expired fake call and a blocked fake driver. On timeout and caller
+interruption, hold a driver active after cancellation and check that
+the controller retains the admission until it can confirm the stop. Verify a valid exchange and withdrawal before retry.
 
 ## Deployment Plan
 

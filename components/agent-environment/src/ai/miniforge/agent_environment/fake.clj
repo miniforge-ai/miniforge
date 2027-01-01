@@ -56,13 +56,20 @@
         refused (refusal/reason-anomaly :anomalies.agent-environment/environment-not-ready {})
         run! (get opts :fake/exec-fn world/echo)]
     (if (active?)
-      (let [job (future (when (active?) (world/running! state target command run!)))]
+      (let [pending (atom true)
+            ;; Closing the start gate wins only before dispatch. An interrupt
+            ;; cannot prove a callback has stopped once it crossed that gate.
+            uncertain #(if (compare-and-set! pending true false)
+                         refused
+                         (assoc-in refused [:anomaly/data :call/may-still-run?] true))
+            job (future (when (and (active?) (compare-and-set! pending true false))
+                          (world/running! state target command run!)))]
         (try
           (let [answer (deref job (max 0 (quot (- end (System/nanoTime)) 1000000)) nil)]
-            (if (and answer (active?)) answer refused))
+            (if (and answer (active?)) answer (uncertain)))
           (catch InterruptedException _
             (.interrupt (Thread/currentThread))
-            refused)
+            (uncertain))
           (finally (future-cancel job))))
       refused)))
 
