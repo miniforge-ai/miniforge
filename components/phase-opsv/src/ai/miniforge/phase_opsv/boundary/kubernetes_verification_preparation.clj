@@ -17,12 +17,13 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} observe! [overrides declaration value]
-  (anomaly/let-ok [context (request/admit declaration value)
-                   captured (client/observe-verification! overrides (:kubernetes/declaration context))]
-    (let [result (project context value captured)]
-      {:preparation/capture captured
-       :preparation/result result})))
+(defn ^{:stratum 1} observe!
+  ([overrides declaration value] (observe! overrides declaration value :rollback))
+  ([overrides declaration value stage]
+   (anomaly/let-ok [context (request/admit declaration value stage)
+                    captured (client/observe-verification! overrides (:kubernetes/declaration context))]
+     {:preparation/capture captured
+      :preparation/result (project context value captured)})))
 
 ;------------------------------------------------------------------------------ Layer 2
 

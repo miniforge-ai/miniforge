@@ -26,8 +26,8 @@
   (and (= (:candidate/hash request) (hash/content-hash (:candidate/policy request)))
        (= (:experiment-pack/hash request) (hash/content-hash (:experiment-pack request)))))
 
-(defn- ^{:stratum 0} rollback-bounds [request]
-  (select-keys (get-in request [:comparison/pin :comparison/contract :comparison/replica-contract :rollback])
+(defn- ^{:stratum 0} comparison-bounds [request stage]
+  (select-keys (get-in request [:comparison/pin :comparison/contract :comparison/replica-contract stage])
                [:replicas/min-count :replicas/max-count]))
 
 (defn ^{:stratum 0} observation [projected]
@@ -51,10 +51,8 @@
          (= (:comparison/hash pin) (hash/content-hash contract))
          (payloads-match? request))))
 
-(defn ^{:stratum 1} capture-context [declaration request]
-  (let [target (dissoc declaration :workflow/id)
-        bounds (rollback-bounds request)]
-    {:kubernetes/declaration target
-     :comparison/bounds bounds}))
+(defn ^{:stratum 1} capture-context [declaration request stage]
+  {:kubernetes/declaration (dissoc declaration :workflow/id)
+   :comparison/bounds (comparison-bounds request stage)})
 
 (comment ::read-only-preparation-is-not-durability-or-execution-authority)

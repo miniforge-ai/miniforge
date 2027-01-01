@@ -37,6 +37,7 @@
    [ai.miniforge.phase-opsv.boundary.kubernetes-environment-fingerprint :as native-fingerprint]
    [ai.miniforge.phase-opsv.boundary.kubernetes-verification-preparation :as native-preparation]
    [ai.miniforge.phase-opsv.boundary.kubernetes-baseline-recovery :as baseline-recovery]
+   [ai.miniforge.phase-opsv.boundary.kubernetes-candidate-verification :as candidate-verification]
    [ai.miniforge.phase-opsv.boundary.kubernetes-replica-trial :as native-replica-trial]
    [ai.miniforge.phase-opsv.boundary.kubernetes-replica-trial-execution :as native-replica-trial-execution]
    [ai.miniforge.phase-opsv.boundary.kubernetes-baseline-restoration-execution :as native-restoration-execution]
@@ -137,6 +138,15 @@
    A false :verification/passed? preserves the failed observation/comparison; no candidate state is adopted.
    Proves neither load termination nor owned-resource absence, candidate SLOs, or authority to mutate."
   baseline-recovery/verify!)
+
+(def ^{:stratum 0} verify-kubernetes-candidate-environment!
+  "Compare fresh native state with the predeclared candidate contract, never an observed expectation.
+   Closed input supplies the retained recovery reference and trusted-host trial/provider settings, without effect ID or replica count.
+   Re-admit the current plan and original; retain protected raw observations, comparison and acknowledged references.
+   Use before load creation and after verified termination and owned absence, while the candidate remains applied.
+   Return native-candidate-environment phase output or an admission/publication anomaly; drift remains linked failure evidence.
+   A true verification/passed? proves only environment conformance, not SLOs, stability, termination, cleanup, recovery or authority."
+  candidate-verification/verify!)
 
 (def ^{:stratum 0} observe-kubernetes-load-absence!
   "Read owned Pod presence between fresh original-cluster and namespace identity checks.
