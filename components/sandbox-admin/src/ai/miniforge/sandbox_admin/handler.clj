@@ -72,8 +72,10 @@
   [{:keys [origin clock new-key settings]} session {:keys [request-method uri query-string] :as req}]
   (let [scope (client/capabilities session)
         form (when (= :post request-method) (request/form req (:form/max-bytes settings)))
-        context (merge (timing clock settings)
-                       {:session session :csrf (:csrf-token session) :caller (caller-of scope) :new-key new-key :scope (when-not (client/problem scope) scope)
+        times (timing clock settings)
+        context (merge times
+                       {:session (assoc session :origin origin :now (:now times))
+                        :csrf (:csrf-token session) :caller (caller-of scope) :new-key new-key :scope (when-not (client/problem scope) scope)
                         :preview-minutes {:default (:preview/default-minutes settings) :max (:preview/max-minutes settings)}
                         :query (request/fields query-string) :form form})
         [respond params] (routes/route request-method uri)

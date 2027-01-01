@@ -58,7 +58,8 @@
 (defn ^{:stratum 1} portal-over [store]
   (let [keys (atom 0)]
     (portal/handler {:origin origin
-                     :authenticate (fn [_] (when-not (:signed-out @store) {:csrf-token (:csrf-token @store "token-1") :request! (service/port store)}))
+                     :authenticate (fn [_] (when-not (:signed-out @store) {:preview-grants {["env-1" "pv-1"] "https://pv-1.preview.test"}
+                                                                           :csrf-token (:csrf-token @store "token-1") :request! (service/port store)}))
                      :clock #(Instant/parse samples/now)
                      :new-key #(str "key-" (swap! keys inc))})))
 

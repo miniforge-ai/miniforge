@@ -19,6 +19,7 @@
   "The v1 Sandbox API calls the portal makes, one function each. Every answer
    is a checked body, or a map whose `:problem` says why there is none."
   (:require
+   [ai.miniforge.sandbox-admin.preview :as preview]
    [ai.miniforge.sandbox-admin.responses :as responses]
    [ai.miniforge.sandbox-admin.wire :as wire]))
 
@@ -35,8 +36,6 @@
 (defn ^{:stratum 0} environments [session cursor]
   (wire/fetch session (cond-> "/v1/environments" cursor (str "?cursor=" cursor)) responses/Environments))
 
-(defn ^{:stratum 0} environment [session id] (wire/fetch session (str "/v1/environments/" id) responses/Environment))
-
 (defn ^{:stratum 0} operation [session id] (wire/fetch session (str "/v1/operations/" id) responses/Operation))
 
 (defn ^{:stratum 0} plan! [session key arguments]
@@ -46,6 +45,10 @@
 
 (defn ^{:stratum 1} create! [session key arguments]
   (wire/submit! session "/v1/environments" Accepted key {:arguments arguments}))
+
+(defn ^{:stratum 1} environment [session id]
+  (let [env (wire/fetch session (str "/v1/environments/" id) responses/Environment)]
+    (if (problem env) env (preview/visible session id env))))
 
 (defn ^{:stratum 1} act!
   "Request `verb` on environment `id` at the revision, and for a fenced verb
