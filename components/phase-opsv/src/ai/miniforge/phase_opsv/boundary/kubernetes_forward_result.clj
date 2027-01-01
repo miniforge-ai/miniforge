@@ -20,9 +20,13 @@
                                 (:authority-directory runtime) (:fence runtime)))
     (state/close-forward! (state/record (:control runtime)))))
 
-(defn- ^{:stratum 0} revoke! [runtime issued now]
-  (let [revoked (grant/revoke-stored! (:authority-directory runtime) (:grant/id issued) :revocation/superseded now)]
-    (when (anomaly/anomaly? revoked) (throw+ revoked))))
+(defn- ^{:stratum 0} revoke! [runtime issued now unconfirmed!]
+  (let [revoked (try+ (grant/revoke-stored! (:authority-directory runtime) (:grant/id issued) :revocation/superseded now)
+                      (catch Object _
+                        (let [reported? (unconfirmed! :grant/revocation-failure)]
+                          (when (or (not reported?) (cleanup/fatal-cause (:throwable &throw-context))) (throw+)))))]
+    (when (and (anomaly/anomaly? revoked) (not (unconfirmed! :grant/revocation-failure)))
+      (throw+ revoked))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -33,12 +37,15 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} complete! [runtime input issued now operation]
-  (try+ (finish! runtime input issued now (operation))
-        (catch Object _
-          (fence! runtime input)
-          (cleanup/after-failure! (:throwable &throw-context) (partial revoke! runtime issued now)))
-        (finally (delivery/finish! (:control runtime) (:grant/id issued) now))))
+(defn ^{:stratum 2} complete! [runtime input issued now operation unconfirmed!]
+  (try+
+    (let [finished (finish! runtime input issued now (operation))]
+      (when (get-in finished [:anomaly/data :grant/revocation-failure]) (unconfirmed! :grant/revocation-failure))
+      finished)
+    (catch Object _
+      (fence! runtime input)
+      (cleanup/after-failure! (:throwable &throw-context) (partial revoke! runtime issued now unconfirmed!)))
+    (finally (delivery/finish! (:control runtime) (:grant/id issued) now))))
 
 (comment
   (fence! {} {}))
