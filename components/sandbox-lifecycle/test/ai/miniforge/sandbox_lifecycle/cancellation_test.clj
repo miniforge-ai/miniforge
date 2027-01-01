@@ -301,15 +301,20 @@
              save-lost! (fn [db custody key row item view]
                           (let [written (save! db custody key row item view)]
                             (when-not (= lost (get item "position")) written)))
-             settle! #(cancel/settle-removed! % facts env (random-uuid) (.plusSeconds at 2))]
+             stop! #(cancel/request! ports (assoc actor :clock (constantly (.plusSeconds at 1)))
+                                     (assoc-in request [:body "arguments" "operationRevision"] 4))
+             verify! #(verification/record! journal facts attempt receipt :observe proof
+                                            (if (= 8 lost) at (.plusSeconds at 2)))
+             settle! #(cancel/settle-removed! % facts env (random-uuid) (.plusSeconds at 3))]
          (is (true? (cancel/initialize! ports)))
          (is (= {:ledger/revision 1} (op/start-create! journal facts at)))
          (is (= {:ledger/revision 2} (op/record-provision-allow! journal facts attempt at)))
          (is (= {:ledger/revision 3} (op/begin-provision! journal facts attempt at)))
          (is (= {:ledger/revision 4} (acquisition/record! journal facts attempt receipt at)))
          (is (= {:ledger/revision 5} (verification/record! journal facts attempt receipt :begin nil at)))
-         (is (= {:ledger/revision 6} (verification/record! journal facts attempt receipt :observe proof at)))
-         (let [id (cancel/request! ports actor (assoc-in request [:body "arguments" "operationRevision"] 4))
+         (when (= 8 lost) (is (= {:ledger/revision 6} (verify!))))
+         (let [id (stop!)
+               _ (when (not= 8 lost) (is (= {:ledger/revision 6} (verify!))))
                control (assoc-in context [:stream "operationId"] (str id))
                snapshot #(op/read! journal % :snapshot (constantly true))
                restart (assoc-in ports [:journal :gate] (Semaphore. 1))]
@@ -317,6 +322,8 @@
            (is (nil? (cancel/settle-removed! ports facts (random-uuid) (random-uuid) at)))
            (is (nil? (cancel/settle-removed! ports (assoc facts :event (random-uuid)) env (random-uuid) at)))
            (is (nil? (cancel/settle-removed! ports facts env (random-uuid) (.minusSeconds at 1))))
+           (when (not= 8 lost)
+             (is (nil? (cancel/settle-removed! ports facts env (random-uuid) (.plusSeconds at 1)))))
            (with-redefs [recording/save! save-lost!] (is (nil? (settle! ports))))
            (is (= (if (= 3 lost) "succeeded" "admitted") (:state (snapshot control))))
            (is (= :cancelled (settle! restart)))

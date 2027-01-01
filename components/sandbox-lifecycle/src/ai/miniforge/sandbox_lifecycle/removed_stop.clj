@@ -66,6 +66,7 @@
 (defn- ^{:stratum 1} sequence-for [scope record facts environment state observation now]
   (let [{:keys [events high]} state
         n (boundary record events)
+        transition (when n (get events (min 4 (dec n))))
         request (first events)
         prior (get events n)
         ref (get-in prior ["payload" "observationRef"] (str observation))
@@ -77,13 +78,15 @@
                    (settlement/acquired? scope facts (:request facts)
                                          {:environment-id (parse-uuid environment) :outcome :acquired}
                                          (get request "occurredAt") events))
-               (= origin (get-in events [(min 4 (dec n)) "payload" "to"]))
+               (= origin (get-in transition ["payload" "to"]))
                (every? #(= environment (get % "environmentId")) (subvec events 3 n))
                (= ref (str (parse-uuid ref)))
+               ;; Verification can arrive on either side of cancellation at revision four.
+               (settlement/ordered? [(get transition "recordedAt") (:at record) at])
                (settlement/ordered? (into (mapv #(get % "recordedAt") (subvec events 0 n))
-                                          [(:at record) at (str now)])))
+                                          [at (str now)])))
       (let [view {:action "create" :state origin :requestedAt (get request "occurredAt")
-                  :changedAt (get-in events [(min 4 (dec n)) "recordedAt"])}
+                  :changedAt (get transition "recordedAt")}
             base (cond-> view (> n 3) (assoc :environmentId environment))
             seen (assoc base :environmentId environment)
             end (assoc seen :state "cancelled" :changedAt at)
