@@ -18,6 +18,7 @@
 (ns ai.miniforge.agent-environment.staged-acquisition-test
   (:require
    [ai.miniforge.agent-environment.conformance.fixtures :as fx]
+   [ai.miniforge.agent-environment.controller :as controller]
    [ai.miniforge.agent-environment.fake.world :as world]
    [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
@@ -64,6 +65,32 @@
                             now)]
     (swap! grants assoc (:grant/id record) record)
     record))
+
+(deftest ^{:stratum 0} test-require-a-confirmed-release-for-a-refused-submission
+  (doseq [ack? [true false]]
+    (let [fake (env/fake-provider)
+          provider (reify
+                     protocol/EnvironmentProvider
+                     (capabilities [_] (protocol/capabilities fake))
+                     (probe [_ request] (protocol/probe fake request))
+                     (provision! [_ _ _] (throw (AssertionError. "unexpected provision")))
+                     (observe [_ _] (throw (AssertionError. "unexpected observation")))
+                     (exec! [_ _ _] (throw (AssertionError. "unexpected command")))
+                     (write-file! [_ _ _ _] (throw (AssertionError. "unexpected write")))
+                     (read-file [_ _ _] (throw (AssertionError. "unexpected read")))
+                     (cancel! [_ _] (throw (AssertionError. "unexpected cancellation")))
+                     (deprovision! [_ _] (throw (AssertionError. "unexpected cleanup")))
+                     protocol/StagedProvision
+                     (start-provision! [_ _ _] (doto (delay protocol/not-submitted) force)))
+          {:keys [c a] :as w} (fx/world provider :isolation/shared-kernel)
+          settle! controller/settle-provision!
+          release! (fn [& args] (let [result (apply settle! args)] (when ack? result)))
+          refusal (with-redefs [controller/settle-provision! release!]
+                    (env/start-initial-acquisition! c a (fx/provision-grant w a) (fx/request w a)))]
+      (is (anomaly/anomaly? refusal))
+      (is (= ack? (true? (get-in refusal [:anomaly/data :environment/not-submitted?]))))
+      (is (nil? (get-in refusal [:anomaly/data :environment/pre-reservation?])))
+      (is (= 1 (count (fx/outcomes w :environment/acquire)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

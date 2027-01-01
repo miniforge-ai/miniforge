@@ -319,7 +319,9 @@
         isolation (:environment/isolation request)
         profile (handle/profile-hash settings isolation)
         cluster-uid (:cluster/uid (cluster/namespace-identity run (:target/namespace target)))
-        created (when (and cluster-uid (submission-allowed? provider cluster-uid))
+        refused? (and (::acquisition provider)
+                      (not (and cluster-uid (submission-allowed? provider cluster-uid))))
+        created (when (and cluster-uid (not refused?))
                   (cluster/create! run (manifests/namespace-manifest target request profile)))
         uid (some-> created cluster/parsed :metadata :uid)
         placed (when uid (assoc target :target/uid uid :target/cluster-uid cluster-uid
@@ -327,21 +329,25 @@
         environment-uid (when uid (handle/environment-uid cluster-uid uid))
         pending (when placed (workload/start! settings run isolation placed request clock))
         first-step (step/named :step/namespace (namespace-outcome created uid))]
-    (delay
-      (let [pod (when pending @pending)]
-        (assoc pod
-               :provision/uid environment-uid
-               :provision/steps (into [first-step] (:provision/steps pod)))))))
+    (if refused?
+      (doto (delay protocol/not-submitted) force)
+      (delay
+        (let [pod (when pending @pending)]
+          (assoc pod
+                 :provision/uid environment-uid
+                 :provision/steps (into [first-step] (:provision/steps pod))))))))
 
 (defn- ^{:stratum 1} observe
   "The namespace's state, or `cluster-mismatch` when the target's UID names
    another cluster: an environment there is never reported absent."
-  [settings target run & [verify-namespace?]]
+  [{:keys [settings] :as provider} target run & [verify-namespace?]]
   (let [namespace (:target/namespace target)
         uid (:target/uid target)
         known (cluster/namespace-identity run namespace)]
     (cond
       (anomaly/anomaly? known) known
+      (and (::acquisition provider)
+           (not= (get-in provider [::acquisition :cluster]) (:cluster/uid known))) (cluster-mismatch target known)
       (and uid (not= (:handle/cluster-uid (handle/parts uid)) (:cluster/uid known))) (cluster-mismatch target known)
       :else (let [seen (observed-state settings run target known)]
               (if (and verify-namespace? (:observed/ready? seen))
@@ -383,7 +389,7 @@
   (probe [this request] (preflight-failures this request))
   (provision! [this target request]
     @(protocol/start-provision! this target request))
-  (observe [this target] (observe settings target (runner-for this nil)))
+  (observe [this target] (observe this target (runner-for this nil)))
   (exec! [this target command]
     (guarded this target (runner-for this (:exec/timeout-ms command)) :checks/profile
              #(exec-result (workload-exec %1 %2 (:exec/argv command) (:exec/stdin command)))))
@@ -401,7 +407,7 @@
   protocol/ModelObservationProvider
   (observe-model-target [this target timeout-ms]
     (let [deadline (kubectl/deadline-in timeout-ms)]
-      (observe-answer (observe settings target (runner-for this timeout-ms :operation) true) timeout-ms deadline)))
+      (observe-answer (observe this target (runner-for this timeout-ms :operation) true) timeout-ms deadline)))
 
   protocol/NamespaceKeyProvider
   (revoke-key! [this target]

@@ -59,9 +59,11 @@
     (let [controller (connect ports runtime)
           issued (grant/confirmed-issuance! (:directory ports) grant-id)]
       (when (and (not (anomaly/anomaly? controller)) (= grant-id (:grant/id issued)) (held? fence))
-        ;; Only a positively confirmed preflight refusal rules out a launch.
+        ;; Preflight refusal or a confirmed release without submission rules out a launch.
         (let [pending (environment/start-initial-acquisition! controller acting issued (:sandbox/environment proposal))]
-          (when-not (and (anomaly/anomaly? pending) (true? (get-in pending [:anomaly/data :environment/pre-reservation?])))
+          (when-not (and (anomaly/anomaly? pending)
+                         (or (true? (get-in pending [:anomaly/data :environment/pre-reservation?]))
+                             (true? (get-in pending [:anomaly/data :environment/not-submitted?]))))
             {:grant-id grant-id :proposal proposal :pending pending}))))))
 
 (defn- ^{:stratum 1} inspect! [ports {:keys [acting target] :as runtime} grant-id proposal]

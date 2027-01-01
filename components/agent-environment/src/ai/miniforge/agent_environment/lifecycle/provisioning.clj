@@ -47,6 +47,18 @@
       (anomaly/anomaly? refusal) (controller/refuse-anomaly! c subject :environment/acquire refusal)
       :else (controller/refuse! c subject :environment/acquire refusal []))))
 
+(defn- ^{:stratum 0} refused-submission! [c acting request generation]
+  (let [subject (receipt/request-subject acting request)
+        result (controller/settle-provision! c request generation :state/released nil)
+        {:ledger/keys [before after]} result
+        refusal (controller/refuse! c subject :environment/acquire :anomalies.agent-environment/provisioning-failed [])
+        confirmed? (and (= generation (:entry/generation before))
+                        (= :state/provisioning (:entry/state before))
+                        (= (:controller/id c) (get-in before [:entry/claim :claim/controller-id]))
+                        (= after (assoc before :entry/state :state/released :entry/claim nil :entry/environment nil)))]
+    (cond-> refusal
+      confirmed? (assoc-in [:anomaly/data :environment/not-submitted?] true))))
+
 (defn- ^{:stratum 0} uncleaned!
   "Record a failed provision nothing is deleted for: released when every
    step failed, so nothing exists, else cleanup-uncertain."
@@ -167,4 +179,8 @@
             (if (and env (= :outcome/applied (receipt/steps-outcome steps)))
               (adopted c acting request target env steps)
               (provision-failed c acting request target env steps))))]
-    (if staged? completion @completion)))
+    (cond
+      (not staged?) @completion
+      (and (delay? pending) (realized? pending) (= protocol/not-submitted @pending))
+      (refused-submission! c acting request generation)
+      :else completion)))

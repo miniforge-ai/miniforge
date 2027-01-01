@@ -132,6 +132,8 @@
    After releasing the fence dereference the returned delay to finish
    readiness, settlement and any failure cleanup. An anomaly carrying
    :environment/pre-reservation? true confirms no submission by this call.
+   A synchronous :environment/not-submitted? true confirms that the
+   provider withheld creation and this controller released its reservation.
    Reconcile any uncertain result without retrying the launch."
   [c acting grant request]
   (or (v/check v/Controller c v/Acting acting v/MaybeGrant grant schema/Request request)

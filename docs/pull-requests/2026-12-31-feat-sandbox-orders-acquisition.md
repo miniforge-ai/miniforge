@@ -33,7 +33,13 @@ The guarded provider checks that UID on both live probes and again
 on the pinned API endpoint used for the namespace create. After the
 controller probe and cluster check, reconfirm the approved placement
 under the service lock immediately before submitting the create.
-Other provider installations keep their existing behavior.
+During recovery, check the approved cluster even when the original
+create returned no namespace UID. Other installations keep their
+existing behavior.
+
+Report a guarded refusal as a definite failure only when the provider
+sent no create and the controller confirmed release of its reservation.
+Keep a lost create reply or a missing release acknowledgement uncertain.
 
 During dispatch the issuer validates the original admission under
 its existing permit. The resolver independently checks the pinned
@@ -51,6 +57,8 @@ and the available permit after dispatch. Script the Kubernetes runner
 to change clusters and withdraw authority during the second probe.
 Change the configured endpoint after reading the cluster identity and
 check the create uses the same endpoint as the identity read.
+Lose a create response, redirect recovery and withhold the release
+acknowledgement in separate tests.
 
 ## Deployment Plan
 

@@ -20,6 +20,7 @@
    [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.agent-environment.interface.protocol :as provider]
    [ai.miniforge.agent-environment-kubernetes.interface :as kube]
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.ledger-store.interface.protocol :as store]
    [ai.miniforge.sandbox-admission.interface :as admission]
    [ai.miniforge.sandbox-data.interface :as data]
@@ -86,7 +87,7 @@
         ok #(hash-map :kubectl/exit 0 :kubectl/out % :kubectl/err "")]
     (fn [settings [cmd resource & args] _]
       (let [server (:kubernetes/server settings)
-            replacement? (or (= :wrong scenario)
+            replacement? (or (= :wrong scenario) (and (= :lost scenario) (= "https://second.invalid" server))
                              (and (= :retarget scenario) (= 2 @probes) (not= "-o" (second args))))
             uid (if replacement? (random-uuid) cluster)]
         (case [cmd resource]
@@ -105,10 +106,18 @@
                                   (reset! endpoint "https://second.invalid"))
                                 (ok (json/generate-string {:metadata meta :items [{:metadata meta}]})))
           ["create" "-f"] (do (swap! calls conj [:create server])
-                              {:kubectl/exit 1 :kubectl/err "(Forbidden)" :kubectl/out ""})
+                              (when (= :lost scenario) (reset! endpoint "https://second.invalid"))
+                              {:kubectl/exit 1 :kubectl/err (if (= :lost scenario) "lost" "(Forbidden)") :kubectl/out ""})
           {:kubectl/exit 1 :kubectl/err "unexpected" :kubectl/out ""})))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-recovery-without-a-namespace-uid
+  (let [cluster (random-uuid)
+        run (script cluster :wrong (atom []) (atom true))
+        runtime (kube/guard-acquisition (kube/create-provider (:settings (review)) run) cluster (constantly true))
+        seen (provider/observe runtime {:target/namespace "orders" :target/generation 1 :target/uid nil})]
+    (is (= :anomalies.agent-environment-kubernetes/cluster-mismatch (anomaly/subtype seen)))))
 
 (defn- ^{:stratum 1} guarded! [review scenario config id _]
   (let [cluster (random-uuid)
@@ -119,14 +128,21 @@
         build kube/create-provider]
     (is (map? (handoff/under-fence! (:fence cfg) #(approval/confirm! cfg basis true))))
     (with-redefs [kube/create-provider #(build % run)]
-      (is (not= :acquired (launch/acquire! (assoc launch :authorized? (fn [_] @enabled)) id))))
+      (let [result (launch/acquire! (assoc launch :authorized? (fn [_] @enabled)) id)]
+        (case scenario
+          (:withdraw :retarget) (do (is (= :failed result))
+                                    (is (= "failed" (:state ((:snapshot! cfg) id)))))
+          :wrong (is (= :blocked result))
+          (is (= :unconfirmed result)))))
     (let [creates (filter #(= :create (first %)) @calls)
           probes (filter #(= :probe (first %)) @calls)]
       (is (= (if (= :wrong scenario) 0 2) (count probes)))
       (is (= (not= scenario :withdraw) @enabled))
-      (if (= :pin scenario)
+      (if (#{:pin :lost} scenario)
         (do (is (= [[:create "https://first.invalid"]] creates))
-            (is (= [:identity (second (first creates))] (last (butlast @calls)))))
+            (if (= :pin scenario)
+              (is (= [:identity (second (first creates))] (last (butlast @calls))))
+              (is (= [:identity "https://second.invalid"] (last @calls)))))
         (is (empty? creates))))))
 
 (defn- ^{:stratum 1} exercise! [review scenario config id events]
@@ -205,7 +221,7 @@
     (with-redefs [fx/context (assoc-in fx/context [:targets :plan :plan-digest] digest)
                   fx/command (assoc-in fx/command [:mutation :body "arguments" "planDigest"] digest)]
       (doseq [scenario [:replace :cancel :ready]] (w/exercise! (partial exercise! input scenario)))
-      (doseq [scenario [:wrong :withdraw :retarget :pin]]
+      (doseq [scenario [:wrong :withdraw :retarget :pin :lost]]
         (w/exercise! (partial guarded! input scenario))))))
 
 (comment (test-one-permit-through-the-signed-approval-and-provider))
