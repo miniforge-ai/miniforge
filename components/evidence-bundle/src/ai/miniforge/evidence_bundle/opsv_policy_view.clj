@@ -25,10 +25,9 @@
      :policy-state/current :unknown
      :policy-state/candidates (label-candidates policy-proposals status)}))
 
-(defn ^{:stratum 1} for-service [service view targets]
-  (let [{:keys [services environments]} (first targets)
-        service-set (set services)]
-    (when (and (= 1 (count targets)) (contains? service-set service))
+(defn ^{:stratum 1} for-service [service view {:keys [services environments]}]
+  (let [service-set (set services)]
+    (when (contains? service-set service)
       (cond-> (assoc view :policy-state/service service :policy-state/environments environments)
         (> (count service-set) 1) (update :policy-state/candidates label-candidates :proposed)))))
 

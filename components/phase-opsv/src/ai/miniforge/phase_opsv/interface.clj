@@ -58,6 +58,7 @@
    [ai.miniforge.phase-opsv.boundary.kubernetes-load-ownership :as load-ownership]
    [ai.miniforge.phase-opsv.boundary.kubernetes-load-absence :as load-absence]
    [ai.miniforge.phase-opsv.boundary.kubernetes-load-quiescence :as load-quiescence]
+   [ai.miniforge.phase-opsv.boundary.kubernetes-load-quiescence-retention :as quiescence-retention]
    [ai.miniforge.phase-opsv.boundary.kubernetes-load-stop :as load-stop]
    [ai.miniforge.phase-opsv.boundary.kubernetes-load-start :as load-start]
    [ai.miniforge.phase-opsv.boundary.kubernetes-baseline-restoration :as baseline-restoration]
@@ -143,6 +144,15 @@
    Returns explicit :absent, :present or :unresolved resource state, or an admission anomaly.
    Absence proves neither container termination nor original-baseline recovery; no effects are authorized."
   load-absence/observe!)
+
+(def ^{:stratum 0} retain-kubernetes-load-quiescence!
+  "Retain an acknowledged protected native observation before owned-resource cleanup.
+   Input is the closed recovery-reference/ownership-runtime contract, without an effect ID.
+   Re-admit the retained plan and read actual ownership and worker state between physical-root checks.
+   Return phase output with the report and acknowledged artifact references, or an admission/publication anomaly.
+   Native read failures remain report data. Classification alone grants no authority and proves neither absence nor recovery.
+   Consumers must validate retained lineage, protection and identity before treating an observation as termination evidence."
+  quiescence-retention/retain!)
 
 (def ^{:stratum 0} record-kubernetes-experiment-disposition!
   "Read one durable native effect and retain its exact allowing-decision join in protected N6 material.

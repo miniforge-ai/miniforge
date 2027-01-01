@@ -16,7 +16,9 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} failed! [failure]
+(defn ^{:stratum 1} failed!
+  "Classify read failures without disclosing transport details. Propagate critical causes."
+  [failure]
   (cond
     (cleanup/fatal-cause failure) (cleanup/after-failure! failure (constantly nil))
     (http/timeout-cause failure) (timeout)
