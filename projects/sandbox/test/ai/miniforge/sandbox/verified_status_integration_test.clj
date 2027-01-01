@@ -17,6 +17,7 @@
 ;; limitations under the License.
 (ns ai.miniforge.sandbox.verified-status-integration-test
   (:require
+   [ai.miniforge.file-durability.interface :as disk]
    [ai.miniforge.ledger-store.interface :as ledger]
    [ai.miniforge.ledger-store.interface.protocol :as store]
    [ai.miniforge.runtime-signing.interface :as signing]
@@ -218,6 +219,14 @@
          (spit (.toFile file) content))
        (with-redefs [socket/exchange! (fn [_ _ _ req] (send! req))]
          (is (not= "verified" (status!)))
+         (let [file (.resolve dir (str "create-" id ".receipt"))
+               partial! (fn [tmp _] (spit tmp "incomplete") (throw (java.io.IOException. "lost write")))]
+           (with-redefs [disk/write-temporary-bytes! partial!]
+             (is (not= "accepted" (submit!)))
+             (is (not (.exists (.toFile file)))))
+           (with-redefs [disk/confirm! (constantly nil)]
+             (is (not= "accepted" (submit!))))
+           (is (.exists (.toFile file))))
          (is (= "accepted" (submit!)))
          (is (= "verified" (status!)))
          (is (= "accepted" (submit!)))
@@ -230,7 +239,14 @@
            (private! "rw-------")
            (Files/createLink copy receipt)
            (is (not= "verified" (status!)))
+           (is (not= "accepted" (submit!)))
+           (is (.exists (.toFile copy)))
            (Files/delete copy)
+           (is (= "verified" (status!)))
+           (let [orphan (.resolveSibling receipt (str (.getFileName receipt) "." (random-uuid) ".tmp"))]
+             (Files/createLink orphan receipt)
+             (is (= "accepted" (submit!)))
+             (is (not (.exists (.toFile orphan)))))
            (is (= "verified" (status!)))
            (spit (.toFile receipt) "foreign")
            (is (not= "verified" (status!)))

@@ -19,14 +19,13 @@
   "Remember the action of an authenticated create acceptance across local commands.
    A receipt selects a verifier. It cannot establish successful completion."
   (:require
+   [ai.miniforge.file-durability.interface :as disk]
    [ai.miniforge.runtime-signing.interface :as signing]
    [ai.miniforge.sandbox-client.local-path :as local-path]
    [clojure.string :as str])
   (:import
    (java.io IOException)
-   (java.nio ByteBuffer)
-   (java.nio.channels FileChannel)
-   (java.nio.file FileAlreadyExistsException Files LinkOption OpenOption Path StandardOpenOption)
+   (java.nio.file FileAlreadyExistsException Files LinkOption OpenOption Path)
    (java.nio.file.attribute FileAttribute PosixFilePermissions)
    (java.util Arrays)))
 
@@ -44,29 +43,41 @@
         {:file (.resolve dir (str "create-" id ".receipt")) :owner owner
          :bytes (.getBytes (str/join "\n" data) "UTF-8")}))))
 
-(defn- ^{:stratum 0} original? [{:keys [file owner ^bytes bytes]}]
+(defn- ^{:stratum 0} matches? [{:keys [file owner ^bytes bytes]} count-links]
   (let [links (into-array LinkOption [LinkOption/NOFOLLOW_LINKS])]
     (and file (Files/isRegularFile file links) (= owner (Files/getOwner file links))
-         (= 1 (Files/getAttribute file "unix:nlink" links))
+         (= count-links (Files/getAttribute file "unix:nlink" links))
          (= "rw-------" (PosixFilePermissions/toString (Files/getPosixFilePermissions file links)))
          (with-open [in (Files/newInputStream file (into-array OpenOption [LinkOption/NOFOLLOW_LINKS]))]
            (Arrays/equals bytes (.readNBytes in (inc (alength bytes))))))))
 
-(defn- ^{:stratum 0} publish! [{:keys [^Path file ^bytes bytes]}]
-  (let [options #{StandardOpenOption/CREATE_NEW StandardOpenOption/WRITE LinkOption/NOFOLLOW_LINKS}
-        mode (PosixFilePermissions/asFileAttribute (PosixFilePermissions/fromString "rw-------"))]
+(defn- ^{:stratum 0} publish! [{:keys [^Path file bytes]}]
+  (let [mode (PosixFilePermissions/asFileAttribute (PosixFilePermissions/fromString "rw-------"))
+        tmp (.resolveSibling file (str (.getFileName file) "." (random-uuid) ".tmp"))]
+    (Files/createFile tmp (into-array FileAttribute [mode]))
     (try
-      (with-open [out (FileChannel/open file options (into-array FileAttribute [mode]))]
-        (let [data (ByteBuffer/wrap bytes)]
-          (while (.hasRemaining data)
-            (when (zero? (.write out data)) (throw (IOException.))))
-          (.force out true)))
-      (catch FileAlreadyExistsException _ nil))))
+      (when (= (.toFile tmp) (disk/write-temporary-bytes! (.toFile tmp) bytes))
+        (Files/createLink file tmp))
+      (catch FileAlreadyExistsException _ nil)
+      (finally (Files/deleteIfExists tmp)))))
+
+(defn- ^{:stratum 0} finish-link! [^Path file]
+  ;; A process can die between linking the completed file and unlinking
+  ;; its staging name. Only that exact private sibling may be removed.
+  (let [prefix (str (.getFileName file) ".")
+        links (into-array LinkOption [LinkOption/NOFOLLOW_LINKS])]
+    (with-open [entries (Files/newDirectoryStream (.getParent file) (str prefix "*.tmp"))]
+      (doseq [^Path other entries
+              :let [name (str (.getFileName other))
+                    token (subs name (count prefix) (- (count name) 4))]
+              :when (and (= 36 (count token)) (= token (str (parse-uuid token)))
+                         (Files/isRegularFile other links) (Files/isSameFile file other))]
+        (Files/deleteIfExists other)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} lookup! [settings pins id]
-  (when (and (= pins (:pins settings)) (original? (binding-for settings id)))
+  (when (and (= pins (:pins settings)) (matches? (binding-for settings id) 1))
     {:pins pins :operation id :action :sandbox/create}))
 
 (defn- ^{:stratum 1} remember! [settings result]
@@ -74,8 +85,13 @@
         pending {:outcome :uncertain :operation-id id}]
     (try
       (let [record (binding-for settings id)]
-        (when record (publish! record))
-        (if (original? record) result pending))
+        (when (and record (Files/notExists (:file record) (into-array LinkOption [LinkOption/NOFOLLOW_LINKS])))
+          (publish! record))
+        (when (matches? record 2) (finish-link! (:file record)))
+        (if (and (matches? record 1)
+                 (let [file (.toFile ^Path (:file record))]
+                   (= file (disk/confirm! file))))
+          result pending))
       (catch IOException _ pending))))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -86,4 +102,4 @@
       (remember! settings result)
       result)))
 
-(comment (original? nil))
+(comment (matches? nil 1))
