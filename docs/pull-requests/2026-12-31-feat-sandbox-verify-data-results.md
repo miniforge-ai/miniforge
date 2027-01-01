@@ -55,8 +55,10 @@ Keep that root private and stable for the whole command. Reopening
 the receipt selects the create verifier. A complete seven-event
 history is still required. A missing, altered or unreadable receipt
 keeps the operation uncertain. Before submitting a create, require
-a writable installation directory and a successful sync through
-its ancestors. Force the complete temporary file before creating
+a writable installation directory, a successful sync through its
+ancestors and a hard link between two disposable names inside it.
+A failed probe prevents submission. A later filesystem failure still
+requires recovery of the accepted operation with the original key. Force the complete temporary file before creating
 the final link. Preserve the original failure if cleanup also fails.
 Confirm the published file and directory entries before acknowledgment
 and again when reading the receipt for verification.

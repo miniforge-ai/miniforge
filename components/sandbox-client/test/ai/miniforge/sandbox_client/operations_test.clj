@@ -17,9 +17,11 @@
 ;; limitations under the License.
 (ns ai.miniforge.sandbox-client.operations-test
   (:require
+   [ai.miniforge.sandbox-client.accepted :as accepted]
    [ai.miniforge.sandbox-client.enrollment-test :refer [enrollment]]
    [ai.miniforge.sandbox-client.interface :as client]
    [ai.miniforge.sandbox-client.interface.operations :as ops]
+   [ai.miniforge.sandbox-client.local-path :as local-path]
    [cheshire.core :as json]
    [clojure.test :refer [deftest is]])
   (:import
@@ -60,6 +62,16 @@
       (finally (Files/deleteIfExists path) (Files/deleteIfExists dir)))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} refuse-create-without-link-support
+  (exercise!
+   (fn [settings]
+     (let [called (atom false)
+           client! (fn [_ _] (reset! called true) {:outcome :refused})
+           unavailable! (fn [_ _] (throw (UnsupportedOperationException. "no hard links")))]
+       (with-redefs [local-path/link! unavailable!]
+         (is (= {:outcome :unavailable} (accepted/invoke! client! settings create))))
+       (is (false? @called))))))
 
 (deftest ^{:stratum 2} refuse-before-transmission
   (exercise!
