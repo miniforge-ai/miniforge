@@ -544,7 +544,7 @@
                   evidence-findings (evidence-gate/findings input artifact nil (:decision gate-decision) nil)
                   {:keys [decision blocking-issues warnings]} (cond-> gate-decision evidence-findings (assoc :decision :changes-requested :blocking-issues (into (:blocking-issues gate-decision) evidence-findings)))
                   counts (gates/calculate-gate-counts gate-feedbacks)
-                  review (artifact/build-review-artifact gate-feedbacks decision blocking-issues warnings artifact-id counts)
+                  review (artifact/build-review-artifact gate-feedbacks decision blocking-issues warnings artifact-id counts :issues (evidence-gate/blocking-issues evidence-findings))
                   duration (- (System/currentTimeMillis) start-time)]
 
               (log/info logger :reviewer :reviewer/review-complete

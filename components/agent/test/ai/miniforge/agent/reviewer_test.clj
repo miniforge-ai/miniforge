@@ -1344,10 +1344,10 @@
           "each finding once, in the review's issues: the implementer's repair feedback"))))
 
 (deftest ^{:stratum 2} test-spec-review-with-no-backend-is-approved-only-without-evidence-asked-for
-  (testing "given no LLM backend → changes requested with one blocker when evidence is asked for, else the gates' approval"
-    (doseq [[input decision blocker-count] [[spec-review-input :changes-requested 1] [(dissoc spec-review-input :task/criteria-evidence?) :approved 0]]]
+  (testing "given no LLM backend → changes requested with one blocker and repair issue when evidence is asked for, else the gates' approval"
+    (doseq [[input decision finding-count] [[spec-review-input :changes-requested 1] [(dissoc spec-review-input :task/criteria-evidence?) :approved 0]]]
       (let [review (:artifact (core/invoke (reviewer/create-reviewer {:llm-backend nil}) {} input))]
-        (is (= [decision blocker-count] [(:review/decision review) (count (:review/blocking-issues review))]))))))
+        (is (= [decision finding-count finding-count] [(:review/decision review) (count (:review/blocking-issues review)) (count (:review/issues review))]))))))
 
 (deftest ^{:stratum 2} test-spec-review-reads-a-file-the-change-left-alone-from-its-worktree
   (let [repo     (fs/create-temp-dir {:prefix "reviewer-evidence-"})
