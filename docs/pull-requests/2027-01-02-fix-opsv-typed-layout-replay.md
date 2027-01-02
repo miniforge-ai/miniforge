@@ -7,6 +7,10 @@
 
 ## Overview
 
+API surface class 1: internal Clojure callers in the TUI. Replay
+reads the file sink's Transit JSON and returns EDN event maps.
+No external API or wire format changes.
+
 Let readers replay one workflow using the same types and order as
 the live file subscription. This is the event-stream part of N7
 evidence navigation.

@@ -16,7 +16,9 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.event-stream.interface
-  "Canonical public boundary for the event-stream component.
+  "API surface class 1: internal Clojure boundary for the event-stream component.
+   TUI replay reads the file sink's Transit JSON as EDN event maps. Canonical
+   workflow and evidence bundle IDs are UUIDs. No external wire format changes.
    Public API groups live under ai.miniforge.event-stream.interface.* namespaces,
    while this namespace remains the Polylith entrypoint."
   (:require
