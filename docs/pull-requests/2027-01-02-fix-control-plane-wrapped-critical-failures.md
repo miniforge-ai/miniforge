@@ -24,6 +24,11 @@ the existing interrupt outcomes. Capsule dispatch defers the flag
 until it submits the remaining controls. Ordinary failures retain
 their prior outcomes. Migrate every caller of the shared predicate.
 
+During workflow start, finish journal cleanup before propagating
+failure. A fatal close outranks an interrupted append. Return a refusal
+to the coordinator and rethrow the original critical cause on the
+waiting thread after the callback leaves the protected section.
+
 ## Testing Plan
 
 Exercise the public capsule controller at the local fence, audit

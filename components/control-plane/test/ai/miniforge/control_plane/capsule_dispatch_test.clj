@@ -12,6 +12,10 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(def ^{:stratum 0 :private true} scheduling-allowance-ms
+  "Five seconds for worker scheduling and local fixture setup. All dispatch ports are in memory."
+  5000)
+
 (def ^{:stratum 0 :private true} control-outcomes
   [[:local :fence/interrupted :fence/unconfirmed]
    [:audit :audit/interrupted :audit/unavailable]
@@ -195,7 +199,8 @@
     (let [fatal (Error.)
           calls (atom [])
           caught (try+ (dispatch-through! stage (wrap fatal) calls)
-                       (catch Error e e))]
+                       (catch Error e e)
+                       (finally (Thread/interrupted)))]
       (is (identical? fatal caught))
       (is (= stage (last @calls))))))
 
@@ -261,7 +266,7 @@
                             [(InterruptedException.) [cancelled true :terminate]]
                             [(java.io.IOException.) [ordinary false :terminate]]]]
     (let [worker (future (observe-cycle (partial dispatch-through! stage) cause))]
-      (try+ (is (= expected (deref worker 5000 ::timeout)))
+      (try+ (is (= expected (deref worker scheduling-allowance-ms ::timeout)))
             (finally (future-cancel worker))))))
 
 (comment (clojure.test/run-tests 'ai.miniforge.control-plane.capsule-dispatch-test))

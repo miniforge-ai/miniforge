@@ -46,6 +46,20 @@
       (is (identical? expected (run-pair calls primary secondary)))
       (is (= [:primary :cleanup] @calls)))))
 
+(deftest ^{:stratum 2} errors-win-across-both-failure-chains
+  (doseq [primary? [true false]]
+    (let [fatal (Error.)
+          nested (java.io.IOException. (.initCause (InterruptedException.) fatal))
+          interrupted (InterruptedException.)
+          calls (atom [])
+          result (try (if primary?
+                        (run-pair calls nested interrupted)
+                        (run-pair calls interrupted nested))
+                      (finally (Thread/interrupted)))]
+      (is (identical? fatal result))
+      (is (= [interrupted] (vec (.getSuppressed fatal))))
+      (is (= [:primary :cleanup] @calls)))))
+
 (deftest ^{:stratum 2} success-and-cleanup-only-failure
   (let [calls (atom [])
         secondary (failure)]

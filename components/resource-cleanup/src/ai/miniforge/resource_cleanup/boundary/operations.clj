@@ -10,7 +10,12 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} preferred [primary cleanup]
-  (or (critical/cause primary) (critical/cause cleanup) primary cleanup))
+  ;; A fatal close must not be suppressed underneath an interrupted operation.
+  (let [fatal? #(instance? Error %)]
+    (or (critical/find-cause fatal? primary)
+        (critical/find-cause fatal? cleanup)
+        (critical/cause primary) (critical/cause cleanup)
+        primary cleanup)))
 
 (defn- ^{:stratum 0} suppress! [failure other]
   (when (and other (not (graph/reaches? other failure)))

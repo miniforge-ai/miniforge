@@ -64,6 +64,21 @@
   (deliver finished :finished)
   (constantly :sent))
 
+(deftest ^{:stratum 1 :integration true} critical-callback-failures-reach-the-waiting-caller
+  (doseq [stage [:prepare :handoff] cause [(Error.) (InterruptedException.)]]
+    (let [fail! #(throw (java.io.IOException. ^Throwable cause))
+          prepare (if (= stage :prepare) fail! (constantly fail!))
+          submit! (fn [_ _ _ check!]
+                    (let [worker (future (let [start! (check!)] (if (fn? start!) (start!) start!)))]
+                      (try+ (until worker timeout-ms) (finally (future-cancel worker)))))
+          result (try+
+                   (with-redefs [grant/with-run-attempt! submit!]
+                     (exclusion/invoke! nil nil nil prepare))
+                   (catch Throwable thrown thrown))
+          interrupted? (Thread/interrupted)]
+      (is (identical? cause result))
+      (is (= (instance? InterruptedException cause) interrupted?)))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2 :integration true} early-return-keeps-the-writer-out-until-the-worker-leaves

@@ -34,6 +34,23 @@
       (is (= [receipt] (:attested/history reopened)))
       (when (:journal reopened) (journal/close! reopened)))))
 
+(defn- ^{:stratum 0} check-close-error! [{:keys [host request actor submitted recorded]}]
+  (let [fatal (Error.)
+        interrupted (InterruptedException.)
+        close! journal/close!
+        fail-close! (fn [store] (close! store) (throw fatal))
+        launch! (start/launcher host)
+        caught (try
+                 (with-redefs [journal/append! (fn [& _] (throw interrupted))
+                               journal/close! fail-close!]
+                   (launch! request actor))
+                 (catch Error error error)
+                 (finally (Thread/interrupted)))]
+    (is (identical? fatal caught))
+    (is (= [interrupted] (vec (.getSuppressed fatal))))
+    (is (nil? @recorded))
+    (is (empty? @submitted))))
+
 (defn- ^{:stratum 0} check-receipt-budget! [{:keys [host actor request consumed copies recorded submitted]}]
   ;; Scale the real encoder ceiling to a few bytes above the unbound artifact.
   ;; Neither a signature nor an attempt may be requested to discover its final size.
@@ -107,6 +124,7 @@
   (native/call-with-root
    (fn [root]
      (support/with-directory (fn [dir] (check-start! (fixture/scenario root dir) dir)))
+     (support/with-directory (fn [dir] (check-close-error! (fixture/scenario root dir))))
      (support/with-directory (fn [dir] (check-receipt-budget! (fixture/scenario root dir))))
      (doseq [field [:workflow/spec :workflow/intent]
              fault [:sensitive :depth :artifact-depth]]

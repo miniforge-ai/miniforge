@@ -6,19 +6,16 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn ^{:stratum 0} interrupted-or-throw! [throwable]
-  ;; An interrupt must not hide a deeper Error. The dispatcher defers the flag
-  ;; until it has submitted every remaining containment action.
-  (when-let [fatal (cleanup/find-cause #(instance? Error %) throwable)]
-    (cleanup/propagate! fatal))
-  (instance? InterruptedException (cleanup/fatal-cause throwable)))
+(defn ^{:stratum 0} critical-cause [throwable]
+  (or (cleanup/find-cause #(instance? Error %) throwable)
+      (cleanup/fatal-cause throwable)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} restore-interrupt! [throwable]
-  (when (interrupted-or-throw! throwable)
-    (.interrupt (Thread/currentThread))
-    true))
+(defn ^{:stratum 1} interrupted-or-throw! [throwable]
+  ;; Defer the flag until all remaining containment actions are submitted.
+  (when-let [cause (critical-cause throwable)]
+    (if (instance? Error cause) (cleanup/propagate! cause) true)))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -28,6 +25,8 @@
   ([operation fallback interrupted]
    (cleanup/on-failure! operation
                         (fn [cause]
-                          (if (restore-interrupt! cause) (interrupted) (fallback))))))
+                          (if (interrupted-or-throw! cause)
+                            (do (.interrupt (Thread/currentThread)) (interrupted))
+                            (fallback))))))
 
-(comment (restore-interrupt! nil))
+(comment (critical-cause nil))
