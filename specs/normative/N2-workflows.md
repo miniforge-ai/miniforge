@@ -6,8 +6,8 @@
 
 # N2 — Workflow Execution Model
 
-**Version:** 0.8.0-draft
-**Date:** 2026-12-12
+**Version:** 0.9.0-draft
+**Date:** 2027-01-02
 **Status:** Draft
 **Conformance:** MUST
 
@@ -521,14 +521,18 @@ Deployment validation (REQUIRED if deploying to production).
 
 Implementations MUST:
 
-1. Create PR with complete evidence bundle
+1. When requested and authorized, create the PR with a reference to the complete sealed pre-publication evidence
 2. Link PR to workflow for traceability
 3. Include semantic validation results in PR description
 
+Every SDLC push and PR creation MUST satisfy N10 §1.7, including fix loops and retries. A local
+iteration MUST stop before those effects. Record final publication outcomes in subsequent linked
+evidence without editing the evidence referenced by the PR.
+
 Implementations MAY:
 
-- Automatically merge PR if all gates passed and policy allows
-- Deploy to production if configured
+- Automatically merge a PR after all gates pass with separate current merge authority
+- Deploy to production with a current N4 §5.7 assessment and separate deployment authority
 
 ```clojure
 ;; Release output schema
@@ -643,7 +647,13 @@ If a phase fails, implementations MUST:
 4. **Notify the supervisory machine** so live governance state reflects the failure
 5. **Escalate to human** with failure details and remediation options when machine policy requires it
 
-Options for user:
+An N1 §6.1 provider policy stop MUST fail the affected workflow through the execution machine.
+Propagate it from children. Record the N3 failure class and N6 §2.16 evidence, notify supervision
+and block use of affected results by downstream phases. Retry, repair, skip, override, fallback,
+resume and rewind MUST NOT continue the refused request. Reconcile already dispatched effects
+without replaying them. Changed work requires fresh admission and independent policy review.
+
+Options for other failures:
 
 - Retry phase (with modified context)
 - Skip phase (if safe)
@@ -1835,6 +1845,7 @@ terminal run (N2.LC.6, N2.RS.2).
 
 **Version History:**
 
+- 0.9.0-draft (2027-01-02): Make provider policy stops terminal and require authorization before SDLC publication.
 - 0.8.0-draft (2026-12-12): Require identity continuity and current authorization across resume, rewind, retry and
   nested workflows (§8).
 

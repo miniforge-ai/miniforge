@@ -6,8 +6,8 @@
 
 # N3 — Event Stream & Observability Contract
 
-**Version:** 0.15.0-draft
-**Date:** 2026-12-12
+**Version:** 0.16.0-draft
+**Date:** 2027-01-02
 **Status:** Draft
 **Conformance:** MUST
 
@@ -192,7 +192,7 @@ several families originate outside any workflow.
 | Pack | `:pack/id` | Pack install/update/remove (§3.12) |
 | Repository | `:repo/id` | Repository intelligence (§3.18) |
 | Supervisory entity | `:supervisory/entity-key` | Supervisory snapshots (§3.19) and intervention facts (§3.22) |
-| Deployment | `:deployment/id` | Reliability metrics (§3.17) |
+| Deployment | `:deployment/id` | Reliability metrics and safe-mode audits (§3.17) |
 | Chain run | `:chain/run-id` | Chain, step, and binding-edge lifecycle (§3.12.1) |
 
 The chain scope type is `:chain`. Its key identifies one invocation, never a
@@ -469,15 +469,27 @@ This contract does not require any particular stall threshold or remediation.
 
 #### agent/failed
 
+New writers MUST emit payload version `2.0.0` for all failures. Set `:agent/provider-stop?` from
+the trusted N1 §6.1 disposition. When true, require `:failure.class/policy` and include the §3.6
+request UUID and sanitized provider code in `:agent/error-details`. The code MUST match N6 §2.16.
+
+Upgrade replay and supervision readers before enabling v2 writers. Readers MUST select the profile
+by recorded type and version. Read retained v1 failures under their original schema without the
+new flag or required stop details. Preserve the original event and treat missing stop evidence as
+unknown. Do not infer a retry permission. Validate v2 using the following schema and handle other
+majors per §7.3. Preserve Workflow scope and durable retention. Advance sequence even on a recorded skip.
+
 ```clojure
 {:event/type :agent/failed
+ :event/version "2.0.0"
+ :agent/provider-stop? boolean        ; REQUIRED
  :agent/id :implementer
  :agent/instance-id uuid
  :workflow/id uuid
 
  :agent/failure-reason string         ; REQUIRED: human-readable description
  :failure/class keyword               ; REQUIRED: canonical class (see N1 §5.3.3)
- :agent/error-details {...}
+ :agent/error-details {...}           ; For provider stops include :llm/request-id and sanitized :stop/reason
  :agent/retry-count long
 
  :message "Implementer agent failed: {reason}"}
@@ -582,6 +594,9 @@ All subagent events MUST include `parent-agent/id` and `parent-agent/instance-id
 ```
 
 #### llm/response
+
+A provider policy stop MUST retain the request link and available usage. Apply N1 §6.1 and emit
+`:agent/failed` with `:failure.class/policy`. Do not record rejected output in the failure message.
 
 ```clojure
 {:event/type :llm/response
@@ -1950,6 +1965,16 @@ Emitted when the system transitions between degradation modes (see N1 §5.5.5).
  :message "Degradation mode: {from} → {to} ({trigger})"}
 ```
 
+#### Safe-mode audit events
+
+In addition to the mode change, emit the following deployment-scoped audit records for N8 §3.4.
+Both require the §2 envelope, `:deployment/id`, version `"1.0.0"` and the following payloads.
+
+| Event | Required fields |
+|-------|-----------------|
+| `:safe-mode/entered` | `:safe-mode/trigger` (N8 §3.4.4 keyword), `:safe-mode/trigger-details` (sanitized string) |
+| `:safe-mode/exited` | `:safe-mode/exited-by` (authenticated principal string), `:safe-mode/justification` (nonblank string), `:safe-mode/duration-ms` and `:safe-mode/workflows-queued` (nonnegative longs) |
+
 ### 3.18 Repository Intelligence Events
 
 Implementations MUST emit events for index quality tracking and canary validation
@@ -2570,6 +2595,7 @@ Implementations MUST emit events at these points:
 19. **Data Foundry pipelines** - pipeline and stage boundaries, quality, lineage, freshness, schema drift (§3.20)
 20. **Workflow control** - cancellation, checkpoint writes, resume (§3.21)
 21. **Intervention lifecycle** - request admission and each acknowledged state transition (§3.22)
+22. **Safe mode** - each committed entry and authorized exit (§3.17)
 
 Every event type defined in §3 has an emission point in this list. A family added
 to §3 without a corresponding entry here is an incomplete amendment.
@@ -2948,7 +2974,8 @@ exactly one scope, named by its `:scope/type` field.
 |---|--------|-------|-----------|-------------|
 | 3.1 | Workflow lifecycle | Workflow | durable | `workflow/started`, `workflow/phase-started`, `workflow/phase-completed`, `workflow/completed`, `workflow/failed` |
 | 3.1.1 | Phase heartbeat (payload 2.x) | Workflow | ephemeral | `workflow/phase-heartbeat` |
-| 3.2 | Agent lifecycle | Workflow | durable | `agent/started`, `agent/completed`, `agent/failed` |
+| 3.2 | Agent lifecycle | Workflow | durable | `agent/started`, `agent/completed` |
+| 3.2 | Agent failure (v2 writes, v1 retained) | Workflow | durable | `agent/failed` |
 | 3.3 | Agent status | Workflow | ephemeral | `agent/status` |
 | 3.4 | Subagent | Workflow | operational | `subagent/spawned` |
 | 3.5 | Tool use | Workflow | operational | `tool/invoked`, `tool/completed` |
@@ -2973,6 +3000,7 @@ exactly one scope, named by its `:scope/type` field.
 | 3.15 | Control actions (N8) | target's scope | audit | `control-action/requested`, `control-action/executed`, `control-action/approval-required` |
 | 3.16 | External PR (N9) | PR Work Item | durable | `provider/event-received`, `pr.readiness/changed`, `pr.risk/changed`, `pr.policy/changed`, `pr.state/changed`, `train/changed` |
 | 3.17 | Reliability metrics | Deployment | operational | `reliability/sli-computed`, `reliability/slo-breach`, `reliability/error-budget-update`, `reliability/degradation-mode-changed` |
+| 3.17 | Safe-mode audit | Deployment | audit | `safe-mode/entered`, `safe-mode/exited` |
 | 3.18 | Repository intelligence | Repository | operational | `repo-index/quality-computed`, `repo-index/canary-failed` |
 | 3.19 | Supervisory snapshots | Supervisory entity | durable | `supervisory/workflow-upserted`, `supervisory/agent-upserted`, `supervisory/pr-upserted`, `supervisory/policy-evaluated`, `supervisory/attention-derived`, `supervisory/intervention-upserted`, `supervisory/spec-upserted`, `supervisory/evidence-upserted`, `supervisory/artifact-upserted`, `supervisory/task-node-upserted`, `supervisory/decision-upserted`, `supervisory/pack-manifest-upserted`, `supervisory/automation-edge-upserted` |
 | 3.20 | Data Foundry | Workflow | durable | `data-foundry/pipeline-started`, `data-foundry/stage-completed`, `data-foundry/pipeline-completed`, `data-foundry/pipeline-failed`, `data-foundry/quality-evaluated`, `data-foundry/lineage-edge-created`, `data-foundry/freshness-sla-breach`, `data-foundry/schema-drift-detected` |
@@ -3275,9 +3303,18 @@ proving it. The specific hazard is `capability/denied` and
 operation but drops the event has enforced the policy and lost the evidence.
 This is indistinguishable from never having been asked.
 
-#### 9.1.1 Authorized Full-Stop Containment During Audit Outage
+#### 9.1.1 Protective Actions During Audit Outage
 
-Only N8 §3.5 full-stop containment MAY proceed without durable audit acknowledgment.
+Only the following protective actions MAY proceed without durable audit acknowledgment.
+Section 9.1 still requires reporting failure. Neither exception permits workload effects.
+
+**Safe mode (N8 §3.4).** On a verified automatic trigger or authorized manual request, the host MUST
+fence forward effects and demote to A0 even if the entry audit fails. Retain the trigger, authorization
+where applicable, pending audit records and observed outcomes for identity-preserving retry. Report the
+audit failure. Do not claim durable entry without persistence. This exception MUST NOT permit exit,
+queue release, compensation or workload dispatch. Reconcile entry evidence before authorizing exit.
+
+**Full stop (N8 §3.5).** Only proven run-owned isolation is in scope for termination.
 The host MUST first verify N4 run-scoped authorization and required Critical-risk/human approval.
 Unavailable or rejected authorization MUST NOT become permission through this exception.
 The exception permits only local fencing, authority quarantine, and containment/termination of proven run-owned
@@ -3457,7 +3494,7 @@ withdrawn, not deleted.
 | N3.EF.3 | MUST | Count dropped `:ephemeral` / `:operational` events and reflect them in SLIs (§9.2). |
 | N3.EF.4 | MUST NOT | Consume a sequence number for a failed emission (§9.3). |
 | N3.EF.5 | MUST NOT | Let listener backpressure drop an event from storage or fail the triggering operation (§9.4). |
-| N3.EF.6 | MUST | Restrict audit-outage execution to authorized full-stop containment, retaining failure and audit obligations (§9.1.1). |
+| N3.EF.6 | MUST | Limit outage exceptions to safe-mode fencing and demotion or authorized full-stop containment. Preserve failure and retry obligations (§9.1.1). |
 | N3.EF.7 | MUST | Verify attested workflow event bindings and durably admit start/resume before execution (§2.1.2). |
 
 ### 10.5 Test Obligations
@@ -3503,6 +3540,8 @@ A conformance suite MUST cover, at minimum:
 14. **Containment outage** — authorized containment proceeds during audit failure; unauthorized containment and all
   workload effects remain denied (N3.EF.6).
     The intervention reports failure, retains actual outcomes, and cannot authorize restart without N8 §3.5 prerequisites.
+15. **Safe-mode outage** — a verified trigger fences writes and demotes despite audit failure. Retry preserves
+    the entry identity. No unacknowledged exit releases work (N3.EF.6).
 
 ---
 
@@ -3749,6 +3788,8 @@ N3 amendment per §6.1, not silent acceptance.
 
 **Version History:**
 
+- 0.16.0-draft (2027-01-02): Register deployment safe-mode audits. Bump `:agent/failed` to `2.0.0`
+  for the required provider-stop flag and conditional request and reason fields. Retain v1 reads (§3.2).
 - 0.15.0-draft (2026-12-12): Add attested run/attempt binding to the event envelope (§2.1.2).
   Reserve `:workflow/no-phase` in `workflow/resumed` payload 1.1.0 (§3.21). Scopes remain unchanged.
 

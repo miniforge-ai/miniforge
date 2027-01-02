@@ -6,8 +6,8 @@
 
 # N11 — Task Capsule Isolation
 
-**Version:** 0.5.0-draft
-**Date:** 2026-12-13
+**Version:** 0.6.0-draft
+**Date:** 2027-01-02
 **Status:** Draft
 **Conformance:** MUST
 **Amends:** N2-workflows §13.4, N10-governed-tool-execution §7
@@ -276,7 +276,7 @@ Each task capsule is created from a **runtime specification**:
 ```clojure
 {:task/id                uuid?
  :task/name              keyword?
- :task/class             #{:A :B :B+ :C}        ; action class — see N10 §3
+ :task/class             #{:A :B :C :D :E}     ; highest action class under N10 §3
  :task/repo-snapshot     {:repo/url  string?
                           :commit    string?      ; full SHA
                           :ref       string?}     ; branch or tag (informative)
@@ -412,7 +412,8 @@ Local mode is for developer iteration. It is explicitly non-governed.
 
 - Worktree-only execution is allowed.
 - Agent runs on host.
-- Class A and B actions tolerated without capsule.
+- Only Class A external operations are permitted. Local scratch edits stay within the worktree.
+- The issuer MUST reject tasks requiring any Class B or higher operation, including publication.
 - Recorded as `:evidence/execution-mode :local` in evidence.
 
 Fresh admission defaults to governed mode. The issuer MAY select local mode only on an explicit request
@@ -432,7 +433,8 @@ Governed mode is required for Class B+ actions and all production runs.
 The following conditions require governed mode even if the caller requests local execution.
 
 - `:execution/mode :governed` in the workflow spec.
-- Any task declaring `:task/class :B+` or `:C`.
+- Any task with a declared or resolved class of B or higher. A legacy literal `:B+` is ambiguous.
+  Reject it at admission until reclassified. Historical records remain readable.
 - Presence of secret-bearing tasks.
 - Tasks that modify protected branches or deployment state.
 
@@ -943,7 +945,7 @@ protocol and three implementations: `worktree.clj`, `host_guarded.clj`, and
 - **N2 §13.4** — Task execution isolation (amended by this spec)
 - **N10 §7** — Capsule isolation (scope extended by this spec to full task runtime)
 - **N6** — Evidence provenance (evidence record structure)
-- **N4** — Policy packs (action classification: Class A / B / B+ / C)
+- **N4** — Policy packs (action classification under N10 §3)
 - `components/dag-executor/src/ai/miniforge/dag_executor/protocols/impl/docker.clj` — Docker executor
   (`acquire-environment!` extension point)
 - `components/dag-executor/src/ai/miniforge/dag_executor/protocols/impl/kubernetes.clj` — K8s executor (same)
@@ -960,6 +962,7 @@ protocol and three implementations: `worktree.clj`, `host_guarded.clj`, and
 
 **Version History:**
 
+- 0.6.0-draft (2027-01-02): Limit local external operations to Class A and align runtime classes with N10.
 - 0.5.0-draft (2026-12-13): Bind execution mode and minimum isolation to the signed workflow identity; prohibit
   restart downgrade (§7).
 

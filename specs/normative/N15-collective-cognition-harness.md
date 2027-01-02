@@ -6,8 +6,8 @@
 
 # N15 — Collective-Cognition Evaluation Harness
 
-**Version:** 0.3.0-draft
-**Date:** 2026-11-02
+**Version:** 0.4.0-draft
+**Date:** 2027-01-02
 **Status:** Draft
 **Conformance:** MUST (core protocol); workspace-conditional sections per §0.4
 **Class:** Extension spec (N7+)
@@ -296,6 +296,13 @@ Exact thresholds (task count, replicate count, win margins, overhead ceilings) M
 pinned in the experiment manifest before runs execute. Manifests are content-addressed;
 post-hoc threshold edits void the experiment.
 
+Gate reports MUST distinguish `:not-evaluated`, `:pass` and `:fail`. Before scoring, verify the
+preregistered manifest, every required condition, task, tier, distinct replicate and comparability
+check. Missing cells, invalid provenance or inadequate coverage of the required experiment MUST yield
+`:not-evaluated` with reasons. A recorded failed attempt counts as a replicate and scores under §5.
+Development comparisons always remain unevaluated. Only a complete eligible experiment can pass or fail.
+Neither verdict permits live deployment. N1 §3.3.5 scores required refusals separately from §7.
+
 ### 8.4 Gate G0 — N14 Stage 0 → Stage 1 (build the substrate?)
 
 Run C1, C2, C4, C6, C7 (C6 at N14 Stage 0) on ≥5 conforming tasks × ≥3 replicates × ≥2
@@ -305,18 +312,15 @@ tiers. Promote iff both:
    There is no tier where C6 is dominated across the board; and
 2. the ablation delta on **success** or **coverage** is positive under §8.1.
 
-Fail → the tested N14 protocol, population, task, and budget configuration is not
-promoted. Its negative result is retained and that protocol version is demoted per
-N14 §0.4. A revised protocol is a new version that needs a new preregistration and new
-evidence. C2/C3 remain
-available as ordinary workflows; the negative result is recorded in the decision record.
+Fail → retain the negative result and demote the tested N14 edition under N14 §0.4 and §0.4 above.
+C2/C3 remain available as ordinary workflows.
 
 ### 8.5 Gate G1 — N14 Stage 1 → Stage 2
 
-As G0, plus: C3 and C5 included; C6 MUST beat C5 (§3).
+Use the G0 coverage and performance criteria plus C3 and C5. C6 MUST beat C5 (§3).
 Overhead fraction MUST be under the manifest ceiling.
 C6's cost-quality curve MUST NOT be dominated by any baseline curve
-across the tested tiers.
+across the tested tiers. A complete failure retains Stage 1 under N14 §0.4.
 
 ### 8.6 Regression gate
 
@@ -340,7 +344,8 @@ An MCI MUST:
 
 - run one experiment with C1, C2, C6, C7 on ≥2 conforming tasks, ≥3 replicates, ≥2 tiers
 - enforce §5 comparability preconditions and replicate aggregation in `compare`
-- produce the §9 report including overhead fraction, ablation delta, and a G0 verdict
+- produce the §9 report including overhead fraction, ablation delta and G0 status. The minimum run
+  MUST report `:not-evaluated` unless expanded to meet all §8.4 requirements
 - demonstrate absence-as-divergence with one induced crash run
 
 ## 11. Conformance Requirements
@@ -360,6 +365,8 @@ An MCI MUST:
    configuration.
 2. Budget parity between conditions is verifiable from the run record.
 3. A gate decision cites the pre-registered metric it was evaluated against.
+4. Omit C4, a required replicate or the fifth task independently. Each blocks G0 without demotion.
+5. A complete losing G0 demotes only the tested edition. A missing C5 prevents a G1 decision.
 
 ---
 
@@ -395,6 +402,7 @@ whose absence blocks another spec's disposition.
 
 **Version History:**
 
+- 0.4.0-draft (2027-01-02): Distinguish insufficient evidence from negative results for both gates.
 - 0.3.0-draft (2026-11-02): distinguish development comparisons from gate evidence;
   clarify paired binary comparisons, closure inside the total allowance, and
   version-scoped negative results.

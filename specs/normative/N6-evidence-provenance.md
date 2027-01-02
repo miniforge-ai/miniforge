@@ -6,8 +6,8 @@
 
 # N6 — Evidence & Provenance Standard
 
-**Version:** 0.10.0-draft
-**Date:** 2026-12-12
+**Version:** 0.11.0-draft
+**Date:** 2027-01-02
 **Status:** Draft
 **Conformance:** MUST
 
@@ -64,6 +64,7 @@ contracts that make autonomous workflows credible to platform and security teams
  ;; Validation Evidence
  :evidence/semantic-validation {...}
  :evidence/policy-checks [...]
+ :evidence/agent-safety {...}       ; Conditional, see §2.16
 
 
  ;; Knowledge Inputs and Trust
@@ -698,6 +699,31 @@ Validation MUST verify both the seal and attested joins against trusted identity
 historical unbound bundles as unverified, without promoting or resealing them. Identity and verification metadata
 MUST be retained for as long as any dependent evidence exists; missing verification is not a passing result.
 
+### 2.16 Agent deployment and invocation evidence
+
+Agent runs MUST include `:evidence/agent-safety` in the sealed bundle. The following keys are required
+unless marked conditional. Digests are SHA-256 over retained canonical content. The controller MUST
+verify each reference against protected records, including attempt binding under §2.15 for attested runs.
+
+| Key | Value |
+|-----|-------|
+| `:assessment/digest` | Required for N4 §5.7 work except pre-assessment qualification trials. Digest of the independently approved `:deployment-assessment` artifact |
+| `:assessment/trial-authorization-digest` | Required only for a pre-assessment qualification trial under N4 §5.7. Digest of its retained independent authorization |
+| `:assessment/routes` | Vector of maps with `:route/request-id` (UUID), `:route/binding-digest`, `:route/policy-digest`, `:route/decision` (`:allow` or `:deny`) and `:route/reason` (sanitized string) for every routing decision |
+| `:assessment/stops` | Vector of maps with `:stop/request-id` (N3 §3.6 request UUID) and `:stop/reason` (sanitized provider code string) for each provider policy stop |
+| `:assessment/publications` | Vector of N10 §1.1 effect, grant and envelope UUID triples for attempted SDLC publication under grant, linked to the durable proposal, outcome and independent provider observation |
+
+The controller MUST verify trial scope and authorization independently of the bundle. A trial MUST
+omit the assessment digest and satisfy every other evidence requirement. Trial authorization MUST
+NOT substitute for assessment in a live deployment.
+
+For allowed calls the request UUID MUST match N3 §3.6. Binding digests MUST resolve to the provider,
+destination and exact model revision. For unresolved denied routes use the digest of the retained
+requested selector instead. Each stop MUST reference an allowed request by UUID.
+Record denied publication and missing or uncertain observations explicitly in the policy checks and outcome.
+An empty vector MUST NOT stand in for lost evidence. No raw prompt, secret or rejected output belongs here.
+Historical bundles without this evidence MUST remain readable but unqualified for new risk decisions.
+
 ## 3. Artifact Provenance Schema
 
 ### 3.1 Artifact Structure
@@ -792,7 +818,24 @@ Implementations MUST support:
   content-addressable per §5.1; a significant update produces a new
   artifact with a new content-hash, not an in-place mutation.
 
-**Evaluation artifact types (N1 §3.3.3):**
+**Evaluation artifact types (N1 §§3.3.4–3.3.5):**
+
+- `:deployment-assessment` — versioned decision from an independent evaluation workflow. Its content
+  MUST include the following fields. Approval records MUST authenticate the decision and its complete
+  basis. Store approvals separately against the artifact digest to avoid a circular reference.
+
+| Field | Required content |
+|-------|------------------|
+| `:assessment/version` | `"1.0.0"` |
+| `:assessment/profile-digest` | Retained tenant, purpose, allowed model and fallback revisions, orchestration, tools, data, targets, isolation, monitoring, effects, autonomy, concurrency and time limits |
+| `:assessment/owner`, `:assessment/reviewer` | Distinct authenticated principal UUIDs |
+| `:assessment/issued-at`, `:assessment/expires-at` | Instants bounding validity, inclusive start and exclusive end, at most 90 days apart |
+| `:assessment/decision`, `:assessment/limits` | `:proceed`, `:restrict` or `:stop` and a map of enforceable limits, nonempty for `:restrict` |
+| `:assessment/evidence` | Vector of artifact digests covering evaluator, fixtures, `:eval-run-result`, observed effects, containment and monitoring coverage, misses, false blocks and response times |
+| `:assessment/rationale` | Text covering benefit, threats, controls, contrary evidence, uncertainty, residual risk, dissent, deviations since the prior decision and follow-up |
+
+A positive decision MUST have complete passing critical evidence for its permitted scope.
+Operator summaries MUST disclose untested cases and redactions without disclosing protected inputs.
 
 - `:golden-set` - Curated workflow inputs paired with known-good outcomes for regression testing
 - `:eval-run-result` - Results from golden set evaluation, replay, shadow, or canary execution
@@ -1484,6 +1527,7 @@ backing (N6.EB.5).
 
 **Version History:**
 
+- 0.11.0-draft (2027-01-02): Bind deployment assessments, provider stops, route selection and publication evidence.
 - 0.10.0-draft (2026-12-12): Bind evidence and artifact provenance to attested workflow identity and actual
   execution (§2.15).
 

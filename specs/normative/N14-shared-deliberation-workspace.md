@@ -6,8 +6,8 @@
 
 # N14 — Shared Deliberation Workspace
 
-**Version:** 0.3.0-draft
-**Date:** 2026-11-02
+**Version:** 0.4.0-draft
+**Date:** 2027-01-02
 **Status:** Draft (Speculative — see §0.4)
 **Conformance:** MUST, scoped per §0.4
 **Class:** Extension spec (N7+)
@@ -66,12 +66,16 @@ Its lifecycle is bound to the N15 gates:
   the Stage 0 pilot and anything else built to produce N15 evidence. This scoping is not a
   loophole: gate results are interpretable only if the pilot implements §4.1, §4.4, and
   §5.1 faithfully. An unfaithful pilot cannot falsify the design.
+- **Not evaluated.** Incomplete evidence MUST preserve the current stage and status.
 - **Gate G0 passes.** Status remains Draft but is no longer speculative; Stage 1 conformance
   applies as written.
-- **Gate G0 fails.** This specification MUST be re-statused **Informative** and annotated
+- **Gate G0 fails.** The tested edition of this specification MUST be re-statused **Informative** and annotated
   as a recorded negative result. It is retained to state what was tested and why it should not
   be built, with the deciding N15 experiment report (manifest hash) attached. It MUST NOT
-  be deleted; the record is the deliverable.
+  be deleted. A revised design requires a new indexed edition, preregistration and evidence.
+- **Gate G1 fails.** Stage 2 MUST remain closed. Retain Stage 1 and record the result.
+
+Neither gate grants operational authority under N4 or N10.
 
 ### 0.5 Ariadne alignment and experimental profile
 
@@ -484,7 +488,7 @@ are subject to N8 audit, not §5.3 role restrictions.
   meta-watchdog, OCI surfaces.
 
 Promotion between stages MUST be gated on N15 experiment outcomes (N15 §8).
-If Gate G0 fails, Stage 1 is not built and this specification demotes per §0.4.
+If Gate G0 fails, Stage 1 is not built and the tested edition demotes per §0.4.
 Baseline architectures (N15 §3, C1–C5) remain available as ordinary N2 workflows in that case.
 
 ## 12. Minimal compliant implementation (MCI)
@@ -529,7 +533,7 @@ to test their claims under matched budgets before adoption.
 ## 14. Conformance Requirements
 
 This spec is speculative (§0.4). These IDs bind an experimental implementation
-before the N15 gate; if that gate fails, the spec demotes to informative and
+before the N15 G0 decision. If G0 fails, the tested edition demotes to informative and
 these requirements withdraw with it.
 
 | ID | Level | Requirement |
@@ -584,6 +588,7 @@ boundary; §0.4 keeps this pre-gate.
 
 **Version History:**
 
+- 0.4.0-draft (2027-01-02): Preserve stage on incomplete evidence and scope demotion to a tested edition.
 - 0.3.0-draft (2026-11-02): Ariadne alignment; participant identity separate from responsibility.
   Changes include revisable decisions and actionable challenges; `supersede`; semantic
   admission; closure inside the total allowance; synthetic development profile status.

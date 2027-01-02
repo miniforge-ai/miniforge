@@ -6,8 +6,8 @@
 
 # N5 — Interface Standard: CLI/TUI/API
 
-**Version:** 0.6.0-draft
-**Date:** 2026-12-12
+**Version:** 0.7.0-draft
+**Date:** 2027-01-02
 **Status:** Draft
 **Conformance:** MUST
 
@@ -170,6 +170,12 @@ Flags:
 - MUST emit `workflow/started` event
 - MUST return workflow ID immediately (non-blocking) after durable identity admission
 - MUST support resuming interrupted non-terminal workflows; terminal retries use a new run
+
+On fresh submission CLI, TUI, API and automated adapters MUST pass an omitted mode through to the
+N1 §2.34 issuer. Configuration MAY require governed execution but MUST NOT synthesize a local request.
+Before any agent or workload launch show the resolved mode and isolation in the launch receipt.
+An explicitly permitted local run MUST disclose host privileges and the lack of capsule isolation.
+Unsupported isolation MUST refuse before launch.
 
 Every CLI spelling (`mf resume`, `mf run --resume`, and supported workflow aliases), TUI, API and automated
 control adapter MUST enforce N1 §2.34 and N2-delta §4. `--execution-mode local|governed` is an optional assertion
@@ -1987,6 +1993,7 @@ any requirement in §1–§13.
 
 **Version History:**
 
+- 0.7.0-draft (2027-01-02): Preserve fresh mode omission and disclose local execution before launch.
 - 0.6.0-draft (2026-12-12): Make workflow controls enforce signed identity; distinguish resume from terminal
   recovery (§2.3.2).
 
