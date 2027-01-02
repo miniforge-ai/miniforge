@@ -30,6 +30,8 @@
         confirmed (-> model mode/compute-search-results mode/confirm-search)
         advanced (nav/next-search-match confirmed)
         screen (interpret/get-screen-spec :evidence)]
+    (is (= 3 (:selected-idx (nav/navigate-down confirmed))))
+    (is (= 5 (:selected-idx (nav/navigate-bottom confirmed))))
     (doseq [[state idx label] [[confirmed 2 "opsv-one"]
                                [advanced 4 "opsv-two"]
                                [(nav/prev-search-match advanced) 2 "opsv-one"]]]
