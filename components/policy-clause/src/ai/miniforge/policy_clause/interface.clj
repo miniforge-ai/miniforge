@@ -21,9 +21,13 @@
    vocabulary (Ariadne step 1a). Unknown values are anomalies, never
    defaults."
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.content-hash.interface :as hash]
    [ai.miniforge.policy-clause.core :as core]
+   [ai.miniforge.policy-clause.disclosure :as disclosure]
    [ai.miniforge.policy-clause.spec :as spec]
-   [ai.miniforge.policy-clause.vocabulary :as voc]))
+   [ai.miniforge.policy-clause.vocabulary :as voc]
+   [malli.core :as m]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -106,6 +110,39 @@
 (def ^{:stratum 0} Processor
   "Malli schema for the recipient and processing terms at one destination."
   spec/Processor)
+
+(def ^{:stratum 0} ^:private Source
+  [:map {:closed true}
+   [:policy-clauses [:vector {:min 1} spec/PolicyClause]]
+   [:policy-digest {:optional true} :string]])
+
+(defn- ^{:stratum 0} digest-matches? [{:keys [policy-digest] :as source}]
+  (or (nil? policy-digest)
+      (= policy-digest (hash/content-hash (dissoc source :policy-digest)))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} normalize-policy
+  "Combine a nonempty vector of trusted policies into sorted :policy-clauses
+   and their :policy-digest. Each source must supply a nonempty clause vector.
+   Missing policies, stale digests and extra fields (including transform
+   assertions) return an invalid-input anomaly. A digest proves no authority."
+  [sources]
+  (if (and (m/validate [:vector {:min 1} Source] sources) (every? digest-matches? sources))
+    (disclosure/normalize sources)
+    (anomaly/sub-anomaly :invalid-input :anomalies.policy-clause/invalid-policy "Invalid policy" {})))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} active-clauses
+  "Evaluate a policy at an Instant or EDN #inst. A license expiring at or
+   before now returns an unauthorized anomaly. Released embargoes drop out
+   of this view only. An empty view grants no independent permission."
+  [policy now]
+  (anomaly/let-ok [normalized (normalize-policy [policy])]
+    (if (m/validate spec/Moment now)
+      (disclosure/active-clauses (:policy-clauses normalized) (disclosure/instant now))
+      (anomaly/anomaly :invalid-input "Invalid policy evaluation time" {}))))
 
 (comment
   PolicyClause)

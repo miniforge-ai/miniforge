@@ -18,6 +18,8 @@
 (ns ai.miniforge.policy-clause.disclosure-test
   (:require
    [clojure.test :refer [deftest is]]
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.content-hash.interface :as hash]
    [ai.miniforge.policy-clause.interface :as clause]
    [malli.core :as m]))
 
@@ -47,7 +49,39 @@
   {:recipient "provider" :tenant-boundary "acme" :region :us
    :trust-zone :external :retention {:days 1} :training-use :forbidden})
 
+(defn- ^{:stratum 0} source [& clauses]
+  {:policy-clauses (vec clauses)})
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} expiring [polarity]
+  (assoc (restriction [:license "market-data"])
+         :validity {:valid-until cutoff :on-expiry polarity}
+         :relaxation {:mode :policy-transform}))
+
+(deftest ^{:stratum 1} test-repeated-derivation
+  (let [a (restriction [:tenant "acme"])
+        b (restriction [:tenant "other"])
+        combined (clause/normalize-policy [(source b a)])]
+    (is (= #{a b} (set (:policy-clauses combined))))
+    (is (= (hash/content-hash (dissoc combined :policy-digest)) (:policy-digest combined)))
+    (is (= combined (clause/normalize-policy [(source a) (source b a)])))
+    (is (= combined (clause/normalize-policy [combined (source b)])))
+    (is (anomaly/anomaly? (clause/normalize-policy [(assoc combined :policy-clauses [a])])))))
+
+(deftest ^{:stratum 1} test-subsumption-preserves-independent-obligations
+  (let [strict (assoc (restriction [:tenant "acme"]) :relaxation {:mode :none})
+        wide (update strict :allowed-operations conj :export)
+        workflow (restriction [:tenant "acme"])
+        other (assoc wide :authority [:tenant "other"])
+        result (clause/normalize-policy [(source wide workflow strict other)])]
+    (is (= #{strict workflow other} (set (:policy-clauses result))))))
+
+(deftest ^{:stratum 1} test-no-implicit-public-or-claimed-transformation
+  (let [policy (source (restriction [:tenant "acme"]))
+        claim (assoc policy :transform (transformation))]
+    (doseq [sources [nil [] [{}] [(source)] [policy nil] [policy claim]]]
+      (is (anomaly/anomaly? (clause/normalize-policy sources))))))
 
 (deftest ^{:stratum 1} test-closed-terms
   (let [term (restriction [:tenant "acme"])]
@@ -73,6 +107,23 @@
 (deftest ^{:stratum 1} test-processor-terms
   (is (m/validate clause/Processor (processor)))
   (is (not (m/validate clause/Processor (dissoc (processor) :retention)))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-expiry-is-inclusive-and-local-to-the-clause
+  (let [tenant (restriction [:tenant "acme"])
+        license (expiring :deny)
+        embargo (expiring :release)
+        mixed (source tenant license embargo)
+        boundary (.toInstant ^java.util.Date cutoff)
+        before (.minusNanos boundary 1)]
+    (is (= 3 (count (clause/active-clauses mixed before))))
+    (is (= :anomalies.policy-clause/expired (anomaly/subtype (clause/active-clauses mixed cutoff))))
+    (is (= [tenant] (clause/active-clauses (source tenant embargo) boundary)))
+    (is (= [] (clause/active-clauses (source embargo) boundary)))
+    (is (anomaly/anomaly? (clause/active-clauses mixed nil)))
+    (is (= (clause/normalize-policy [(source license)])
+           (clause/normalize-policy [(source (assoc-in license [:validity :valid-until] boundary))])))))
 
 (comment
   (transformation))
