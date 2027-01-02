@@ -1,0 +1,34 @@
+{:spec/title "Require authority proof for persistent restriction changes"
+
+ :spec/description
+ "Implement the trusted transformation path in Ariadne §13.1. Resolve
+  authority-defined rules by immutable capability version. Match exact
+  input clauses, run the authorized transformation outside the agent and
+  attest the input versions, output digest, rules and resulting clauses.
+  Retain ordinary union semantics whenever no removal is authorized."
+
+ :spec/intent {:type :feature
+               :scope ["components/policy-clause/**" "components/artifact/**" "components/redaction/**"
+                       "components/evidence-bundle/**"]}
+
+ :spec/constraints
+ ["Require independent authorization for each consumed clause. A one-time human flow exception never relabels stored content."
+  "An existing redaction pass alone supplies no evidence of authority to declassify."]
+
+ :spec/acceptance-criteria
+ ["An approved transform consumes only the matched authority’s clauses."
+  "An unrelated customer restriction survives the transformation."
+  "A model-authored proof or a different capability version permits no downgrade."
+  "A failed attestation leaves the transformed result unavailable for less restricted use."
+  "A changed output digest cannot reuse a previously valid transform receipt."
+  "The receipt links the approved capability version and input policy digests to the output policy digest."]
+
+ :spec/priority
+ {:tier :medium :theme :ariadne-disclosure
+  :axes #{:correctness :governance-credibility}
+  :rationale "Authorized reformulation needs evidence that the approved operation actually ran."
+  :blocks []
+  :blocked-by ["ariadne-context-lineage.spec.edn"
+               "ariadne-disclosure-receipts.spec.edn"]}
+
+ :spec/workflow-type :canonical-sdlc}

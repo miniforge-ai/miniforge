@@ -93,11 +93,19 @@ Decide which inputs a principal may use for a given purpose and which
 | high | ● | ariadne-disclosure | `ariadne-destination-bindings.spec.edn` — Resolve model destinations from trusted tenant bindings | correctness+governancecredibility |
 | high | ● | ariadne-disclosure | `ariadne-disclosure-clauses.spec.edn` — Define and normalize disclosure clauses by authority | correctness+governancecredibility |
 | high | ○ | ariadne-disclosure | `ariadne-disclosure-purpose.spec.edn` — Bind processing purpose and delegation to the acting context | correctness+governancecredibility |
+| high | ○ | ariadne-disclosure | `ariadne-cli-disclosure.spec.edn` — Mediate agent CLI model traffic at the final outbound request | correctness+governancecredibility |
 | high | ○ | ariadne-disclosure | `ariadne-context-lineage.spec.edn` — Propagate restrictions from delivered context to derived outputs | correctness+governancecredibility |
+| high | ○ | ariadne-disclosure | `ariadne-deliberation-disclosure.spec.edn` — Authorize blackboard projections and derived contributions | correctness+governancecredibility |
+| high | ○ | ariadne-disclosure | `ariadne-disclosure-conformance.spec.edn` — Verify disclosure policy across agent handoffs and transports | correctness+observation+governancecredibility |
 | high | ○ | ariadne-disclosure | `ariadne-disclosure-decision.spec.edn` — Evaluate read and disclosure authority for each destination | correctness+governancecredibility |
 | high | ○ | ariadne-disclosure | `ariadne-disclosure-receipts.spec.edn` — Record disclosure decisions and observed outcomes without payloads | correctness+observation+governancecredibility |
+| high | ○ | ariadne-disclosure | `ariadne-hosted-disclosure.spec.edn` — Publish trusted disclosure approvals for hosted model workers | correctness+governancecredibility |
+| high | ○ | ariadne-disclosure | `ariadne-http-disclosure.spec.edn` — Require disclosure authorization before direct model HTTP calls | correctness+governancecredibility |
 | high | ○ | ariadne-disclosure | `ariadne-model-admission.spec.edn` — Issue and recheck authority for an exact model request | correctness+governancecredibility |
+| high | ○ | ariadne-disclosure | `ariadne-model-routing.spec.edn` — Filter model candidates by disclosure policy before ranking | correctness+governancecredibility |
 | high | ○ | ariadne-disclosure | `ariadne-source-policies.spec.edn` — Attach authoritative policy references at data intake | correctness+governancecredibility |
+| high | ○ | ariadne-disclosure | `ariadne-tool-disclosure.spec.edn` — Enforce disclosure policy on outbound tool and publication payloads | correctness+governancecredibility |
+| medium | ○ | ariadne-disclosure | `ariadne-disclosure-transforms.spec.edn` — Require authority proof for persistent restriction changes | correctness+governancecredibility |
 
 ## Theme — Operational Policy Synthesis (OPSV) (`operational-policy-synthesis`, status: planned)
 

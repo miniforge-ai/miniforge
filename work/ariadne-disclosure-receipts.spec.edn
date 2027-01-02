@@ -30,7 +30,9 @@
  {:tier :high :theme :ariadne-disclosure
   :axes #{:correctness :governance-credibility :observation}
   :rationale "An approval cannot establish what a provider actually received or whether the call completed."
-  :blocks ["ariadne-model-admission.spec.edn"]
+  :blocks ["ariadne-model-admission.spec.edn"
+           "ariadne-disclosure-transforms.spec.edn"
+           "ariadne-tool-disclosure.spec.edn"]
   :blocked-by ["ariadne-disclosure-decision.spec.edn"]}
 
  :spec/workflow-type :canonical-sdlc}

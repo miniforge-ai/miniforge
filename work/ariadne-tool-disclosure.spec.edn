@@ -1,0 +1,36 @@
+{:spec/title "Enforce disclosure policy on outbound tool and publication payloads"
+
+ :spec/description
+ "Apply the same disclosure decision to outbound agent tool arguments
+  and publication via publish-effect/deliver!. Check both initial and
+  retried writes in sending/send! before handoff. Resolve the audience
+  from the trusted binding and final target, including repository visibility,
+  recipients and attachments. Carry the calling session’s restrictions
+  through free-form text and derived files. Retain independent checks for
+  the effect itself and record the correlated disclosure receipt."
+
+ :spec/intent {:type :feature
+               :scope ["components/tool/**" "components/tool-registry/**" "components/publish-effect/**"
+                       "components/effect-transaction/**" "components/agent/**" "components/connector-http/**"]}
+
+ :spec/constraints
+ ["Reuse existing publication grants and transactions. An approved merge grants no general right to transmit content."
+  "Refuse unmediated outbound capabilities for restricted sessions. Do not infer destination trust from the tool name."]
+
+ :spec/acceptance-criteria
+ ["An authorized repository write cannot publish restricted text to a public issue."
+  "A generated attachment with a prohibited source clause prevents the entire submission."
+  "Changing the recipient after approval blocks handoff."
+  "A permitted disclosure with an expired effect grant issues no external command."
+  "An allowed synthetic publication creates one correlated receipt."
+  "An in-process tool with no external audience requires no external disclosure receipt."]
+
+ :spec/priority
+ {:tier :high :theme :ariadne-disclosure
+  :axes #{:correctness :governance-credibility}
+  :rationale "Tool parameters and published summaries can carry information beyond the authorized model session."
+  :blocks ["ariadne-disclosure-conformance.spec.edn"]
+  :blocked-by ["ariadne-context-lineage.spec.edn"
+               "ariadne-disclosure-receipts.spec.edn"]}
+
+ :spec/workflow-type :canonical-sdlc}
