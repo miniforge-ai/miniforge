@@ -205,6 +205,8 @@
                (assoc :task/files-in-scope (vec (:files-in-scope input)))
                criteria
                (assoc :task/acceptance-criteria criteria)
+               (task-criteria/spec-criteria? input)
+               (assoc :task/criteria-evidence? true)
                (seq (:task/other-plan-tasks input))
                (assoc :task/other-plan-tasks (vec (:task/other-plan-tasks input)))
                formatted

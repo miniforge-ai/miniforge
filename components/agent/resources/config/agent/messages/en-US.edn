@@ -84,6 +84,52 @@
   :reviewer.llm-response/unparseable
   "Reviewer LLM output could not be parsed into a review artifact"
 
+  ;; Reviewer evidence gate — an approval of a spec's whole change that does
+  ;; not show an acceptance criterion met. {n} is the criterion's number,
+  ;; {criterion} its text, {reason} one of the :reviewer.evidence/* reasons
+  ;; below; {file} and {name} are the cited file and var, keyword or test.
+  :reviewer.evidence/finding
+  "Acceptance criterion {n} is not shown met: {reason}. The criterion: {criterion}"
+
+  :reviewer.evidence/no-evidence
+  "the review cites no evidence for it"
+
+  :reviewer.evidence/unmet
+  "the review marks it unmet"
+
+  :reviewer.evidence/unknown-kind
+  "its evidence gives a :kind other than :behavior, :code or :file"
+
+  :reviewer.evidence/incomplete
+  "its evidence leaves out a key its kind needs (:file for every kind, :quote and :name for :behavior, :name for :code)"
+
+  :reviewer.evidence/file-not-found
+  "the cited file {file} is in neither the change nor the repository, or was left unread because the cited files the change left alone are too large together"
+
+  :reviewer.evidence/not-edited
+  "the cited file {file} is one the change left alone or deleted, and a :file citation names a file the change added or edited"
+
+  :reviewer.evidence/changed-definition
+  "{name}, or the last part of it, is defined or named in a file the change touched, so its use in {file}, a file the change left alone, does not show the change; cite a use in a changed file, or a test in the change"
+
+  :reviewer.evidence/unreadable
+  "the cited file {file} does not read as Clojure"
+
+  :reviewer.evidence/not-a-test
+  "the cited test {name} is in {file}, which is not a test file"
+
+  :reviewer.evidence/test-not-in-file
+  "{file} has no test named {name}"
+
+  :reviewer.evidence/test-caller
+  "the cited use of {name} is in {file}, a test file, and a test that calls the new code is not a use of it"
+
+  :reviewer.evidence/quote-not-in-file
+  "the quoted code is not in {file}"
+
+  :reviewer.evidence/no-live-use
+  "the quoted code in {file} does not use {name}, other than in a comment, a string or its definition"
+
   ;; Reviewer LLM-response — the LLM invocation itself failed before any
   ;; content reached the parser (network error, missing API key, etc.).
   :reviewer.llm-response/invocation-failed-pre-parse

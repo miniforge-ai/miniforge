@@ -370,8 +370,44 @@ not a finding.
 This Plan is planned to add is the exception that A path another task
 completes describes.
 
-{% endif %}{% for criterion in acceptance_criteria %}- {{criterion|safe}}
-{% endfor %}
+{% endif %}{% for criterion in acceptance_criteria %}{% if cite_evidence %}{{forloop.counter}}.{% else %}-{% endif %} {{criterion|safe}}
+{% endfor %}{% if cite_evidence %}
+### Evidence for Each Criterion
+
+These criteria are the spec's own, and this review judges its whole change.
+An approval must show each one met, with an entry for it in
+`:review/criteria-evidence`, numbered as the list above numbers them:
+
+```clojure
+:review/criteria-evidence
+[{:criterion 1 :met? true :kind :behavior
+  :file \"components/x/src/ai/x/store.clj\"
+  :quote \"(log/append! log entry)\" :name \"append!\"}
+ {:criterion 2 :met? true :kind :code
+  :file \"components/x/test/ai/x/store_test.clj\" :name \"append-keeps-order-test\"}
+ {:criterion 3 :met? true :kind :file :file \"docs/x.md\"}]
+```
+
+Cite a file under Code to Review. A criterion the code met before this
+change may instead cite, by `:behavior` or `:code`, a file the change left
+alone, as the repository has it; read it with `context_read`. Choose the
+kind by what the criterion asks for:
+- `:behavior`, for what the system does: `:quote` is code of `:file`,
+  outside tests, that uses `:name`, the var or keyword that does it, other
+  than to define it. Quote the code as the file has it, not a comment or a
+  string. Write a keyword's `:name` with its colon and namespace, as
+  `\":x/entry\"`.
+- `:code`, for what the new code alone does: `:name` is a `deftest` in
+  `:file`, a test file.
+- `:file`, for a file the change must add or edit, such as a document. A file the change deletes does not count.
+  A criterion that neither the code nor the test results can show is cited
+  this way too, by the changed file that carries it.
+
+A test that calls the new code is not a use of it. If no file shows a
+criterion met, give it `:met? false` and report it as a
+`:blocking` issue. Each entry is checked against the files, and an approval
+whose evidence does not hold is not accepted.
+{% endif %}
 {% endif %}{% if has_other_plan_tasks %}## Other Tasks in This Plan
 
 Tasks of this run's plan whose work is not in this change: those that
@@ -441,6 +477,30 @@ blockers to justify the prior rejection.
 
 Your previous (malformed) review output, for reference only — DO NOT just
 repeat it:
+
+{{prior-content}}
+
+Output ONLY the corrected ReviewArtifact map inside a ```clojure code block.
+No prose narration outside the block."
+
+ ;; Evidence-retry turn — used when the review of a spec's whole change
+ ;; approves, but the evidence it cites in :review/criteria-evidence does not
+ ;; show each acceptance criterion met. Its turn limit is the enumeration
+ ;; retry's.
+ :prompt/evidence-retry-template
+ "Your last review approved the change, but the evidence it cites in
+:review/criteria-evidence does not show each acceptance criterion met:
+
+{% for finding in findings %}- {{finding}}
+{% endfor %}
+Re-review NOW and produce a SINGLE comprehensive ReviewArtifact map that either:
+- Keeps the approval and cites, in :review/criteria-evidence, evidence that
+  holds for EVERY acceptance criterion, as Evidence for Each Criterion above
+  asks; or
+- Returns :changes-requested with a :blocking issue in :review/issues for each
+  criterion the change does not meet.
+
+Your previous review output, for reference only:
 
 {{prior-content}}
 

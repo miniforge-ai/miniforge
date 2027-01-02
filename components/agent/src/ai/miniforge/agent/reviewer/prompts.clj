@@ -33,7 +33,8 @@
      the change does not hold, and the warnings implement's gates passed
      the change with (`build-review-prompt`).
    - The bounded enumeration-retry prompt used when the LLM rejects
-     without enumerating blockers (`enumeration-retry-prompt`).
+     without enumerating blockers (`enumeration-retry-prompt`), and the one
+     used when a spec-level approval's evidence does not hold (`evidence-retry-prompt`).
 
    Prompt content stays in English on purpose — these are LLM instructions,
    not operator-facing copy, and the LLM was trained on English templates.
@@ -45,6 +46,7 @@
             [ai.miniforge.agent.gate-findings :as gate-findings]
             [ai.miniforge.agent.messages :as msg]
             [ai.miniforge.agent.prompts :as prompts]
+            [ai.miniforge.agent.reviewer.evidence-gate :as evidence-gate]
             [ai.miniforge.agent.reviewer.scope :as scope]
             [clojure.string :as str]))
 
@@ -190,6 +192,7 @@
        "has_constraints" (not (str/blank? (str constraints)))
        "has_acceptance_criteria" (some? acceptance-criteria)
        "acceptance_criteria" (map criteria/bullet-text acceptance-criteria)
+       "cite_evidence" (evidence-gate/asks-evidence? input artifact)
        "has_other_plan_tasks" (boolean (seq other-plan-tasks))
        "other_plan_tasks" (map plan-task-entry other-plan-tasks)
        "artifact_text" artifact-text
@@ -202,15 +205,28 @@
        "has_base_diff" (not (str/blank? base-diff))
        "base_diff" (str base-diff)}))))
 
-;; Enumeration retry
-(defn ^{:stratum 1} enumeration-retry-prompt
+;; Retries
+(defn- ^{:stratum 1} retry-prompt [user-prompt template-key substitutions]
+  (str user-prompt
+       "\n\n---\n\n"
+       (prompts/render-template
+        (get @reviewer-prompt-data template-key)
+        substitutions)))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} enumeration-retry-prompt
   "Build the enumeration-retry prompt: the ORIGINAL review user-prompt (so the
    retry has the same artifact/diff evidence the first call had — `llm/chat`
    is single-turn with no history) followed by the retry instruction with the
    prior malformed output for reference."
   [user-prompt prior-content]
-  (str user-prompt
-       "\n\n---\n\n"
-       (prompts/render-template
-        (get @reviewer-prompt-data :prompt/enumeration-retry-template)
-        {:prior-content prior-content})))
+  (retry-prompt user-prompt :prompt/enumeration-retry-template
+                {:prior-content prior-content}))
+
+(defn ^{:stratum 2} evidence-retry-prompt
+  "Build the evidence-retry prompt: the ORIGINAL review user-prompt, then the retry
+   instruction with FINDINGS, why the approval does not stand, and the prior output."
+  [user-prompt prior-content findings]
+  (retry-prompt user-prompt :prompt/evidence-retry-template
+                {:prior-content prior-content :findings findings}))

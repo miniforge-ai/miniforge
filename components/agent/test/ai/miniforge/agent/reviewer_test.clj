@@ -18,6 +18,8 @@
 (ns ai.miniforge.agent.reviewer-test
   "Tests for the reviewer agent."
   (:require
+   [babashka.fs :as fs]
+   [clojure.edn :as edn]
    [clojure.string :as str]
    [clojure.test :refer [deftest testing is]]
    [ai.miniforge.agent.artifact-session :as artifact-session]
@@ -353,6 +355,30 @@
      :task/files-in-scope planned
      :task/artifact       {:code/files files}}))
 
+(def ^{:stratum 0} ^:private ledger-path
+  "The one source file the spec-level reviews below review."
+  "src/ledger.clj")
+
+(def ^{:stratum 0} ^:private audit-path
+  "A source file the spec-level change below left alone."
+  "src/audit.clj")
+
+(def ^{:stratum 0} ^:private unevidenced-approval
+  "A spec-level approval that cites no evidence."
+  (pr-str {:review/decision :approved :review/issues []}))
+
+(def ^{:stratum 0} ^:private warnings-only-rejection
+  "A spec-level rejection whose only issue is a warning, citing no evidence."
+  (pr-str {:review/decision :changes-requested
+           :review/issues [{:severity :warning :description "no retention check"}]}))
+
+(defn- ^{:stratum 0} merged-review [& contents]
+  (pr-str (apply merge (map edn/read-string contents))))
+
+(def ^{:stratum 0} ^:private ledger-blocker
+  "The blocker a spec-level rejection names in `ledger-path`."
+  "entries are not logged")
+
 ;; Tool-disallow-list — the reviewer is forced onto the MCP context cache and
 ;; blocked from all mutation (Fable #4 context side, reviewer rewire).
 (deftest ^{:stratum 0} reviewer-disallowed-tools-contents-test
@@ -399,7 +425,45 @@
       (is (= "Split reviewer sessions completed."
              (:review/summary result))))))
 
+(deftest ^{:stratum 0} split-reviews-keep-every-sessions-evidence-test
+  (let [combine #'r-combine/combine-parsed-reviews
+        entry   (fn [n] {:criterion n :met? true :kind :file :file "README.md"})]
+    (testing "given sessions that cite evidence → every entry, in session order"
+      (is (= [(entry 1) (entry 2)]
+             (:review/criteria-evidence
+              (combine [{:review/decision :approved :review/criteria-evidence [(entry 1)]}
+                        {:review/decision :approved :review/criteria-evidence [(entry 2)]}])))))
+    (testing "given none, or a value that is not a list → no such key"
+      (is (not (contains? (combine [{:review/decision :approved}
+                                    {:review/decision :approved
+                                     :review/criteria-evidence (entry 1)}])
+                          :review/criteria-evidence))))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} ^:private spec-review-input
+  "Review input as `build-review-task` builds it for the review of a spec's whole
+   change: the spec's criterion, with evidence asked for, and a one-file change."
+  {:task/title               "T"
+   :task/scope               ["src"]
+   :task/acceptance-criteria ["Entries are logged"]
+   :task/criteria-evidence?  true
+   :task/artifact            {:code/files [{:path ledger-path :action :modify
+                                            :content "(ns ledger)\n\n(defn save [log entry]\n  (log/append! log entry))\n"}]}})
+
+(def ^{:stratum 1} ^:private evidenced-approval
+  "A spec-level approval citing evidence that holds for its one criterion."
+  (pr-str {:review/decision :approved
+           :review/issues []
+           :review/criteria-evidence [{:criterion 1 :met? true :kind :behavior
+                                       :file ledger-path
+                                       :quote "(log/append! log entry)"
+                                       :name "append!"}]}))
+
+(def ^{:stratum 1} ^:private ledger-rejection
+  "A spec-level rejection naming `ledger-blocker` as a blocking issue."
+  (pr-str {:review/decision :changes-requested
+           :review/issues [{:severity :blocking :file ledger-path :description ledger-blocker}]}))
 
 (defn- ^{:stratum 1} scripted-chat
   "A stand-in for `llm/chat` that records each call's options in `calls`
@@ -500,9 +564,10 @@
 (defn- ^{:stratum 1} invoke-reviewer-with-outputs
   "Invoke a gate-less reviewer on `input` (default `sample-artifact`) whose
    LLM returns `outputs` in order, one per call. Returns the agent result
-   and the number of LLM calls made."
+   and the number of LLM calls made. `context` defaults to `{}`."
   ([outputs] (invoke-reviewer-with-outputs sample-artifact outputs))
-  ([input outputs]
+  ([input outputs] (invoke-reviewer-with-outputs {} input outputs))
+  ([context input outputs]
    (let [remaining (atom outputs)
          calls (atom 0)]
      (with-redefs [model/resolve-llm-client-for-role (fn [_role client] client)
@@ -515,7 +580,7 @@
                    llm/get-content :content]
        {:result (core/invoke (reviewer/create-reviewer {:llm-backend ::mock-backend
                                                         :gates []})
-                             {} input)
+                             context input)
         :llm-calls @calls}))))
 
 ;------------------------------------------------------------------------------ Core functionality tests
@@ -1258,6 +1323,61 @@
     (let [{:keys [result llm-calls]} (invoke-reviewer-with-outputs ["{}" "{}"])]
       (is (= 2 llm-calls) "the first call and one enumeration retry")
       (is (= :changes-requested (get-in result [:output :review/decision]))))))
+
+(deftest ^{:stratum 2} test-spec-review-approval-stands-on-evidence-that-holds
+  (testing "given an approval citing evidence that holds → the approval, with no retry"
+    (let [{:keys [result llm-calls]} (invoke-reviewer-with-outputs spec-review-input [evidenced-approval])]
+      (is (= 1 llm-calls))
+      (is (= :approved (get-in result [:output :review/decision])))))
+  (testing "given an approval citing no evidence, then one citing evidence that holds → the second approval"
+    (let [{:keys [result llm-calls]} (invoke-reviewer-with-outputs spec-review-input [unevidenced-approval evidenced-approval])]
+      (is (= 2 llm-calls) "the first call and one evidence retry")
+      (is (= :approved (get-in result [:output :review/decision])))))
+  (testing "given two approvals citing no evidence → changes requested, naming the criterion"
+    (let [{:keys [result llm-calls]} (invoke-reviewer-with-outputs spec-review-input [unevidenced-approval unevidenced-approval])
+          review (:output result)]
+      (is (= 2 llm-calls) "the first call and one evidence retry")
+      (is (= :changes-requested (:review/decision review)))
+      (is (some #(str/includes? % "Acceptance criterion 1") (:review/blocking-issues review)))
+      (is (= (:review/blocking-issues review) (mapv :description (:review/issues review)))
+          "each finding once, in the review's issues: the implementer's repair feedback"))))
+
+(deftest ^{:stratum 2} test-spec-review-with-no-backend-is-approved-only-without-evidence-asked-for
+  (testing "given no LLM backend → changes requested with one blocker and repair issue when evidence is asked for, else the gates' approval"
+    (doseq [[input decision finding-count] [[spec-review-input :changes-requested 1] [(dissoc spec-review-input :task/criteria-evidence?) :approved 0]]]
+      (let [review (:artifact (core/invoke (reviewer/create-reviewer {:llm-backend nil}) {} input))]
+        (is (= [decision finding-count finding-count] [(:review/decision review) (count (:review/blocking-issues review)) (count (:review/issues review))]))))))
+
+(deftest ^{:stratum 2} test-spec-review-reads-a-file-the-change-left-alone-from-its-worktree
+  (let [repo     (fs/create-temp-dir {:prefix "reviewer-evidence-"})
+        approval (pr-str (assoc-in (edn/read-string evidenced-approval) [:review/criteria-evidence 0 :file] audit-path))]
+    (try
+      (fs/create-dirs (fs/parent (fs/path repo audit-path)))
+      (spit (str (fs/path repo audit-path)) (get-in spec-review-input [:task/artifact :code/files 0 :content]))
+      (testing "given an approval citing that file, in the run's worktree under either key → the approval, with no retry"
+        (doseq [worktree-key [:execution/worktree-path :worktree-path]]
+          (let [{:keys [result llm-calls]} (invoke-reviewer-with-outputs
+                                            {worktree-key (str repo)} spec-review-input [approval])]
+            (is (= 1 llm-calls))
+            (is (= :approved (get-in result [:output :review/decision]))))))
+      (testing "given the same approvals with no worktree, or in a governed run, whose host worktree holds the base → changes requested"
+        (doseq [context [{} {:execution/mode :governed :execution/worktree-path (str repo)}]]
+          (let [{:keys [result llm-calls]} (invoke-reviewer-with-outputs context spec-review-input [approval approval])]
+            (is (= 2 llm-calls) "the first call and one evidence retry")
+            (is (= :changes-requested (get-in result [:output :review/decision]))))))
+      (finally (fs/delete-tree repo)))))
+
+(deftest ^{:stratum 2} test-spec-review-retry-decides-over-a-warnings-only-reading
+  (testing "given a warnings-only rejection citing no evidence, then a rejection naming a blocker → changes requested with that blocker"
+    (let [{:keys [result llm-calls]} (invoke-reviewer-with-outputs spec-review-input [warnings-only-rejection ledger-rejection])]
+      (is (= 2 llm-calls) "the first call and one evidence retry")
+      (is (= :changes-requested (get-in result [:output :review/decision])))
+      (is (= [ledger-blocker] (get-in result [:output :review/blocking-issues])))))
+  (testing "given an approval citing no evidence, then a warnings-only rejection citing evidence that holds → a conditional approval"
+    (let [retry (merged-review evidenced-approval warnings-only-rejection)
+          {:keys [result llm-calls]} (invoke-reviewer-with-outputs spec-review-input [unevidenced-approval retry])]
+      (is (= 2 llm-calls) "the first call and one evidence retry")
+      (is (= :conditionally-approved (get-in result [:output :review/decision]))))))
 
 ;; parse-review-response tests (incl. malformed-issue, nil-line, all-nil-
 ;; optional) moved to reviewer/llm_response_test.clj (PR-F).

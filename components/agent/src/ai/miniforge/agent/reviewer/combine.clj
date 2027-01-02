@@ -21,6 +21,7 @@
   (:require
    [ai.miniforge.agent.artifact-session :as artifact-session]
    [ai.miniforge.agent.reviewer.decision :as decision]
+   [ai.miniforge.agent.reviewer.evidence-gate :as evidence-gate]
    [ai.miniforge.agent.usage :as usage]
    [clojure.string :as str]))
 
@@ -40,7 +41,8 @@
   [reviews]
   (let [multiple? (> (count reviews) 1)
         summaries (seq (keep :review/summary reviews))
-        named-blockers (seq (mapcat :review/blocking-issues reviews))]
+        named-blockers (seq (mapcat :review/blocking-issues reviews))
+        evidence (seq (mapcat evidence-gate/cited-evidence reviews))]
     (cond-> {:review/decision (decision/strongest-review-decision reviews)
              :review/issues (vec (mapcat #(get % :review/issues []) reviews))
              :review/out-of-scope-observations
@@ -58,7 +60,8 @@
                                (or (first summaries) "Review completed."))}
       (not multiple?) (assoc :review/summary (or (first summaries)
                                                  "Review completed."))
-      named-blockers (assoc :review/blocking-issues (vec named-blockers)))))
+      named-blockers (assoc :review/blocking-issues (vec named-blockers))
+      evidence (assoc :review/criteria-evidence (vec evidence)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
