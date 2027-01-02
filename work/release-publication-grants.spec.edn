@@ -1,0 +1,35 @@
+{:spec/title "Authorize every branch push and PR creation at dispatch"
+ :spec/description
+ "Migrate step-push, step-create-pr and monitor fix pushes to workflow-bound proposals and current
+  authority. Replace the nil-grant path in transact! and direct no-key writes. Reuse issuance policies,
+  issue distinct nondelegable grants and keep publication credentials in the controller."
+ :spec/intent {:type :bugfix
+               :scope ["components/release-executor/**"
+                       "components/control-plane/**"
+                       "components/pr-lifecycle/**"
+                       "components/phase-software-factory/**"
+                       "components/execution-grant/**"
+                       "components/effect-transaction/**"
+                       "components/evidence-bundle/**"]}
+ :normative-refs ["N2 §3.2, N10 §§1.1, 1.7, N8 §3.5, N6 §2.16"]
+ :spec/constraints
+ ["Preserve idempotent reconciliation and existing OPSV restrictions"
+  "Do not authorize step-update-pr-body using a creation grant"
+  "Use fake remotes and count writes independently"]
+ :spec/acceptance-criteria
+ ["An authorized push and creation each run once across repeated attempts"
+  "An absent run key or :authority/unenforced produces zero writes"
+  "Local execution produces zero publication calls"
+  "step-update-pr-body rejects a creation grant"
+  "Changing the remote, force flag, SHA, base, payload or governance digest blocks dispatch"
+  "Revocation after proposal prevents the provider call"
+  "A full stop survives restart and prevents both publication operations"
+  "An unknown result is reconciled before retry and its outcome links to the three N10 identifiers"]
+ :spec/priority
+ {:tier :high :theme :ariadne-grants :axes #{:correctness :observation}
+  :rationale "The ordinary release path records writes without checking their grants."
+  :blocks []
+  :blocked-by ["n11-fresh-admission.spec.edn"
+               "agent-safety-evidence.spec.edn"
+               "deployment-risk-admission.spec.edn"]}
+ :spec/workflow-type :canonical-sdlc}
