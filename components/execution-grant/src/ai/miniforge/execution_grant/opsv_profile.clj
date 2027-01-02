@@ -2,9 +2,12 @@
 ;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.execution-grant.opsv-profile
-  (:require [ai.miniforge.execution-grant.opsv-scope-schema :as schema]))
+  (:require [ai.miniforge.execution-grant.opsv-scope-schema :as schema]
+            [malli.core :as m]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0 :private true} scope? (m/validator schema/Scope))
 
 (defn- ^{:stratum 0} operation-class? [class scope]
   (= class (get schema/operation-classes (get-in scope [:opsv/experiment :opsv/operation]))))
@@ -24,5 +27,13 @@
   (boolean (and (operation-class? class scope)
                 (resource-identities? scope)
                 (load-start-bounded? scope))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} valid-proposal? [effect-class effect-id proposal]
+  (and (scope? proposal)
+       (= effect-id (:effect/id proposal))
+       (= effect-class (:effect/class proposal))
+       (admissible? effect-class proposal)))
 
 (comment ::typed-binding-policy-shared-by-issuance-and-authorization)

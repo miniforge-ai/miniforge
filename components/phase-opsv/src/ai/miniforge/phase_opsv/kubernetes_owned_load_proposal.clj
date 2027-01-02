@@ -13,17 +13,20 @@
       (assoc-in [:limits :effect/id] (:effect/id input))
       (assoc-in [:limits :opsv/duration-ms] duration-ms)))
 
-(defn- ^{:stratum 0} bound-intent [plan owned intent]
-  (let [uid (get-in owned [:load/pod "metadata" "uid"])
-        resource (assoc (get-in plan [:recovery/load :resource]) :uid uid)
-        target (get-in plan [:recovery/binding :runtime/target])
-        digest (hash/content-hash (:kubernetes/request intent))]
-    (assoc intent :effect/class :effect/load-test :runtime/target target
-           :opsv/resources [resource] :opsv/payload-hash digest)))
+(defn ^{:stratum 0} resources [plan owned]
+  [(assoc (get-in plan [:recovery/load :resource]) :uid (get-in owned [:load/pod "metadata" "uid"]))])
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} proposal [ctx input plan owned intent duration-ms]
+(defn- ^{:stratum 1} bound-intent [plan owned intent]
+  (let [target (get-in plan [:recovery/binding :runtime/target])
+        digest (hash/content-hash (:kubernetes/request intent))]
+    (assoc intent :effect/class :effect/load-test :runtime/target target
+           :opsv/resources (resources plan owned) :opsv/payload-hash digest)))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} proposal [ctx input plan owned intent duration-ms]
   (proposal/proposal ctx (native-input input duration-ms) (bound-intent plan owned intent)))
 
 (comment
