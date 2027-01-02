@@ -1,64 +1,36 @@
-;; =============================================================================
-;; Spec: N10 — Tool Execution Audit Trail and Approval Flows
-;; =============================================================================
-;;
-;; Normative ref: specs/normative/N10-governed-tool-execution.md
-;;
-;; The tool-registry exists but enforcement gaps remain around sandboxing,
-;; approval flows, and audit logging for tool invocations.
-
-{:spec/title "N10: Tool execution audit trail and governed approval flows"
-
+{:spec/title "Enforce N10 tool classes before invocation"
  :spec/description
- "Complete the N10 governed tool execution requirements:
-
-  1. Tool Execution Audit:
-     - Every tool invocation produces an audit event (ties into N3 tool events)
-     - Audit record: {:tool/name, :tool/args (sanitized), :tool/result-status,
-                       :tool/duration-ms, :tool/invoker, :tool/approval-id}
-     - Audit events are stored in evidence bundles
-
-  2. Tool Risk Classification:
-     - Classify tools by risk: #{:read-only :write-local :write-remote :destructive}
-     - Risk level drives approval requirements:
-       :read-only — no approval needed
-       :write-local — auto-approved in governed mode
-       :write-remote — requires ADVISE+ capability
-       :destructive — requires CONTROL capability + explicit approval
-
-  3. Approval Flows:
-     - Pre-execution approval gate for :write-remote and :destructive tools
-     - Approval request emitted as event, blocks until approved or timeout
-     - Timeout defaults to 5 minutes, configurable per tool
-     - Approval recorded in audit trail
-
-  4. Sandbox Enforcement:
-     - Verify tool executes within its declared capability scope
-     - File-system tools restricted to declared paths
-     - Network tools restricted to declared endpoints
-     - Scope violations produce :hard-halt gate failures"
-
+ "Extend ToolConfig and validation with :tool/action-class and verb overrides. Resolve target, verb
+  and protected dependencies before evaluating Ariadne authority. Apply the strictest action class
+  across a composite operation. Audit every attempt through registered N3 events and N6 evidence."
  :spec/intent {:type :feature
-               :scope ["components/tool/src"
-                       "components/tool-registry/src"
-                       "components/gate/src"
-                       "components/event-stream/src"
-                       "components/evidence-bundle/src"]}
-
+               :scope ["components/tool/**"
+                       "components/tool-registry/**"
+                       "components/gate/**"
+                       "components/event-stream/**"
+                       "components/evidence-bundle/**"
+                       "components/execution-grant/**"
+                       "components/agent/**"]}
+ :normative-refs ["N10 §§1.1, 3, 7–8, 10, 12, N3 §§3.5, 3.9, N6 §§2.5, 3.2.1"]
  :spec/constraints
- ["Tool args must be sanitized in audit records — no secrets in logs"
-  "Approval flow must not deadlock — timeout + escalation path"
-  "Sandbox enforcement must work in both local and governed (Docker) modes"
-  "Read-only tools must have zero overhead from approval flow"
-  "Existing tool invocations must continue to work (default risk: :write-local)"]
-
+ ["Preserve evaluate-tool-use denials and never trust agent classification"
+  "Require current target and payload approval for D and protected assets"
+  "Use a configurable approval timeout of five minutes by default and escalate on timeout"
+  "Sanitize all arguments before logging"]
  :spec/acceptance-criteria
- ["Every tool invocation produces an audit event in evidence bundle"
-  "Destructive tool blocked without explicit approval"
-  "Read-only tool executes without approval delay"
-  "Tool scope violation (file write outside declared path) triggers gate failure"
-  "Approval timeout escalates to workflow pause"
-  "Tool risk classification is configurable per tool in tool-registry"
-  "Audit trail records approver identity and approval timestamp"]
-
+ ["A missing class rejects new registrations and defaults legacy registered tools to D"
+  "An unknown tool or unresolved target makes no call"
+  "Executed calls have matching sanitized tool events and N6 execution records"
+  "Denied calls produce gate failures and policy checks without claiming execution"
+  "An ordinary permitted Class A read incurs no approval wait"
+  "B and C require verified rollback and a capsule"
+  "Class D waits for explicit human approval and E never executes autonomously"
+  "One grant cannot cover a primary resource and its recovery plane"
+  "An out-of-scope path or endpoint halts without invocation"
+  "Timeout pauses the workflow and an approval records principal and time"]
+ :spec/priority
+ {:tier :high :theme :ariadne-grants :axes #{:correctness :observation}
+  :rationale "An unclassified tool could otherwise acquire write privileges."
+  :blocks []
+  :blocked-by []}
  :spec/workflow-type :canonical-sdlc}

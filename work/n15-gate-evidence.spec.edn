@@ -1,0 +1,25 @@
+{:spec/title "Reject incomplete N15 promotion evidence"
+ :spec/description
+ "Check incoming minibench reports against the pinned manifest before N14 stage changes. Test the
+  consumer with contract fixtures. Keep render-report development output explicitly unevaluated."
+ :spec/intent {:type :feature
+               :scope ["components/deliberation-harness/**"
+                       "components/deliberation-workspace/**"
+                       "bases/deliberation-lab/**"]}
+ :normative-refs ["N14 §§0.4–0.5, 11, N15 §§5, 8–11"]
+ :spec/constraints
+ ["Leave scoring in minibench and treat absence of an eligible report as :not-evaluated"
+  "Never grant live authority from a gate outcome"]
+ :spec/acceptance-criteria
+ ["The minimum §10 experiment leaves Stage 0 unchanged"
+  "Removing C4, the fifth task or a distinct replicate from a passing fixture prevents a G0 verdict"
+  "A recorded crash counts as a failed attempt instead of a missing replicate"
+  "A complete losing G0 retains the negative report for the tested edition"
+  "G1 without C5 cannot promote Stage 1"
+  "A complete passing fixture advances only the corresponding experimental stage"]
+ :spec/priority
+ {:tier :medium :theme :policy-enforcement :axes #{:correctness :observation}
+  :rationale "Incomplete comparisons can misdirect adoption decisions."
+  :blocks []
+  :blocked-by []}
+ :spec/workflow-type :canonical-sdlc}

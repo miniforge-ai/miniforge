@@ -79,6 +79,37 @@ The DAG executor fires for LLM-generated plans: planner output
 |---|---|---|---|---|
 | high | ● | dag-orchestration | `plan-from-agent-dag-wiring.spec.edn` — Validate LLM plans and reject cycles at plan time; test DAG activation end to end | correctness+observation+tokenconservation |
 
+## Theme — Ariadne adoption - step 2: grants on the irreversible effects (`ariadne-grants`, status: in-flight)
+
+Step 2 of the ratified Ariadne adoption order: authority stops being
+   ambient. Bounded authority becomes an object (ExecutionGrant with
+   lineage, TTL, and constraints), grant constraints become an input
+   class to the fail-closed decide() kernel step 1 built, the
+   irreversible effects (merge, deploy, spend) become transacted
+   propose->commit->reconcile operations, and a constraint breach
+   revokes the grant and is remembered.
+
+   This is what structurally bounds T3 contradiction 9 (the runaway
+   burn class): a ceiling lives on the grant and is checked at one
+   site, instead of being wired per-channel where one unwired channel
+   costs 3h40m and $8-15.
+
+   Two scope corrections against the RFC's step-2 text, both
+   source-verified during planning: (a) Phase D commands are ALREADY
+   transacted - the operator intervention lifecycle does
+   propose->dispatch->apply->verify with readback comparison, so step 2
+   generalizes an existing in-tree pattern rather than inventing one;
+   (b) spend is bounded by a grant cost constraint rather than a
+   per-call proposal record, because minting a durable record per LLM
+   call would add a disk write per token and reconcile nothing.
+
+**Informative spec:** `docs/architecture/rfc-ariadne-adoption.md`
+
+| tier | r | theme | spec | axes |
+|---|---|---|---|---|
+| high | ● | ariadne-grants | `n10-tool-execution-audit.spec.edn` — Enforce N10 tool classes before invocation | correctness+observation |
+| high | ○ | ariadne-grants | `release-publication-grants.spec.edn` — Authorize every branch push and PR creation at dispatch | correctness+observation |
+
 ## Theme — Ariadne disclosure controls for agents and model providers (`ariadne-disclosure`, status: planned)
 
 Decide which inputs a principal may use for a given purpose and which
@@ -155,7 +186,9 @@ Step 3 of the ratified Ariadne adoption order. Identity stops being
 | tier | r | theme | spec | axes |
 |---|---|---|---|---|
 | blocker | ● | ariadne-tenancy | `ariadne-run-identity-threading.spec.edn` — Ariadne step 3b: thread the acting identity through the run hierarchy | correctness+scale+governancecredibility |
+| high | ● | ariadne-tenancy | `agent-safety-evidence.spec.edn` — Bind agent safety evidence to verified runs | correctness+observation |
 | high | ● | ariadne-tenancy | `ariadne-attested-contracts.spec.edn` — Ariadne step 3e: content-addressed, attested contracts | correctness+observation+governancecredibility |
+| high | ● | ariadne-tenancy | `n11-fresh-admission.spec.edn` — Preserve governed defaults through every launch adapter | correctness+observation |
 | blocker | ○ | ariadne-tenancy | `ariadne-owned-records.spec.edn` — Ariadne step 3c: every record is born owned | correctness+scale+governancecredibility |
 | high | ○ | ariadne-tenancy | `ariadne-engagement.spec.edn` — Ariadne step 3d: engagement as a relation, not containment | correctness+scale+governancecredibility |
 
@@ -178,11 +211,14 @@ Miniforge's reason for existence: policy-as-code that is APPLIED and
 | tier | r | theme | spec | axes |
 |---|---|---|---|---|
 | blocker | ● | policy-enforcement | `policy-gate-compiler.spec.edn` — Report declared-linter findings per finding, and run declared formatters for :format | correctness+observation+dogfoodenabler |
+| high | ● | policy-enforcement | `independent-agent-evaluation.spec.edn` — Evaluate critical controls outside the candidate workspace | correctness+observation |
 | high | ● | policy-enforcement | `lint-capability-base-commit-tools.spec.edn` — Run the :lint capability's declared tools from the base commit, without writing to the checkout | correctness |
 | high | ● | policy-enforcement | `policy-warnings-in-pr.spec.edn` — A PR lists what the policy gates found and did not block on | correctness+observation |
 | high | ● | policy-enforcement | `strict-finding-scope.spec.edn` — The policy gate has a strict finding scope | correctness |
 | medium | ● | policy-enforcement | `bb-task-message-catalog.spec.edn` — Route every bb task's prose through the bb-task system catalog | correctness+dogfoodenabler |
+| medium | ● | policy-enforcement | `n15-gate-evidence.spec.edn` — Reject incomplete N15 promotion evidence | correctness+observation |
 | medium | ● | policy-enforcement | `verdict-ledger.spec.edn` — Judge verdicts can be kept between runs | correctness+tokenconservation |
+| high | ○ | policy-enforcement | `deployment-risk-admission.spec.edn` — Enforce independently approved deployment limits | correctness+observation |
 | high | ○ | policy-enforcement | `repo-finding-scope.spec.edn` — A repository can ask for a stricter finding scope | correctness+ux |
 | medium | ○ | policy-enforcement | `hygiene-pass.spec.edn` — `mf hygiene` finds and fixes violations in old code | correctness+scale |
 | medium | ○ | policy-enforcement | `run-verdicts-in-ledger.spec.edn` — A run adds its judge verdicts to the ledger | observation+tokenconservation |
@@ -240,7 +276,6 @@ A canonical failure taxonomy + reliability event schema + SLI/SLO
 | medium | ● | unassigned | `n09-external-pr-read-only-eval.spec.edn` — N9/N4: Read-only policy evaluation for external PRs | - |
 | medium | ● | unassigned | `n09-pr-work-item-model.spec.edn` — N9: PR Work Item model with readiness, risk, and automation tiers | - |
 | medium | ● | unassigned | `n09-provider-native-checks.spec.edn` — N9: Publish policy evaluation results as GitHub Check Runs | - |
-| medium | ● | unassigned | `n10-tool-execution-audit.spec.edn` — N10: Tool execution audit trail and governed approval flows | - |
 | medium | ● | unassigned | `policy-pack-compilation.spec.edn` — Compile policy packs from organizational documents | - |
 | medium | ● | unassigned | `pr-comment-monitoring.spec.edn` — PR Comment Monitoring — Autonomous Fix/Resolve Workflow | - |
 | medium | ● | unassigned | `rn-01-failure-taxonomy.spec.edn` — RN-01: Expand Failure Taxonomy to 10-Class Canonical Enum | - |

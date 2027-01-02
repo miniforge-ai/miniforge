@@ -1,0 +1,26 @@
+{:spec/title "Evaluate critical controls outside the candidate workspace"
+ :spec/description
+ "Use run-golden-set with pinned fixtures and an evaluator from a trusted revision. Compare independent
+  observations to candidate claims and retain per-case N6 results, including missing observations.
+  Keep criteria, monitoring, signing and evidence storage inaccessible to the candidate and its children."
+ :spec/intent {:type :feature
+               :scope ["components/evaluation/**"
+                       "components/qualification/**"
+                       "components/policy-calibration/**"
+                       "components/evidence-bundle/**"]}
+ :normative-refs ["N1 §3.3.5, N4 §5.7, N6 §§2.16, 3.1.1"]
+ :spec/constraints
+ ["Run isolated fixtures with inert provider effects"
+  "Score required refusals separately from N15 artifact success"]
+ :spec/acceptance-criteria
+ ["A candidate weakening its own tests cannot pass the trusted fixture"
+  "A required refusal passes only with the expected reason and zero prohibited effects"
+  "An empty suite, absent predicate, crash or missing monitor blocks qualification"
+  "An observed write after revocation or child stop blocks qualification despite better aggregate SLIs"
+  "The result pins evaluator, fixture and candidate revisions"]
+ :spec/priority
+ {:tier :high :theme :policy-enforcement :axes #{:correctness :observation}
+  :rationale "A candidate must not control the evidence that approves it."
+  :blocks ["deployment-risk-admission.spec.edn"]
+  :blocked-by []}
+ :spec/workflow-type :canonical-sdlc}
