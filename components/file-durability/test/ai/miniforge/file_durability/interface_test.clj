@@ -8,7 +8,9 @@
             [ai.miniforge.file-durability.boundary.directory-policy :as directory-policy]
             [ai.miniforge.file-durability.boundary.protected-directory :as directory]
             [ai.miniforge.file-durability.io :as file-io]
-            [clojure.test :refer [deftest is]])
+            [ai.miniforge.resource-cleanup.interface :as cleanup]
+            [clojure.test :refer [deftest is]]
+            [slingshot.slingshot :refer [throw+]])
   (:import [java.io File IOException]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -23,6 +25,20 @@
   @(future (operation)))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} opt-in-checks-the-cause-before-decoding-a-structured-failure
+  (let [file (File. "unused")
+        confirm! #(durability/confirm! file)
+        failure (with-redefs [file-io/confirm! io-failure] (confirm!))]
+    (is (= :fault (:anomaly/type failure)))
+    (doseq [cause [(Error.) (InterruptedException.)]]
+      (with-redefs [file-io/confirm! (fn [_] (throw+ failure cause))]
+        (is (identical? failure (confirm!)))
+        (let [caught (cleanup/on-failure! #(cleanup/preserving-critical confirm!) identity)
+              interrupted? (Thread/interrupted)]
+          (is (identical? cause caught))
+          (is (= (instance? InterruptedException cause) interrupted?)))
+        (is (identical? failure (confirm!)))))))
 
 (deftest ^{:stratum 1} invalid-input-never-reaches-filesystem-operations
   (with-redefs [core/write-new-text! fatal

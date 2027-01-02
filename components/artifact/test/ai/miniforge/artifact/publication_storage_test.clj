@@ -7,12 +7,24 @@
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.artifact.interface :as artifact]
             [ai.miniforge.artifact.interface.protocols.publication-storage :as storage]
+            [ai.miniforge.artifact.publication-boundary :as boundary]
             [ai.miniforge.artifact.publication-codec :as codec]
             [ai.miniforge.artifact.publication-fixtures :refer [with-directory]]
             [ai.miniforge.artifact.publication-record :as record-codec]
+            [ai.miniforge.resource-cleanup.interface :as cleanup]
             [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} channel-interruption [directory]
+  (let [file (java.io.File/createTempFile "channel" nil (java.io.File. ^String directory))]
+    (with-open [input (java.io.FileInputStream. file)]
+      (let [channel (.getChannel input)]
+        (try
+          (.interrupt (Thread/currentThread))
+          (.read channel (java.nio.ByteBuffer/allocate 1))
+          (catch java.io.IOException failure failure)
+          (finally (Thread/interrupted)))))))
 
 (defn- ^{:stratum 0} record [content]
   (artifact/build-artifact {:id (random-uuid) :type :manifest :version "1.0.0" :content content}))
@@ -45,6 +57,20 @@
   (let [target (artifact/memory-publication-storage) id (random-uuid)]
     (is (= :created (storage/create-record! target id (record-codec/encode {:artifact/id id}))))
     (is (= :fault (:anomaly/type (artifact/read-published target id))))))
+
+(deftest ^{:stratum 0} fatal-release-outranks-an-interrupted-write
+  (let [fatal (Error.)
+        interrupted (InterruptedException.)
+        released (atom [])
+        store #(throw interrupted)
+        release! (fn [] (swap! released conj (.isInterrupted (Thread/currentThread))) (throw fatal))
+        publish! #(boundary/store-with-cleanup (random-uuid) store release!)
+        caught (cleanup/on-failure! #(cleanup/preserving-critical publish!) identity)
+        restored? (Thread/interrupted)]
+    (is (identical? fatal caught))
+    (is (= [interrupted] (vec (.getSuppressed fatal))))
+    (is (= [false] @released))
+    (is restored?)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -119,7 +145,34 @@
         (is (= value (artifact/publish! (artifact/directory-publication-storage directory) value)))
         (is (= [value] (artifact/list-published directory)))))))
 
+(deftest ^{:stratum 1} returned-interruption-does-not-skip-release
+  (let [seen (atom [])
+        store (fn [] (.interrupt (Thread/currentThread)) down)
+        release! #(swap! seen conj (.isInterrupted (Thread/currentThread)))
+        result (try (boundary/store-with-cleanup (random-uuid) store release!)
+                    (finally (swap! seen conj (Thread/interrupted))))]
+    (is (= down result))
+    (is (= [false true] @seen))))
+
+(defn- ^{:stratum 1} check-critical-read-and-write [cause interrupt?]
+  (let [fail! #(throw (java.io.IOException. ^Throwable cause))
+        target (answering {:create fail! :read fail!})
+        value (record {})]
+    (doseq [[expected call] [[:fault #(artifact/read-published target (:artifact/id value))]
+                             [:unavailable #(artifact/publish! target value)]]]
+      (is (= expected (:anomaly/type (call))))
+      (let [result (cleanup/on-failure! #(cleanup/preserving-critical call) identity)
+            interrupted? (Thread/interrupted)]
+        (is (identical? cause result))
+        (is (= interrupt? interrupted?)))
+      (is (= expected (:anomaly/type (call)))))))
+
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} critical-storage-failures-are-opt-in-test
+  (check-critical-read-and-write (Error.) false)
+  (check-critical-read-and-write (InterruptedException.) true)
+  (with-directory #(check-critical-read-and-write (channel-interruption %) true)))
 
 (deftest ^{:stratum 2} every-target-publishes-alike-test
   (testing "given the in-memory fake" (check-publication (artifact/memory-publication-storage)))

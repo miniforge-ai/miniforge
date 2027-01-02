@@ -22,12 +22,24 @@
 (defn- ^{:stratum 0} critical? [failure]
   (or (instance? Error failure) (instance? InterruptedException failure)))
 
-(defn ^{:stratum 0} propagate! [throwable]
-  (when (instance? InterruptedException throwable) (.interrupt (Thread/currentThread)))
-  (throw throwable))
+(defn- ^{:stratum 0} interruption? [failure]
+  ;; FileChannel closes on interruption. Babashka cannot import this class.
+  (or (instance? InterruptedException failure)
+      (= "java.nio.channels.ClosedByInterruptException" (some-> failure class .getName))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} propagate! [throwable]
+  (when (interruption? throwable) (.interrupt (Thread/currentThread)))
+  (throw throwable))
+
 (defn ^{:stratum 1} cause [throwable] (find-cause critical? throwable))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} propagate-critical! [throwable]
+  (when-let [failure (or (find-cause #(instance? Error %) throwable)
+                         (find-cause interruption? throwable))]
+    (propagate! failure)))
 
 (comment (cause nil))

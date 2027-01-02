@@ -15,7 +15,8 @@
     root))
 
 (defn- ^{:stratum 0} bounded [operation]
-  (let [worker (future (try (operation) (catch Throwable failure failure)))]
+  ;; A test report must never print a cyclic Throwable, even on timeout.
+  (let [worker (future (try (true? (operation)) (catch Throwable _ false)))]
     (try (deref worker 3000 ::timeout)
          (finally (future-cancel worker)))))
 
@@ -27,9 +28,10 @@
   (let [failure (cycle!)
         fail (partial fail! failure)]
     (doseq [value [nil false failure]]
-      (is (identical? value (cleanup/on-failure! (constantly value) (constantly ::unexpected)))))
-    (is (identical? failure (bounded #(cleanup/on-failure! fail identity))))
-    (is (= ::caught (bounded #(cleanup/on-failure! fail (constantly ::caught)))))))
+      (let [call #(cleanup/on-failure! (constantly value) (constantly ::unexpected))]
+        (is (true? (bounded #(identical? value (call)))))))
+    (is (true? (bounded #(identical? failure (cleanup/on-failure! fail identity)))))
+    (is (true? (bounded #(= ::caught (cleanup/on-failure! fail (constantly ::caught))))))))
 
 (deftest ^{:stratum 1} cyclic-operation-or-cleanup-failure-terminates
   (doseq [primary? [true false]]
@@ -37,8 +39,9 @@
           releases (atom 0)
           operation #(when primary? (fail! failure))
           release #(do (swap! releases inc) (when-not primary? (fail! failure)))
-          result (bounded #(cleanup/finish! operation release))]
-      (is (identical? failure result))
+          check #(try (cleanup/finish! operation release) false
+                      (catch Throwable result (identical? failure result)))]
+      (is (true? (bounded check)))
       (is (= 1 @releases)))))
 
 (comment ::bounded-cyclic-cause-regression)

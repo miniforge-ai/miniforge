@@ -5,6 +5,8 @@
         ai.miniforge/file-durability {:local/root "../file-durability"}
         ai.miniforge/config {:local/root "../config"}
         ai.miniforge/messages {:local/root "../messages"}
+        ai.miniforge/resource-cleanup {:local/root "../resource-cleanup"}
+        slingshot/slingshot {:mvn/version "0.12.2"}
         ai.miniforge/schema {:local/root "../schema"}
         ai.miniforge/logging {:local/root "../logging"}
         metosin/malli {:mvn/version "0.16.4"}
