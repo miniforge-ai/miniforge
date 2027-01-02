@@ -50,7 +50,8 @@
 (defn ^{:stratum 2} store-with-cleanup [id store release!]
   (let [result (cleanup/on-failure! #(call-with-exception-handling id store)
                                     #(cleanup/after-failure! % release!))
-        cleaned (call-with-exception-handling id :unavailable :publication/cleanup-failed release!)]
+        cleaned (cleanup/holding-interrupt
+                 #(call-with-exception-handling id :unavailable :publication/cleanup-failed release!))]
     (if (anomaly/anomaly? cleaned)
       (retain-cleanup-failure :publication/stored result cleaned)
       result)))

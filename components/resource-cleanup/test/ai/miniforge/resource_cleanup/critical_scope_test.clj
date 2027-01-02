@@ -6,7 +6,9 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0 :private true} worker-timeout-ms 5000)
+(def ^{:stratum 0 :private true} worker-timeout-ms
+  "Five seconds for scheduling one in-memory classifier on a loaded runner."
+  5000)
 
 (defn- ^{:stratum 0} classify [failure]
   (try (cleanup/propagate-if-requested! failure)
@@ -21,6 +23,13 @@
     (is (nil? (probe)))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} captured-bindings-cannot-reopen-a-finished-scope
+  (let [failure (Error.)
+        probe (cleanup/preserving-critical #(bound-fn [] (classify failure)))]
+    (is (= :ordinary (probe)))
+    (is (= [failure false] (cleanup/preserving-critical
+                            (fn [] (cleanup/preserving-critical (constantly nil)) (probe)))))))
 
 (defn- ^{:stratum 1} on-worker [operation]
   (let [worker (future (operation))]

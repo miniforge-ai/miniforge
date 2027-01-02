@@ -17,11 +17,12 @@ native caller from completing cancellation or settlement correctly.
 
 ## Changes in Detail
 
-Confine the exception policy to the calling thread. Worker threads do
-not inherit permission to change failure handling. Pass original errors
-to the cleanup component before decoding any structured failure. Prefer
-a nested fatal error to interruption. Release temporary files once with
-the interrupt flag held off. Keep ordinary anomaly results unchanged.
+Confine the policy to the calling thread. Worker threads cannot
+inherit it. Captured callbacks cannot restore it. Check the original
+error before decoding structured data. A fatal error takes priority
+over interruption, including an interrupted file channel. Release
+temporary files once with the interrupt flag held off. Keep ordinary
+anomaly results unchanged.
 
 The native storage runner includes the existing effect transaction
 fixtures. No suite, deadline or storage qualification check changes.
@@ -30,8 +31,8 @@ fixtures. No suite, deadline or storage qualification check changes.
 
 Exercise the storage protocol through publication and read. Test both
 the ordinary and opted-in caller, including interruption, fatal causes,
-scope exit and inherited bindings. Run the existing directory and
-publication regressions.
+scope exit, captured bindings and an interrupted file channel. Run
+the existing directory and publication regressions.
 
 ## Deployment Plan
 
