@@ -1,0 +1,41 @@
+{:spec/title "Verify disclosure policy across agent handoffs and transports"
+
+ :spec/description
+ "Exercise real composition with synthetic customers and recording
+  transports. A allows only a named EU Azure OpenAI binding, B only a
+  contracted Anthropic account and C forbids external model processing.
+  Use fixture descriptors without requiring new provider support. Carry a
+  restricted fact through tools, a summary, a second agent and a publish
+  attempt. Compare transport observations with the decision and receipt
+  chain for each outbound attempt."
+
+ :spec/intent {:type :test
+               :scope ["components/conformance/**" "projects/miniforge/**" "projects/agent-environments/**"
+                       "projects/deliberation-lab/**" "development/test/**" "components/llm/test/**"
+                       "components/model-gateway/test/**"]}
+
+ :spec/constraints
+ ["Use disposable local stores and fake transports. Never use customer data, credentials or public services."
+  "Cover every registered model transport and retry entry point. Missing coverage fails conformance."]
+
+ :spec/acceptance-criteria
+ ["A summary combining data from A and B reaches neither external binding regardless of source order."
+  "No external provider observes C content on a normal turn, retry, fallback or resume."
+  "A public-only sibling can still complete through an eligible binding."
+  "Revocation after selection but before dispatch yields zero outbound attempts."
+  "A previously accepted approval cannot be replayed against a changed destination."
+  "A policy outage prevents unapproved release on direct HTTP, CLI, hosted worker, board and publication paths."
+  "Each permitted attempt has matching transport and receipt digests."
+  "A synthetic canary in the prompt is absent from all security logs and receipts."
+  "An agent’s claim of redaction without trusted proof leaves the original disclosure restrictions in force."]
+
+ :spec/priority
+ {:tier :high :theme :ariadne-disclosure
+  :axes #{:correctness :governance-credibility :observation}
+  :rationale "Cross-path tests must catch an alternate route that silently omits authorization."
+  :blocks []
+  :blocked-by ["ariadne-hosted-disclosure.spec.edn"
+               "ariadne-deliberation-disclosure.spec.edn"
+               "ariadne-tool-disclosure.spec.edn"]}
+
+ :spec/workflow-type :canonical-sdlc}

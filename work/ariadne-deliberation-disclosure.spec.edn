@@ -1,0 +1,36 @@
+{:spec/title "Authorize blackboard projections and derived contributions"
+
+ :spec/description
+ "Connect N14 §§3–4 and 10 to the shared disclosure boundary. Derive
+  readable object IDs from current principal, purpose and provider policy
+  before relevance selection. Use the same authorization for evidence,
+  queries, feedback and follow-up turns. Stamp contributions from the
+  delivered projection at admission. Preserve the existing transaction,
+  conflict and withheld-frame behavior in activate-participant."
+
+ :spec/intent {:type :feature
+               :scope ["components/deliberation-workspace/**" "components/deliberation-harness/**"
+                       "bases/deliberation-lab/**" "projects/deliberation-lab/**"]}
+
+ :spec/constraints
+ ["Keep the development lab synthetic. This work grants no production promotion or N15 result."
+  "Use the shared issuer and policy evaluator. A board role, subscription or visibility mode confers no read authority."]
+
+ :spec/acceptance-criteria
+ ["An explicit full-visibility request cannot widen a participant’s authorized object set."
+  "A missing authorization result refuses activation instead of defaulting to all objects."
+  "An inaccessible required constraint prevents the model call unless an authorized reformulation is available."
+  "Hidden evidence cannot be inferred from returned IDs, links, counts or rejection details."
+  "A contribution inherits every restriction from its delivered inputs."
+  "A provider change rebuilds the projection and refuses an ineligible destination."
+  "The blinded condition retains its existing separation guarantees."]
+
+ :spec/priority
+ {:tier :high :theme :ariadne-disclosure
+  :axes #{:correctness :governance-credibility}
+  :rationale "Role projections alone cannot protect a shared board spanning customer and provider boundaries."
+  :blocks ["ariadne-disclosure-conformance.spec.edn"]
+  :blocked-by ["ariadne-http-disclosure.spec.edn"
+               "ariadne-cli-disclosure.spec.edn"]}
+
+ :spec/workflow-type :canonical-sdlc}

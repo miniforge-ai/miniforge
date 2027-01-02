@@ -31,7 +31,9 @@
  {:tier :high :theme :ariadne-disclosure
   :axes #{:correctness :governance-credibility}
   :rationale "Transport adapters need one trusted issuer and commit boundary for the exact bytes they release."
-  :blocks []
+  :blocks ["ariadne-http-disclosure.spec.edn"
+           "ariadne-cli-disclosure.spec.edn"
+           "ariadne-hosted-disclosure.spec.edn"]
   :blocked-by ["ariadne-context-lineage.spec.edn"
                "ariadne-disclosure-receipts.spec.edn"]}
 

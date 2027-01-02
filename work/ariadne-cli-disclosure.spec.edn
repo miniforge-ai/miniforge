@@ -1,0 +1,38 @@
+{:spec/title "Mediate agent CLI model traffic at the final outbound request"
+
+ :spec/description
+ "Cover host CLI starts, capsule relays, tool-result turns and resumed
+  sessions. A CLI can append content after launch. Require a trusted route
+  that accounts for every input and mediates each effective outbound
+  request. Refuse before handing data to a CLI when that guarantee is
+  unavailable. At the gateway bind body, query and forwarded metadata
+  before relay. Keep signing authority outside the capsule."
+
+ :spec/intent {:type :feature
+               :scope ["components/llm/**" "components/agent/**" "components/model-gateway/**"
+                       "components/dag-executor/**" "components/self-healing/**" "components/workflow/**"
+                       "bases/cli/**" "specs/normative/N11-delta-2-egress-control.md"]}
+
+ :spec/constraints
+ ["N11 delta 2 §0.1 excludes content policy. Specify the additional admission contract before changing §5.8 forwarding semantics."
+  "Keep credential substitution, local routes, route checks and network restrictions intact. Declare backend differences in registry data."
+  "Refuse alternate unmediated network paths for policy-bound sessions. An allowlisted host alone cannot establish payload permission."]
+
+ :spec/acceptance-criteria
+ ["An unmediated CLI receives no protected argv, stdin, prompt file or workspace access."
+  "A valid gateway token and allowed path alone cannot forward an unapproved payload."
+  "An unauthorized tool result blocks the next upstream turn."
+  "Changing a forwarded query or metadata field invalidates approval."
+  "Resume and stream recovery cannot start a process with stale authority."
+  "An approved request reaches the fake upstream once without exposing the real credential to the capsule."
+  "A gateway-local route still produces zero upstream requests."]
+
+ :spec/priority
+ {:tier :high :theme :ariadne-disclosure
+  :axes #{:correctness :governance-credibility}
+  :rationale "Approving the launch prompt cannot cover additional data an agent CLI reads during execution."
+  :blocks ["ariadne-deliberation-disclosure.spec.edn"]
+  :blocked-by ["ariadne-model-admission.spec.edn"
+               "ariadne-model-routing.spec.edn"]}
+
+ :spec/workflow-type :canonical-sdlc}

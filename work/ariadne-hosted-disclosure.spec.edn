@@ -1,0 +1,34 @@
+{:spec/title "Publish trusted disclosure approvals for hosted model workers"
+
+ :spec/description
+ "Connect the trusted issuer to hosted-authority and its tenant control
+  ledger. Use hosted-context/scope over the normalized provider input.
+  Map the complete policy set to authenticated label references without
+  collapsing distinct authorities. Publish the scoped approval through
+  write-controls! under the expected revision. Reuse prepare!, admit!
+  and the existing model effect identity for the same attempt."
+
+ :spec/intent {:type :feature
+               :scope ["components/worker-model/**" "components/job-runner-environment/**"
+                       "components/agent-worker/**" "bases/worker-model-http/**" "projects/agent-environments/**"]}
+
+ :spec/constraints
+ ["Keep the pinned OpenAI Responses profile, provider-input validation and current lease and placement checks."
+  "A worker cannot author policy, approve itself or choose a less restrictive label. Preserve a single spend claim."]
+
+ :spec/acceptance-criteria
+ ["A synthetic hosted run obtains a signed approval through production composition without the test fixture approval helper."
+  "An additional restricted input invalidates the prior approval even when rendered text is identical."
+  "A stale ledger update cannot restore a withdrawn approval."
+  "A changed normalized request is refused before generate!."
+  "Existing mixed-label, stale-policy and cancellation refusals still produce zero provider calls."
+  "The authorized hosted attempt has one spend record and one correlated disclosure outcome."]
+
+ :spec/priority
+ {:tier :high :theme :ariadne-disclosure
+  :axes #{:correctness :governance-credibility}
+  :rationale "The hosted verifier needs production evidence of all delivered inputs behind the labels it already checks."
+  :blocks ["ariadne-disclosure-conformance.spec.edn"]
+  :blocked-by ["ariadne-model-admission.spec.edn"]}
+
+ :spec/workflow-type :canonical-sdlc}
