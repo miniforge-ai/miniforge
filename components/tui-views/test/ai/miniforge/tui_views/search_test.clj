@@ -49,6 +49,7 @@
   (testing "Search in evidence view finds matching tree nodes"
     (let [m (-> (util/fresh-model)
                 (assoc :view :evidence)
+                (assoc-in [:detail :workflow-id] (random-uuid))
                 (assoc-in [:detail :phases]
                           [{:phase :plan :status :success}
                            {:phase :implement :status :running}])

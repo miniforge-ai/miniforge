@@ -28,7 +28,8 @@
    [ai.miniforge.tui-engine.interface.layout :as layout]
    [ai.miniforge.tui-engine.interface.widget :as widget]
    [ai.miniforge.tui-views.messages :as msg]
-   [ai.miniforge.tui-views.palette :as palette]))
+   [ai.miniforge.tui-views.palette :as palette]
+   [ai.miniforge.tui-views.view.project.evidence :as evidence]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -36,40 +37,7 @@
 (defn ^{:stratum 0} build-evidence-tree
   "Build a tree node list from model evidence data."
   [model]
-  (let [detail (:detail model)
-        evidence (:evidence detail)
-        phases (:phases detail)]
-    (into []
-          (concat
-       ;; Intent section
-           [{:label (msg/t :evidence/intent) :depth 0 :expandable? true}
-            {:label (or (get-in evidence [:intent :description])
-                        (msg/t :evidence/no-intent))
-             :depth 1 :expandable? false}]
-       ;; Phases section
-           [{:label (msg/t :evidence/phases) :depth 0 :expandable? true}]
-           (mapv (fn [{:keys [phase status]}]
-                   {:label (str (name phase)
-                                (case status
-                                  :running  (msg/t :phase/running)
-                                  :success  (msg/t :phase/passed)
-                                  :failed   (msg/t :phase/failed)
-                                  ""))
-                    :depth 1 :expandable? false})
-                 phases)
-       ;; Validation section
-           [{:label (msg/t :evidence/validation) :depth 0 :expandable? true}
-            {:label (if (get-in evidence [:validation :passed?])
-                      (msg/t :evidence/all-gates-passed)
-                      (msg/t :evidence/error-count
-                             {:count (count (get-in evidence [:validation :errors] []))}))
-             :depth 1 :expandable? false}]
-       ;; Policy section
-           [{:label (msg/t :evidence/policy) :depth 0 :expandable? true}
-            {:label (if (get-in evidence [:policy :compliant?])
-                      (msg/t :evidence/policy-compliant)
-                      (msg/t :evidence/policy-violations))
-             :depth 1 :expandable? false}]))))
+  (evidence/detail-nodes (:detail model)))
 
 ;------------------------------------------------------------------------------ Layer 1
 

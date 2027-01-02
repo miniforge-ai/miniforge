@@ -3,8 +3,7 @@
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.resource-cleanup.interrupt-cleanup-test
   (:require [ai.miniforge.resource-cleanup.interface :as cleanup]
-            [clojure.test :refer [deftest is]]
-            [slingshot.slingshot :refer [try+]]))
+            [clojure.test :refer [deftest is]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -20,14 +19,14 @@
   (body!))
 
 (defn- ^{:stratum 0} thrown-by [f]
-  (try+ (f) nil
-        (catch Object _ (:throwable &throw-context))))
+  (try (f) nil
+       (catch Throwable failure failure)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} existing-interrupt-does-not-prevent-release
   (let [released (atom false)]
-    (try+
+    (try
       (.interrupt (Thread/currentThread))
       (cleanup/finish! (constantly nil) (partial interruptible-release! released))
       (let [flagged? (.isInterrupted (Thread/currentThread))]
@@ -38,10 +37,10 @@
 (deftest ^{:stratum 1} failure-cleanup-completes-before-restoring-interrupt
   (let [released (atom false)
         original (InterruptedException. "fixture original interruption")]
-    (try+
+    (try
       (.interrupt (Thread/currentThread))
-      (let [caught (try+ (cleanup/after-failure! original (partial interruptible-release! released))
-                         (catch Object _ (:throwable &throw-context)))
+      (let [caught (try (cleanup/after-failure! original (partial interruptible-release! released))
+                        (catch Throwable failure failure))
             flagged? (.isInterrupted (Thread/currentThread))]
         (is @released)
         (is (identical? original caught))

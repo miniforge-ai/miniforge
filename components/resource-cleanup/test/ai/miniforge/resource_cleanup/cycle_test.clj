@@ -1,0 +1,44 @@
+;; Title: Miniforge.ai
+;; Copyright 2025-2027 Christopher Lester (christopher@miniforge.ai)
+;; Licensed under the Apache License, Version 2.0.
+(ns ai.miniforge.resource-cleanup.cycle-test
+  (:require [ai.miniforge.resource-cleanup.interface :as cleanup]
+            [clojure.test :refer [deftest is]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} cycle! []
+  (let [root (java.io.IOException.)
+        other (Exception.)]
+    (.initCause root other)
+    (.initCause other root)
+    root))
+
+(defn- ^{:stratum 0} bounded [operation]
+  (let [worker (future (try (operation) (catch Throwable failure failure)))]
+    (try (deref worker 3000 ::timeout)
+         (finally (future-cancel worker)))))
+
+(defn- ^{:stratum 0} fail! [failure] (throw failure))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} handles-only-thrown-values
+  (let [failure (cycle!)
+        fail (partial fail! failure)]
+    (doseq [value [nil false failure]]
+      (is (identical? value (cleanup/on-failure! (constantly value) (constantly ::unexpected)))))
+    (is (identical? failure (bounded #(cleanup/on-failure! fail identity))))
+    (is (= ::caught (bounded #(cleanup/on-failure! fail (constantly ::caught)))))))
+
+(deftest ^{:stratum 1} cyclic-operation-or-cleanup-failure-terminates
+  (doseq [primary? [true false]]
+    (let [failure (cycle!)
+          releases (atom 0)
+          operation #(when primary? (fail! failure))
+          release #(do (swap! releases inc) (when-not primary? (fail! failure)))
+          result (bounded #(cleanup/finish! operation release))]
+      (is (identical? failure result))
+      (is (= 1 @releases)))))
+
+(comment ::bounded-cyclic-cause-regression)

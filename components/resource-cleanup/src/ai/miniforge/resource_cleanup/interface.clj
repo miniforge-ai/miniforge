@@ -2,11 +2,19 @@
 ;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.resource-cleanup.interface
-  "Exception policy at owned-resource effect boundaries, not domain control flow."
+  "API surface class 1: internal Clojure exception policy at owned-resource
+   boundaries. Scoped propagation is local to the calling thread, never part
+   of a serialized EDN result or a wire protocol."
   (:require [ai.miniforge.resource-cleanup.boundary.critical :as critical]
             [ai.miniforge.resource-cleanup.boundary.operations :as operations]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} on-failure!
+  "Call operation with no arguments. Return its value unchanged.
+   If it throws, pass the original Throwable to handle! without traversing causes.
+   The handler owns classification and propagation. Args: [operation handle!]."
+  critical/on-failure!)
 
 (def ^{:stratum 0} find-cause
   "Find the first cause satisfying predicate; tolerate cycles and nil. Args: [predicate throwable]."
