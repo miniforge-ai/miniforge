@@ -14,8 +14,9 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} recovery-propagates-the-original-fatal-error-test
-  (let [fatal (AssertionError.)]
-    (doseq [failure [fatal (IOException. fatal)]]
+  (let [fatal (AssertionError.)
+        interrupted (doto (InterruptedException.) (.initCause fatal))]
+    (doseq [failure [fatal (IOException. fatal) interrupted (IOException. interrupted)]]
       (let [thrown (try+ (attempt-failure! (volatile! false) failure)
                          (catch Throwable cause cause))]
         (is (identical? fatal thrown))))))

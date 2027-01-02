@@ -17,7 +17,8 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} failed! [interrupted? failure]
-  (let [cause (cleanup/fatal-cause failure)]
+  (let [cause (or (cleanup/find-cause #(instance? Error %) failure)
+                  (cleanup/fatal-cause failure))]
     (cond
       (instance? InterruptedException cause) (do (vreset! interrupted? true) (refused :interrupted))
       cause (cleanup/propagate! cause)
