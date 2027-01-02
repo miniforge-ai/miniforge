@@ -8,6 +8,7 @@
             [ai.miniforge.phase-opsv.interface :as phase]
             [ai.miniforge.phase-opsv.kubernetes-forward-execution-fixtures :as forward]
             [ai.miniforge.phase-opsv.kubernetes-replica-trial-execution-fixtures :as trial]
+            [ai.miniforge.phase-opsv.kubernetes-sender-interrupt-fixtures :as interrupt]
             [clojure.test :refer [deftest is]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -82,6 +83,11 @@
       (confirm-refusal! (trial/execute fixture)))
     (is @interrupted)
     (is (true? (:retired? (retire!))))))
+
+(deftest ^{:stratum 1 :integration true} test-durable-sender-interrupts-waiting-caller
+  (doseq [[with-input execute! provider] interrupt/operations scenario interrupt/scenarios]
+    (native/call-with-root
+     (fn [root] (with-input (partial registered! root) (partial interrupt/check! execute! provider scenario))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

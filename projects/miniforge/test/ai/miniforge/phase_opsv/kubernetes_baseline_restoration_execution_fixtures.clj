@@ -56,8 +56,9 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} with-input [f]
-  (restoration/with-input (partial forward/with-runtime (partial configured f))))
+(defn ^{:stratum 1} with-input
+  ([f] (with-input forward/with-runtime f))
+  ([with-runtime f] (restoration/with-input (partial with-runtime (partial configured f)))))
 
 (defn ^{:stratum 1} execute-response [fixture pending on-read!]
   (let [issued (atom [])

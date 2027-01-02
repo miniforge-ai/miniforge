@@ -30,10 +30,10 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} execute! [operation native runtime input]
+(defn ^{:stratum 1} execute-with! [launch! operation native runtime input]
   (let [interrupted? (volatile! false)
         fatal (volatile! nil)
-        permit! (partial dispatch/launch-if-current! runtime)
+        permit! (partial launch! runtime)
         defer! #(vreset! fatal %)
         kind (assoc operation
                     :invoke (partial (:invoke operation) defer!)
@@ -43,5 +43,10 @@
       (let [result (account! kind runtime input fatal)]
         (if-let [error @fatal] (throw+ error) result))
       (finally (when @interrupted? (.interrupt (Thread/currentThread)))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} execute! [operation native runtime input]
+  (execute-with! dispatch/launch-if-current! operation native runtime input))
 
 (comment ::retain-the-original-error-outside-the-durable-record)

@@ -6,6 +6,9 @@
             [ai.miniforge.config.interface :as config]
             [ai.miniforge.effect-transaction.interface :as effect]
             [ai.miniforge.execution-grant.interface :as grant]
+            [ai.miniforge.phase-opsv.kubernetes-launch-fault-fixtures :as launch-fault]
+            [ai.miniforge.phase-opsv.kubernetes-baseline-restoration-execution-fixtures :as compensation]
+            [ai.miniforge.phase-opsv.boundary.kubernetes-effect-authorization :as authorization]
             [ai.miniforge.phase-opsv.boundary.kubernetes-forward-dispatch :as dispatch]
             [ai.miniforge.phase-opsv.boundary.kubernetes-effect-http :as http]
             [ai.miniforge.phase-opsv.boundary.kubernetes-load-provider :as provider]
@@ -25,9 +28,16 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(def ^{:stratum 0 :private true} transport-interruptions
+  [[:prepare [:proposed :committing :failed] 0]
+   [:prepared [:proposed :committing :failed] 0]
+   [:start [:proposed :committing :unknown-outcome] 0]
+   [:observe [:proposed :committing :unknown-outcome] 1]])
+
 (defn- ^{:stratum 0} prepare-and-change! [prepare change fixture reached? settings record]
   (let [prepared (prepare settings record)
-        report (trial/change! change fixture)]
+        report (launch-fault/change! change fixture)]
+    (when (= :local-fence change) (is (= :locally-fenced report)))
     (when (= :stop change) (is (false? (:effects-settled? report))))
     (when (= :revoke change) (is (some? (:grant/revoked-at report))))
     (reset! reached? true)
@@ -69,6 +79,9 @@
 (def ^{:stratum 0 :private true} gate-launch
   [phase/execute-kubernetes-load-start! start/mutations [:request :effect/id] :load/start-submission-refused])
 
+(def ^{:stratum 0 :private true} restoration-launch
+  [phase/execute-kubernetes-baseline-restoration! compensation/mutations [:request :effect/id] :replicas/submission-refused])
+
 (defn- ^{:stratum 0} confirmed! [[execute! mutations path] interruption fixture]
   (let [[suppressed current] (permit/submitted! execute! mutations (get-in fixture path) interruption fixture)]
     (is (= (if interruption [interruption] []) suppressed))
@@ -83,13 +96,17 @@
       (= :retry-return mode) failure
       :else (throw (java.io.IOException.)))))
 
-(defn- ^{:stratum 0} capture-stage! [stage fixture]
-  (letfn [(interrupt! [& _] (throw (InterruptedException.)))]
+(defn- ^{:stratum 0} capture-stage! [stage execute fixture wrap]
+  (letfn [(interrupt! [& _] (throw (wrap (InterruptedException.))))]
     (with-redefs [provider/prepare-handoff (if (= :admission stage) interrupt! provider/prepare-handoff)
-                  http/prepare (if (= :prepare stage) interrupt! http/prepare)
+                  replica/submit! (if (= :reconstruction stage) interrupt! replica/submit!)
+                  http/prepare (case stage
+                                 :prepare interrupt!
+                                 :prepared (partial launch-fault/interrupt-after-prepare! http/prepare)
+                                 http/prepare)
                   http/start! (if (= :start stage) interrupt! http/start!)
                   http/observe! (if (= :observe stage) interrupt! http/observe!)]
-      (faults/capture-interruption! (partial creation/execute fixture)))))
+      (faults/capture-interruption! (partial execute fixture)))))
 
 (defn- ^{:stratum 0} launch-fault! [execute! stage refusal fixture pending fatal starts]
   (let [commit! effect/commit-current!
@@ -171,24 +188,34 @@
 (defn- ^{:stratum 1} check-rejection! [execute writes reason fixture]
   (check-record! [:proposed :failed] reason fixture (attempt-record! writes 0 (execute fixture))))
 
-(defn- ^{:stratum 1} fatal-preflight! [[execute! mutations path] reason fixture]
-  (let [fatal (AssertionError.)
-        fail! (fn [& _] (throw fatal))
-        [[error interrupted?] calls] (with-redefs [provider/prepare-handoff fail!
-                                                   release/prepare-handoff fail!
-                                                   replica/prepare-handoff fail!]
-                                       (wire/with-response execute! fixture nil (constantly nil) permit/capture!))
-        record (effect/read-record (get-in fixture [:host/runtime :effects-directory]) (get-in fixture path))]
-    (is (identical? fatal error))
-    (is (false? interrupted?))
-    (is (empty? (mutations calls)))
-    (check-record! [:proposed :failed] reason fixture record)))
+(defn- ^{:stratum 1} fatal-provider!
+  ([operation fault reason fixture] (fatal-provider! operation fault reason identity fixture))
+  ([[execute! mutations path] fault reason wrap fixture]
+   (let [fatal (AssertionError.)
+         failure (wrap fatal)
+         started? (= :after-start fault)
+         states (cond
+                  started? [:proposed :committing :unknown-outcome]
+                  (= #'authorization/prepare-launch! fault) [:proposed :committing :failed]
+                  :else [:proposed :failed])
+         run! (partial wire/with-response execute! fixture nil (constantly nil) permit/capture!)
+         [[error interrupted?] calls] (if started?
+                                        (with-redefs [http/start! (partial permit/fail-after! http/start! failure)] (run!))
+                                        (with-redefs-fn {fault (fn [& _] (throw failure))} run!))
+         record (effect/read-record (get-in fixture [:host/runtime :effects-directory]) (get-in fixture path))]
+     (is (identical? fatal error))
+     (is (false? interrupted?))
+     (is (= (if started? 1 0) (count (mutations calls))))
+     (check-record! states reason fixture record))))
 
-(defn- ^{:stratum 1} interrupted! [stage states posts fixture]
-  (let [[attempt restored?] (capture-stage! stage fixture)
-        reason (when (= :admission stage) :load/preflight-interrupted)]
+(defn- ^{:stratum 1} interrupted! [execute writes [stage states expected wrap] fixture]
+  (let [[attempt restored?] (capture-stage! stage execute fixture (or wrap identity))
+        reason (case stage
+                 :admission :load/preflight-interrupted
+                 :reconstruction :recovery/preflight-interrupted
+                 nil)]
     (is restored?)
-    (check-record! states reason fixture (attempt-record! creation/posts posts attempt))))
+    (check-record! states reason fixture (attempt-record! writes expected attempt))))
 
 (deftest ^{:stratum 1} test-fatal-release-escapes-after-disposal-audit-and-revocation
   (trial/with-executable (partial confirmed! replica-launch nil))
@@ -215,10 +242,28 @@
     (doseq [stage [:first :prepare :before :nil-start :submitted]]
       (creation/with-creatable (partial settlement! pod-launch stage refusal)))))
 
+(deftest ^{:stratum 2} wrapped-causes-retain-original-failure-and-submission-state-test
+  (let [wrap #(java.io.IOException. ^Throwable %)]
+    (creation/with-creatable (partial fatal-provider! pod-launch #'provider/prepare-handoff :load/preflight-unavailable wrap))
+    (compensation/with-input (partial fatal-provider! restoration-launch #'replica/submit! :recovery/preflight-unavailable wrap))
+    (compensation/with-input (partial fatal-provider! restoration-launch :after-start nil wrap))
+    (creation/with-creatable (partial fatal-provider! pod-launch #'authorization/prepare-launch! (peek pod-launch) wrap))
+    (creation/with-creatable (partial interrupted! creation/execute creation/posts [:admission [:proposed :failed] 0 wrap]))
+    (compensation/with-input (partial interrupted! compensation/execute compensation/mutations
+                                      [:reconstruction [:proposed :failed] 0 wrap]))))
+
 (deftest ^{:stratum 2} fatal-preflight-settles-before-rethrowing-without-entering-dispatch
-  (trial/with-executable (partial fatal-preflight! replica-launch :replicas/preflight-unavailable))
-  (creation/with-creatable (partial fatal-preflight! pod-launch :load/preflight-unavailable))
-  (start/with-startable (partial fatal-preflight! gate-launch :load/preflight-unavailable)))
+  (trial/with-executable (partial fatal-provider! replica-launch #'replica/prepare-handoff :replicas/preflight-unavailable))
+  (creation/with-creatable (partial fatal-provider! pod-launch #'provider/prepare-handoff :load/preflight-unavailable))
+  (start/with-startable (partial fatal-provider! gate-launch #'release/prepare-handoff :load/preflight-unavailable)))
+
+(deftest ^{:stratum 2} restoration-distinguishes-fatal-preflight-from-possible-submission
+  (compensation/with-input (partial fatal-provider! restoration-launch #'replica/submit! :recovery/preflight-unavailable))
+  (compensation/with-input (partial fatal-provider! restoration-launch :after-start nil)))
+
+(deftest ^{:stratum 2} fatal-launch-authorization-fails-before-submission-and-revokes-the-grant
+  (doseq [[with-input operation] [[creation/with-creatable pod-launch] [compensation/with-input restoration-launch]]]
+    (with-input (partial fatal-provider! operation #'authorization/prepare-launch! (peek operation)))))
 
 (deftest ^{:stratum 2} test-returned-revocation-failure-survives-fatal-release-without-provider-data
   (doseq [mode [:return :retry-throw :retry-return :retry-success]
@@ -229,16 +274,23 @@
   (doseq [expired? [true false]]
     (creation/with-creatable (partial release-io-failure! expired?))))
 
+(deftest ^{:stratum 2} test-loss-of-attempt-after-preparation-prevents-each-forward-mutation
+  (doseq [change [:transfer :durable-stop :local-fence]]
+    (trial/with-executable (partial check-refusal! trial/execute trial/mutations change))
+    (start/with-startable (partial check-refusal! start/execute start/mutations change))
+    (creation/with-creatable (partial check-refusal! creation/execute creation/posts change))))
+
 (deftest ^{:stratum 2} test-authority-loss-during-preparation-refuses-creation-and-gate-release
   (doseq [change [:stop :expiry :revoke :policy]]
     (creation/with-creatable (partial check-refusal! creation/execute creation/posts change))
     (start/with-startable (partial check-refusal! start/execute start/mutations change))))
 
 (deftest ^{:stratum 2} test-interrupt-restored-only-after-record-audit-and-revocation
-  (let [submitted [:proposed :committing :unknown-outcome]]
-    (doseq [[stage states posts] [[:admission [:proposed :failed] 0]
-                                  [:prepare [:proposed :committing :failed] 0]
-                                  [:start submitted 0] [:observe submitted 1]]]
-      (creation/with-creatable (partial interrupted! stage states posts)))))
+  (doseq [fault (cons [:admission [:proposed :failed] 0] transport-interruptions)]
+    (creation/with-creatable (partial interrupted! creation/execute creation/posts fault))))
+
+(deftest ^{:stratum 2} test-recovery-restores-interruption-after-audit-and-revocation
+  (doseq [fault (cons [:reconstruction [:proposed :failed] 0] transport-interruptions)]
+    (compensation/with-input (partial interrupted! compensation/execute compensation/mutations fault))))
 
 (comment (clojure.test/run-tests 'ai.miniforge.phase-opsv.kubernetes-load-launch-integration-test))

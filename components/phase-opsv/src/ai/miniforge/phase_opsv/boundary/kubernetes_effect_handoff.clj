@@ -3,10 +3,10 @@
 (ns ai.miniforge.phase-opsv.boundary.kubernetes-effect-handoff
   "Preserve fatal failures without losing the transport's submission status."
   (:require [ai.miniforge.effect-transaction.interface :as effect]
-            [ai.miniforge.phase-opsv.boundary.http-transport :as transport]
+            [ai.miniforge.phase-opsv.boundary.kubernetes-launch :as launch]
             [ai.miniforge.phase-opsv.boundary.kubernetes-effect-http :as http]
+            [ai.miniforge.phase-opsv.boundary.kubernetes-launch-failure :as critical]
             [ai.miniforge.phase-opsv.exception-policy :as exceptions]
-            [ai.miniforge.resource-cleanup.interface :as cleanup]
             [slingshot.slingshot :refer [throw+ try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -17,13 +17,13 @@
 
 (defn- ^{:stratum 0} preflight! [prepare! defer! interrupted? interrupted unavailable]
   ;; Only preparation is inside this catch. It cannot submit the mutation.
-  (try+ (prepare!)
+  (try+ (critical/call! prepare!)
         (catch InterruptedException _ (vreset! interrupted? true) interrupted)
         (catch Error fatal (defer! fatal) unavailable)
         (catch exceptions/nonfatal? _ unavailable)))
 
 (defn- ^{:stratum 0} preserve-fatal! [stage defer! operation value]
-  (try+ (operation value)
+  (try+ (critical/call! #(operation value))
         (catch Error error
           ;; Once submission is possible the provider must settle uncertainty first.
           (if (#{::starting ::submitted} @stage)
@@ -31,24 +31,11 @@
             (reset! stage error))
           (throw+ error))))
 
-(defn- ^{:stratum 0} start-once! [stage prepared owned]
+(defn- ^{:stratum 0} submit! [stage prepared]
   (when (compare-and-set! stage ::admitting ::starting)
     (let [handle (http/start! prepared)]
       (reset! stage (if handle ::submitted ::not-submitted))
-      (vreset! owned handle))))
-
-(defn- ^{:stratum 0} with-permit! [stage start! permit!]
-  (let [owned (volatile! nil)
-        submit! #(start! owned)]
-    (try+
-      (permit! submit!)
-      @owned
-      (catch Object _
-        (if-let [pending (::http/pending @owned)]
-          (cleanup/after-failure! (:throwable &throw-context) (partial transport/release! pending))
-          (throw+)))
-      ;; A permit that exited without calling submit! cannot launch a late request.
-      (finally (compare-and-set! stage ::admitting ::not-submitted)))))
+      handle)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -59,8 +46,9 @@
 (defn- ^{:stratum 1} launch! [stage settings record permit! defer!]
   ;; Authority can lapse during preparation. Only a normal nil return proves no submission after entering start!.
   (try+
-    (when-let [prepared (http/prepare settings record)]
-      (with-permit! stage (partial start-once! stage prepared) permit!))
+    (when-let [prepared (critical/call! #(http/prepare settings record))]
+      (try+ (launch/start! permit! (partial submit! stage prepared))
+            (finally (compare-and-set! stage ::admitting ::not-submitted))))
     (catch Error error
       ;; Preparation failed or start! returned nil. A throwing start! remains uncertain.
       (if (#{::admitting ::not-submitted} @stage) (do (defer! error) nil) (throw+)))
@@ -83,7 +71,8 @@
   (let [stage (atom ::admitting)
         protect #(partial preserve-fatal! stage defer! %)
         start! (partial launch! stage settings record permit! defer!)
-        result (effect/call-with-provider-handoff! (protect dispatch) start! (protect observe!) diagnostics)]
+        observe (partial launch/observe! observe!)
+        result (effect/call-with-provider-handoff! (protect dispatch) start! (protect observe) diagnostics)]
     (if (instance? Error @stage) (throw+ @stage) result)))
 
 (comment ::fatal-errors-before-transport-survive-provider-accounting)

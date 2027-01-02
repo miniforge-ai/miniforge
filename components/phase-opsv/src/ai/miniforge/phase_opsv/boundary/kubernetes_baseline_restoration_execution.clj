@@ -5,24 +5,19 @@
   "API surface class 1: independently governed compensation, not verified recovery."
   (:require [ai.miniforge.phase-opsv.boundary.kubernetes-baseline-restoration :as proposal]
             [ai.miniforge.phase-opsv.boundary.kubernetes-baseline-restoration-provider :as native]
-            [ai.miniforge.phase-opsv.boundary.kubernetes-forward-execution :as execution]
+            [ai.miniforge.phase-opsv.boundary.kubernetes-forward-handoff :as execution]
             [ai.miniforge.phase-opsv.boundary.kubernetes-provider-handoff :as handoff]
             [ai.miniforge.phase-opsv.boundary.kubernetes-recovery-admission :as admission]
             [ai.miniforge.phase-opsv.boundary.kubernetes-grant-issuer :as issuer]
             [ai.miniforge.phase-opsv.boundary.kubernetes-recovery-dispatch :as dispatch]
             [ai.miniforge.phase-opsv.boundary.kubernetes-recovery-effect-admission :as effect-admission]
             [ai.miniforge.phase-opsv.kubernetes-baseline-restoration-schema :as schema]
-            [ai.miniforge.phase-opsv.kubernetes-forward-operation :as kind]
-            [ai.miniforge.phase-opsv.kubernetes-provider-runtime :as provider]))
+            [ai.miniforge.phase-opsv.kubernetes-forward-operation :as kind]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} prepare! [ready input]
   (proposal/prepare! (:context ready) input))
-
-(defn- ^{:stratum 0} restore! [ctx input record dispatch]
-  (let [runtime (provider/from-input ctx input)]
-    (native/invoke! handoff/dispatch! runtime record dispatch)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -32,9 +27,8 @@
     :readiness admission/restoration-readiness!
     :prepare prepare!
     :admit effect-admission/admit!
-    :native restore!
     :issue issuer/recovery!
-    :invoke dispatch/invoke!
+    :invoke dispatch/admit-recovery!
     :track-commit dispatch/track-commit!
     :material [:native-baseline-restoration-readiness :opsv-verification-report :opsv/native-baseline-restoration-readiness]
     :observation-key :recovery/effect-admission
@@ -43,7 +37,7 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} apply! [runtime input]
-  (execution/execute-forward! operation runtime input))
+  (execution/execute-with! dispatch/launch-if-current! operation (partial handoff/compensate! native/invoke!) runtime input))
 
 (comment
   (apply! {} {}))
