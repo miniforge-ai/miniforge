@@ -9,8 +9,7 @@
             [ai.miniforge.event-stream.interface :as events]
             [ai.miniforge.workflow-identity.interface.generations :as generations]
             [clojure.java.io :as io]
-            [malli.core :as m]
-            [slingshot.slingshot :refer [try+]]))
+            [malli.core :as m]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -51,8 +50,8 @@
 
 (defn ^{:stratum 2} publish! [{:keys [controller publish-rewind!] :as host}
                               {:keys [owner selection draft files request phase] :as write}]
-  (try+
-    (when (approved? host write)
+  (failure/attempt!
+   #(when (approved? host write)
       (let [publish! (fn [manifest data]
                        ;; An unconfirmed snapshot must leave the protected slot pending.
                        (let [readback (publish-rewind! selection phase manifest data)]
@@ -61,9 +60,6 @@
         (when (and result (not= (:reference selection) (:reference result))
                    (state/unchanged? host request result))
           result)))
-    (catch InterruptedException _
-      (.interrupt (Thread/currentThread))
-      nil)
-    (catch failure/nonfatal? _ nil)))
+   (constantly nil)))
 
 (comment ::publication-before-transfer)

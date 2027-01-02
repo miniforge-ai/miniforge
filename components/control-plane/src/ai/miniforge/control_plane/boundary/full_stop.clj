@@ -8,8 +8,7 @@
             [ai.miniforge.control-plane.full-stop-policy :as policy]
             [ai.miniforge.control-plane.full-stop-schema :as schema]
             [ai.miniforge.control-plane.messages :as messages]
-            [ai.miniforge.workflow-identity.interface :as identity]
-            [slingshot.slingshot :refer [try+]]))
+            [ai.miniforge.workflow-identity.interface :as identity]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -54,14 +53,11 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} authorize! [host action]
-  (try+
-    (let [session (when (schema/valid-action? action) ((:authenticate! host)))]
+  (failure/attempt!
+   #(let [session (when (schema/valid-action? action) ((:authenticate! host)))]
       (if (and session (policy/current-session? action session ((:clock host))))
         (decide! host action session)
         (refused)))
-    (catch InterruptedException _
-      (.interrupt (Thread/currentThread))
-      (unavailable))
-    (catch failure/nonfatal? _ (unavailable))))
+   unavailable))
 
 (comment (authorize! nil nil))

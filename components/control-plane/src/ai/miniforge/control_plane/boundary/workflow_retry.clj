@@ -7,8 +7,7 @@
             [ai.miniforge.control-plane.boundary.workflow-continuation :as continuation]
             [ai.miniforge.control-plane.continuation :as state]
             [ai.miniforge.control-plane.full-stop-failure :as failure]
-            [ai.miniforge.control-plane.messages :as messages]
-            [slingshot.slingshot :refer [try+]]))
+            [ai.miniforge.control-plane.messages :as messages]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -47,8 +46,8 @@
            :retain-resume! (partial confirmed-receipt retain-resume! plan confirmed))))
 
 (defn ^{:stratum 1} plan! [{:keys [stop-flag retain-retry!] :as host} request actor]
-  (try+
-    (let [{:keys [owner claims selection stream]}
+  (failure/attempt!
+   #(let [{:keys [owner claims selection stream]}
           (when (some? actor) (state/load-resumable host request actor))
           stopped? (when owner (stop-flag (:workflow/id owner)))
           plan (when owner (assertion owner selection (:execution/mode claims) (count stream)))]
@@ -56,30 +55,25 @@
                (true? (retain-retry! actor plan)))
         plan
         (refused)))
-    (catch InterruptedException _
-      (.interrupt (Thread/currentThread))
-      (uncertain))
-    (catch failure/nonfatal? _ (uncertain))))
+   uncertain))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} retry! [{:keys [read-retry!] :as host} id plan actor]
-  (try+
-    (if (and (uuid? id) (some? actor) (map? plan) (not (record? plan))
-             (= id (:workflow/id plan)) (contains? #{:local :governed} (:execution/mode plan))
-             (every? #(fn? (% host)) [:read-history! :read-retry! :consume-retry! :retain-resume!])
-             (= plan (read-retry! actor id)))
-      (let [request (select-keys plan [:workflow/id :workflow/identity-digest :execution/mode])
-            confirmed (volatile! nil)
-            result (continuation/resume! (child-host host plan confirmed) request actor)]
-        (cond
-          (anomaly/any-anomaly? result) result
-          (and (true? result) @confirmed) @confirmed
-          :else (uncertain)))
-      (refused))
-    (catch InterruptedException _
-      (.interrupt (Thread/currentThread))
-      (uncertain))
-    (catch failure/nonfatal? _ (uncertain))))
+  (failure/attempt!
+   (fn []
+     (if (and (uuid? id) (some? actor) (map? plan) (not (record? plan))
+              (= id (:workflow/id plan)) (contains? #{:local :governed} (:execution/mode plan))
+              (every? #(fn? (% host)) [:read-history! :read-retry! :consume-retry! :retain-resume!])
+              (= plan (read-retry! actor id)))
+       (let [request (select-keys plan [:workflow/id :workflow/identity-digest :execution/mode])
+             confirmed (volatile! nil)
+             result (continuation/resume! (child-host host plan confirmed) request actor)]
+         (cond
+           (anomaly/any-anomaly? result) result
+           (and (true? result) @confirmed) @confirmed
+           :else (uncertain)))
+       (refused)))
+   uncertain))
 
 (comment ::explicit-plan-no-snapshot)
