@@ -1,0 +1,36 @@
+{:spec/title "Attach authoritative policy references at data intake"
+
+ :spec/description
+ "Bind customer, deployment and licensed-source terms to the exact input
+  versions used by the factory. Resolve policies from trusted intake rules
+  for repository content, attachments, task text and imported knowledge.
+  Store versioned clauses with authority and provenance outside the model
+  channel. Publish a record for use only once its owner, rights, provenance
+  and policy are durably linked. Use step 3c ownership and sidecars for
+  immutable historical material."
+
+ :spec/intent {:type :feature
+               :scope ["components/policy-clause/**" "components/policy-pack/**" "components/artifact/**"
+                       "components/knowledge/**" "components/context-pack/**" "components/ledger-store/**"]}
+
+ :spec/constraints
+ ["Only authenticated policy administrators may change their own terms. Audit revisions and preserve historical references."
+  "Treat secret and PII detection as additional restrictions. A clean scan or model assertion cannot establish public status."]
+
+ :spec/acceptance-criteria
+ ["An interrupted write leaves no readable input without a resolvable policy."
+  "Two customers sharing a repository retain independent applicable clauses."
+  "A new content version cannot reuse classification for different bytes without trusted revalidation."
+  "An absent legacy policy quarantines the record without rewriting sealed history."
+  "An unauthorized policy update leaves the active revision unchanged."
+  "A missing policy store prevents release of the affected input."]
+
+ :spec/priority
+ {:tier :high :theme :ariadne-disclosure
+  :axes #{:correctness :governance-credibility}
+  :rationale "Runtime inheritance needs authoritative source labels before any agent receives the data."
+  :blocks ["ariadne-context-lineage.spec.edn"]
+  :blocked-by ["ariadne-disclosure-clauses.spec.edn"
+               "ariadne-owned-records.spec.edn"]}
+
+ :spec/workflow-type :canonical-sdlc}

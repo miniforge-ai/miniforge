@@ -1,0 +1,38 @@
+{:spec/title "Issue and recheck authority for an exact model request"
+
+ :spec/description
+ "Build the trusted issuer between the disclosure decision and model
+  dispatch. Derive approval inputs from retained context and the final
+  provider request. Bind the authenticated principal, run, attempt,
+  capability version, resolved account and destination, exact rendered
+  content, policy digest and revisions to a signed decision and scoped
+  spend grant. Reuse the effect transaction claim and receipt machinery.
+  Expose a common admission operation for the transport adapters."
+
+ :spec/intent {:type :feature
+               :scope ["components/policy/**" "components/decision-envelope/**" "components/execution-grant/**"
+                       "components/effect-transaction/**" "components/llm/**" "projects/miniforge-core/deps.edn"
+                       "projects/miniforge/deps.edn"]}
+
+ :spec/constraints
+ ["Recheck current relations, policy, engagement, grant ancestry, expiry and cancellation at the dispatch claim. Fail closed on unavailable authority."
+  "Fence concurrent revocation and dispatch. Never automatically replay a possibly delivered request."]
+
+ :spec/acceptance-criteria
+ ["A request without a complete trusted input manifest receives no spend authority."
+  "Changing the final payload or binding after approval invalidates the claim."
+  "A policy revision between preparation and claim requires a fresh decision."
+  "Revoking a parent before the dispatch claim prevents the provider callback."
+  "Two claimants for one authorized attempt can start at most one provider call."
+  "A revocation after dispatch preserves the original receipt and blocks the next attempt."
+  "An unmet approval obligation prevents dispatch even with a valid spend grant."]
+
+ :spec/priority
+ {:tier :high :theme :ariadne-disclosure
+  :axes #{:correctness :governance-credibility}
+  :rationale "Transport adapters need one trusted issuer and commit boundary for the exact bytes they release."
+  :blocks []
+  :blocked-by ["ariadne-context-lineage.spec.edn"
+               "ariadne-disclosure-receipts.spec.edn"]}
+
+ :spec/workflow-type :canonical-sdlc}
