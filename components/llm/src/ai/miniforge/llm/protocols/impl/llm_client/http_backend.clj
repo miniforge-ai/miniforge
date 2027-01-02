@@ -117,7 +117,7 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} request-endpoint
+(defn ^{:stratum 1} request-endpoint
   "Resolve the request URL. Gemini embeds the model in the URL path
    (`:model-in-url?`); the other providers take it in the body."
   [backend-config request config]
@@ -185,8 +185,8 @@
    endpoint; the direct API-key providers (:anthropic-api /
    :openai-api / :gemini-api / :openrouter) for builds where CLI-agent
    backends are unavailable; and :openai-compat, any server speaking
-   the OpenAI wire shape, keyed or not. `config` is the client config — only `:api-key` is
-   read from it here; the caller (`complete-impl` /
+   the OpenAI wire shape, keyed or not. Client config supplies the API
+   key and any supported base URL override. The caller (`complete-impl` /
    `complete-stream-impl`) has already merged the config `:model` into
    `request`, which is where this fn and the body builders read it."
   [backend-config request config]
