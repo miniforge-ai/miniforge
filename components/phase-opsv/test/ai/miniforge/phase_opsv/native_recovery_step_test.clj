@@ -9,6 +9,11 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(def ^{:stratum 0 :private true} scheduling-allowance-ms
+  "Three seconds for a future to start on a loaded runner. The in-memory
+   classifier does not sleep, poll Kubernetes or wait for provider I/O."
+  3000)
+
 (defn- ^{:stratum 0} attempt-failure! [interrupted? failure]
   (step/attempt! interrupted? #(throw failure)))
 
@@ -52,7 +57,7 @@
                             [(InterruptedException.) [:interrupted true false]]
                             [(Error.) [:original false false]]]]
     (let [worker (future (observe-cycle cause))]
-      (try+ (is (= expected (deref worker 3000 ::timeout)))
+      (try+ (is (= expected (deref worker scheduling-allowance-ms ::timeout)))
             (finally (future-cancel worker))))))
 
 (comment ::defer-interruption-until-settlement)
