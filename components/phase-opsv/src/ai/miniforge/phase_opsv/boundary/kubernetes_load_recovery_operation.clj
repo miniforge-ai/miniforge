@@ -7,29 +7,24 @@
             [ai.miniforge.phase-opsv.boundary.kubernetes-recovery-dispatch :as dispatch]
             [ai.miniforge.phase-opsv.boundary.kubernetes-recovery-effect-admission :as effect-admission]
             [ai.miniforge.phase-opsv.kubernetes-forward-operation :as kind]
-            [ai.miniforge.phase-opsv.kubernetes-load-stop-schema :as schema]
-            [ai.miniforge.phase-opsv.kubernetes-provider-runtime :as provider]))
+            [ai.miniforge.phase-opsv.kubernetes-load-stop-schema :as schema]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} prepare! [constructor ready input]
   (constructor (:context ready) input))
 
-(defn- ^{:stratum 0} mutate! [native ctx input record dispatch]
-  (native (provider/from-input ctx input) record dispatch))
-
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} definition [operation constructor native material]
+(defn ^{:stratum 1} definition [operation constructor material]
   (kind/definition schema/Input
     :effect-id :effect/id
     :readiness (partial admission/readiness! operation)
     :prepare (partial prepare! constructor)
     :admit effect-admission/admit!
-    :native (partial mutate! native)
     :issue issuer/recovery!
+    :invoke dispatch/admit-recovery!
     :track-commit dispatch/track-commit!
-    :invoke dispatch/invoke!
     :material material
     :observation-key :recovery/effect-admission
     :material-observation-key :recovery/effect-admission))

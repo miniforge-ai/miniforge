@@ -13,16 +13,23 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} matches? [proposal plan owned]
+(defn ^{:stratum 1} ready? [operation input plan owned]
+  (when-let [[_ permitted?] (get operations operation)]
+    (permitted? input plan owned)))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} matches? [proposal plan owned]
   (let [scope (:opsv/experiment proposal)
-        [request permitted?] (get operations (:opsv/operation scope))
+        operation (:opsv/operation scope)
+        [request] (get operations operation)
         input {:effect/id (:effect/id proposal)}
         uid (get-in owned [:load/pod "metadata" "uid"])
         resource (assoc (get-in plan [:recovery/load :resource]) :uid uid)]
     (and request
          (= :effect/load-test (:effect/class proposal))
          (= [resource] (:opsv/resources scope))
-         (permitted? input plan owned)
+         (ready? operation input plan owned)
          (= (request owned) (:kubernetes/request proposal)))))
 
 (comment ::reuse-canonical-request-factories-for-current-uid-revision-and-quiescence-admission)

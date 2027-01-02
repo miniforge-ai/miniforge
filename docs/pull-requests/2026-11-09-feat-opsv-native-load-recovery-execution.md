@@ -13,9 +13,10 @@ load resources using separate current recovery authority.
 
 ## Motivation
 
-N7 §5.5 requires bounded load compensation after every trial exit, even when
-forward authority is revoked. An acknowledged stop or delete is not proof of
-termination or resource absence.
+N7 §5.5 requires separately authorized load compensation on ordinary exits,
+even when forward authority is revoked. An N8 §3.5 full stop prohibits that
+compensation. A stop or delete acknowledgment proves neither termination
+nor resource absence.
 
 ## Changes in Detail
 
@@ -28,17 +29,72 @@ Separate runtime-owned operation permission and an exact current N4 effect
 decision precede issuance and are checked again at dispatch. Plan approval alone
 cannot authorize either effect. Reuse canonical request factories to bind fresh
 UID/resource-version preconditions without copying native payloads.
-Share physical-root-bound reads with resource absence observation, and share
-fixed recovery-slot matching with baseline restoration. Code-owned operation
+Use one deadline for the cluster, namespace and Pod checks. Reuse
+fixed recovery-slot matching from baseline restoration. Code-owned operation
 factories select constructors, admission, exact authority and native dispatch.
+Both operations use the retained attempt's recovery issuer and commit tracker
+from #3180. The stop and cleanup tests fence the run after the durable claim
+and require zero provider mutations.
+After HTTP preparation the launch coordinator rechecks the same attempt,
+current permission, grant and full-stop fence. Response observation runs
+outside the permit. The shared recovery handoff defers interruption until
+the transaction can record its outcome and revoke unused authority.
 
 ## Testing Plan
 
 Compose real plan retention, native ownership, grant issuance, transactions,
 journal and evidence with simulated HTTP. Cover revoked forward authority,
 current policy, exact live UID/revision, quiescence, replay, uncertainty and
-publication failures. Run strict design checks, affected JVM products and fresh
-source/isolated-package validation under the serial protocol.
+publication failures. Expire the deadline after both root reads and require
+no Pod request, grant or transaction. Run strict design checks, affected
+JVM products and fresh source and isolated package validation serially.
+
+Reject permission claims in both the request and ownership settings before
+reading the provider or issuing a grant. After preparation, cancel permission,
+revoke or expire the grant, transfer the attempt and apply local or durable
+full stops. Check that no PATCH or DELETE starts. Interrupt preparation,
+start and observation separately; verify the journal matches the stored
+outcome and that the caller receives the interrupt after cleanup.
+Inject a fatal error while reconstructing each operation and again after
+a simulated write. Expect zero writes and a failed record in the first
+case, one write and an unknown outcome in the second. Verify audit order,
+grant revocation and propagation of the original error in both cases.
+
+### January 1 integration checks
+
+The latest local integration included #3831, #3840 and the tests in
+this change. It passed 81 JVM tests (3,513 assertions). The CLI and
+TUI both loaded the recovery operations. All 71 checked sources and
+resources matched the isolated CLI package. The package passed 60 tests
+(4,385 assertions) without a production source overlay.
+Package SHA-256: `24d44cc449ab7d7bc46abc8f0e6e7cec7631d2bc754035bb024c0fd94d84e1df`.
+
+In a separate earlier build, four native attempt-control tests passed
+503 assertions each on the JVM and the isolated Babashka package. They
+used standard timeouts, real qualified local storage and simulated HTTP.
+The durable fence blocked both writes after a full stop without a local
+notification. These checks do not qualify a deployment or a host.
+Earlier package SHA-256: `bbf35420021d0103859dc86f22bbbe82bd0c8978482dc48f1ed3edfce055e21d`.
+
+### Earlier January 1 recovery validation
+
+The local integration of both child handoffs, guarded launch, the shared
+ownership deadline and this change passed 48 JVM tests (2,110 assertions).
+Both CLI and TUI loaded the recovery operations. The isolated CLI package
+matched all 42 changed production sources and resources, then passed 25
+tests (2,596 assertions) without a production source overlay.
+Package SHA-256: `fd324a2cfd944fe59ec3a3cae37af0751b3093f04e2810f2e12c61b50487f036`.
+
+The additional native storage regression uses the standard provider
+timeout. Each allowed control submitted one simulated request. A durable
+full stop after request preparation, without local notification, prevented
+both stop and cleanup. Each transaction recorded failure and revoked its
+grant. The three races passed 139 assertions on each of the JVM and the
+isolated Babashka package. This tests the host's dispatch boundary, not
+live Kubernetes containment or Pod termination.
+
+### Earlier revisions
+
 The initial native source and isolated-package matrix passed 196 tests /
 6,420 assertions and 27 meaningful faults per mode.
 After integrating the reviewed exact-effect admission prerequisite, both
@@ -87,12 +143,15 @@ pre-issuance payload preconditions. The tested package SHA-256 is
 
 ## Related Issues/PRs
 
-Builds on merged #2498, independently governed baseline restoration. Merged main
-is integrated without changing the validated implementation or test tree.
+Builds on #2498, #3180, the native provider handoffs (#3158 and #3075)
+and the guarded staging launch (#3831). It uses the shared
+[owned Pod observation](2027-01-01-fix-opsv-owned-pod-observation.md).
+The January 1 results cover the local attempt-control integration. The
+earlier package and fault-injection results do not cover these changes.
 
 ## Checklist
 
 - [x] Implement exact independently authorized stop and cleanup.
-- [x] Validate source, JVM products, package and meaningful guard-removal checks.
+- [ ] Revalidate the current source, consuming products and isolated package.
 - [x] Complete root adversarial and applicable standards review.
 - [ ] Signed commits, current-head full review, all CI and owner merge.

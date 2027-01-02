@@ -23,11 +23,15 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} delete! [runtime record dispatch]
+(defn ^{:stratum 1} invoke! [send! runtime record dispatch]
   (anomaly/let-ok [configured (admission/admit runtime record dispatch valid-arguments? :load/invalid-cleanup-provider)
                    _canonical (admission/reconstruct! runtime record cleanup/prepare! :load/cleanup-request-refused)]
-    (handoff/dispatch! dispatch configured record #{transport/success-status transport/accepted-status}
-                       outcome/report outcome/refused (diagnostics))))
+    (send! dispatch configured record #{transport/success-status transport/accepted-status}
+           outcome/report outcome/refused (diagnostics))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(def ^{:stratum 2} delete! (partial invoke! handoff/dispatch!))
 
 (comment
   (delete! {} {} identity))
