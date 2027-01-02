@@ -2,7 +2,6 @@
 ;; Copyright 2025-2027 Christopher Lester. Licensed under Apache 2.0.
 (ns ai.miniforge.phase-opsv.native-publication-cleanup-integration-test
   (:require [ai.miniforge.artifact.publication-files :as files]
-            [ai.miniforge.artifact.publication-fixtures :as fixture]
             [ai.miniforge.file-durability.io :as disk]
             [ai.miniforge.phase-opsv.boundary.native-report-publication :as native]
             [ai.miniforge.phase-opsv.kubernetes-load-quiescence-material :as quiescence]
@@ -37,4 +36,5 @@
 
 (deftest ^{:stratum 2} native-write-failure-cleans-up-before-propagating
   (doseq [cause [(Error.) (InterruptedException.)]]
-    (fixture/with-directory (partial check-write cause))))
+    (fs/with-temp-dir [dir {}]
+      (check-write cause (str (fs/real-path dir))))))
