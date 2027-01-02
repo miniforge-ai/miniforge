@@ -52,9 +52,8 @@
         (refused :invalid-input)
         (anomaly/let-ok [admitted (admission/admit! ctx input)]
           (if (material/allowed? admitted) (read-admitted! ctx admitted id) (refused :unauthorized)))))
-    (catch InterruptedException interrupted
-      (.interrupt (Thread/currentThread))
-      (throw interrupted))
-    (catch exception-policy/nonfatal? _ (refused :unavailable))))
+    (catch Object _
+      (exception-policy/propagate-critical! (:throwable &throw-context))
+      (refused :unavailable))))
 
 (comment ::no-old-envelope-returned-as-effect-authority-no-stale-approval-cache)

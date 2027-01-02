@@ -13,10 +13,8 @@
   ;; Both acquisition and measurement preserve fatal errors and cancellation.
   (try+
     (operation adapter request)
-    (catch InterruptedException interrupted
-      (.interrupt (Thread/currentThread))
-      (throw interrupted))
-    (catch exception-policy/nonfatal? _
+    (catch Object _
+      (exception-policy/propagate-critical! (:throwable &throw-context))
       (anomaly/anomaly :unavailable (msg/ts :verification/failed) {}))))
 
 (comment ::adapter-exception-boundary)

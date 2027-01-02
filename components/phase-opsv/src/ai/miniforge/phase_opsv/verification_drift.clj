@@ -45,10 +45,8 @@
   ;; Preserve cancellation and fatal JVM outcomes at the adapter boundary.
   (try+
     (when-let [stream (context/stream ctx)] (publish! ctx stream drift))
-    (catch InterruptedException interrupted
-      (.interrupt (Thread/currentThread))
-      (throw interrupted))
-    (catch exception-policy/nonfatal? _
+    (catch Object _
+      (exception-policy/propagate-critical! (:throwable &throw-context))
       (anomaly/anomaly :unavailable (msg/ts :event/publication-failed) {}))))
 
 ;------------------------------------------------------------------------------ Layer 2

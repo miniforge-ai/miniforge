@@ -64,10 +64,9 @@
    (try+
      (anomaly/let-ok [admitted (admit! runtime plan)]
        (read-owned! (:settings admitted) (:load/creation-record admitted) deadline))
-     (catch InterruptedException interrupted
-       (.interrupt (Thread/currentThread))
-       (throw interrupted))
-     (catch exceptions/nonfatal? _ (refused :unavailable)))))
+     (catch Object _
+       (exceptions/propagate-critical! (:throwable &throw-context))
+       (refused :unavailable)))))
 
 (comment
   (read! {} {}))

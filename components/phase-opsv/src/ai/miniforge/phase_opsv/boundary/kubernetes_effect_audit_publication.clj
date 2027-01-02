@@ -30,9 +30,9 @@
   (let [bundle-id (get-in ctx [:execution/input :opsv/evidence-bundle-id])
         draft (event/draft ctx (context/stream ctx) bundle-id (model/payload record decision))
         failure (try+ (delivery/emit! ctx (context/stream ctx) draft)
-                      (catch InterruptedException interrupted
-                        (.interrupt (Thread/currentThread)) (throw interrupted))
-                      (catch exceptions/nonfatal? _ (failed record)))]
+                      (catch Object _
+                        (exceptions/propagate-critical! (:throwable &throw-context))
+                        (failed record)))]
     (if (anomaly/anomaly? failure)
       (assoc-in failure [:anomaly/data :opsv/disposition-event] draft)
       record)))
@@ -45,10 +45,9 @@
       (if (anomaly/anomaly? result)
         (assoc-in result [:anomaly/data :effect/transaction] record)
         result))
-    (catch InterruptedException interrupted
-      (.interrupt (Thread/currentThread))
-      (throw interrupted))
-    (catch exceptions/nonfatal? _ (failed record))))
+    (catch Object _
+      (exceptions/propagate-critical! (:throwable &throw-context))
+      (failed record))))
 
 (comment
   (model/payload {} {}))

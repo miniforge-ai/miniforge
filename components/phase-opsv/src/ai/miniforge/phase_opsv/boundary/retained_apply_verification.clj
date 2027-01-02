@@ -66,9 +66,8 @@
                      scope (admit-scope ctx intent)
                      assembly (current-assembly ctx scope)]
       (load-lineage! ctx assembly scope))
-    (catch InterruptedException interrupted
-      (.interrupt (Thread/currentThread))
-      (throw interrupted))
-    (catch exception-policy/nonfatal? _ (reference/refused :unavailable))))
+    (catch Object _
+      (exception-policy/propagate-critical! (:throwable &throw-context))
+      (reference/refused :unavailable))))
 
 (comment (read! {} {}))

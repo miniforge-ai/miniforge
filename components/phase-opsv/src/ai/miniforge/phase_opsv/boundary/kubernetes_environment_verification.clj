@@ -51,6 +51,6 @@
                                               (get-in input [:recovery/input :load :comparison/artifact-ref]))
                      _target (admit-target definition input (:recovery/plan admitted))]
       (publish! definition ctx input admitted baseline))
-    (catch InterruptedException interrupted
-      (.interrupt (Thread/currentThread)) (throw interrupted))
-    (catch exceptions/nonfatal? _ (refused definition :unavailable))))
+    (catch Object _
+      (exceptions/propagate-critical! (:throwable &throw-context))
+      (refused definition :unavailable))))

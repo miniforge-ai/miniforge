@@ -37,10 +37,8 @@
       (if (valid-arguments? [ctx input])
         (from-retained! ctx input)
         (anomaly/anomaly :invalid-input (msg/ts :load/invalid-absence-request) {})))
-    (catch InterruptedException interrupted
-      (.interrupt (Thread/currentThread))
-      (throw interrupted))
-    (catch exceptions/nonfatal? _
+    (catch Object _
+      (exceptions/propagate-critical! (:throwable &throw-context))
       (observation/unresolved (anomaly/anomaly :unavailable (msg/ts :load/absence-unconfirmed) {})))))
 
 (comment

@@ -43,10 +43,9 @@
         (anomaly/let-ok [record (read-bound! ctx directory id decision)]
           (publication/publish! ctx record decision))
         (refused :invalid-input id)))
-    (catch InterruptedException interrupted
-      (.interrupt (Thread/currentThread))
-      (throw interrupted))
-    (catch exceptions/nonfatal? _ (refused :unavailable id))))
+    (catch Object _
+      (exceptions/propagate-critical! (:throwable &throw-context))
+      (refused :unavailable id))))
 
 (comment
   (record! {} "/tmp/example" (random-uuid) {}))

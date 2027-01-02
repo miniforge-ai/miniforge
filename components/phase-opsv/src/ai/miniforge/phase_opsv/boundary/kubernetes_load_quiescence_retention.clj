@@ -43,9 +43,8 @@
         (refused :invalid-input)
         (anomaly/let-ok [admitted (retained/read! ctx (:recovery/input input) (:recovery/artifact-ref input))]
           (observe-and-publish! ctx input admitted))))
-    (catch InterruptedException interrupted
-      (.interrupt (Thread/currentThread))
-      (throw interrupted))
-    (catch exceptions/nonfatal? _ (refused :unavailable))))
+    (catch Object _
+      (exceptions/propagate-critical! (:throwable &throw-context))
+      (refused :unavailable))))
 
 (comment ::retain-read-failures-as-unresolved-observations-without-inventing-a-termination-claim)

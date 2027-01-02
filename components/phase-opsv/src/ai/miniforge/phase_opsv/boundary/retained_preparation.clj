@@ -50,9 +50,8 @@
       (if (valid-arguments? [ctx request id])
         (read-admitted! ctx request id)
         (refused :invalid-input)))
-    (catch InterruptedException interrupted
-      (.interrupt (Thread/currentThread))
-      (throw interrupted))
-    (catch exception-policy/nonfatal? _ (refused :unavailable))))
+    (catch Object _
+      (exception-policy/propagate-critical! (:throwable &throw-context))
+      (refused :unavailable))))
 
 (comment ::uncached-immutable-read-with-current-acknowledgement-no-permission-granted)
