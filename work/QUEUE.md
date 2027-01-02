@@ -79,6 +79,26 @@ The DAG executor fires for LLM-generated plans: planner output
 |---|---|---|---|---|
 | high | ● | dag-orchestration | `plan-from-agent-dag-wiring.spec.edn` — Validate LLM plans and reject cycles at plan time; test DAG activation end to end | correctness+observation+tokenconservation |
 
+## Theme — Ariadne disclosure controls for agents and model providers (`ariadne-disclosure`, status: planned)
+
+Decide which inputs a principal may use for a given purpose and which
+   recipients may receive the result. Carry each authority’s restrictions
+   through derived work and recheck them before every outbound attempt.
+   Build on the existing grants, effect transactions and step 3 identities.
+
+**Informative spec:** `docs/architecture/rfc-ariadne-adoption.md`
+
+| tier | r | theme | spec | axes |
+|---|---|---|---|---|
+| high | ● | ariadne-disclosure | `ariadne-destination-bindings.spec.edn` — Resolve model destinations from trusted tenant bindings | correctness+governancecredibility |
+| high | ● | ariadne-disclosure | `ariadne-disclosure-clauses.spec.edn` — Define and normalize disclosure clauses by authority | correctness+governancecredibility |
+| high | ○ | ariadne-disclosure | `ariadne-disclosure-purpose.spec.edn` — Bind processing purpose and delegation to the acting context | correctness+governancecredibility |
+| high | ○ | ariadne-disclosure | `ariadne-context-lineage.spec.edn` — Propagate restrictions from delivered context to derived outputs | correctness+governancecredibility |
+| high | ○ | ariadne-disclosure | `ariadne-disclosure-decision.spec.edn` — Evaluate read and disclosure authority for each destination | correctness+governancecredibility |
+| high | ○ | ariadne-disclosure | `ariadne-disclosure-receipts.spec.edn` — Record disclosure decisions and observed outcomes without payloads | correctness+observation+governancecredibility |
+| high | ○ | ariadne-disclosure | `ariadne-model-admission.spec.edn` — Issue and recheck authority for an exact model request | correctness+governancecredibility |
+| high | ○ | ariadne-disclosure | `ariadne-source-policies.spec.edn` — Attach authoritative policy references at data intake | correctness+governancecredibility |
+
 ## Theme — Operational Policy Synthesis (OPSV) (`operational-policy-synthesis`, status: planned)
 
 Discover scaling + budget signals via governed experiments, synthesize

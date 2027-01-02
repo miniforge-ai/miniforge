@@ -1,0 +1,36 @@
+{:spec/title "Record disclosure decisions and observed outcomes without payloads"
+
+ :spec/description
+ "Extend the durable effect evidence path for model and tool disclosures.
+  Record a decision before release, then correlate it to the observed
+  provider outcome. Bind actor, tenant, purpose and basis, attempt, protected
+  input and payload digests, destination binding, policy and relation pins,
+  reasons, envelope, grant and transform references. Separate tenant activity
+  from platform security records. Project only authorized evidence."
+
+ :spec/intent {:type :feature
+               :scope ["components/effect-transaction/**" "components/audit-sink/**" "components/event-stream/**"
+                       "components/evidence-bundle/**" "specs/normative/N3-event-stream.md"
+                       "specs/normative/N6-evidence-provenance.md" "contracts/**"]}
+
+ :spec/constraints
+ ["Follow N3 §§7–8 and N6 §§2.14 and 7. Register new schemas before emission and use the established contract generator."
+  "Keep payloads and raw customer identifiers out of receipts. Respect N3 §4.3.1 event retention, N8 §5.1 listener visibility and N6 §7.4 evidence retention."]
+
+ :spec/acceptance-criteria
+ ["Every preflight denial records the available decision facts without inventing a provider outcome."
+  "Failure to persist the required pre-dispatch record prevents sending."
+  "A provider timeout after possible delivery remains unknown until reconciliation."
+  "A successful attempt links its authorization to the observed provider reference when supplied."
+  "Neither audit view exposes a synthetic prompt, credential, raw customer identifier or provider response body."
+  "A tenant cannot read another tenant’s receipt through lookup or listing."
+  "Replaying evidence preserves the original decision and any later reconciliation."]
+
+ :spec/priority
+ {:tier :high :theme :ariadne-disclosure
+  :axes #{:correctness :governance-credibility :observation}
+  :rationale "An approval cannot establish what a provider actually received or whether the call completed."
+  :blocks ["ariadne-model-admission.spec.edn"]
+  :blocked-by ["ariadne-disclosure-decision.spec.edn"]}
+
+ :spec/workflow-type :canonical-sdlc}

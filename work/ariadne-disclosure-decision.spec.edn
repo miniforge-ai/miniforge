@@ -1,0 +1,38 @@
+{:spec/title "Evaluate read and disclosure authority for each destination"
+
+ :spec/description
+ "Implement Ariadne §§11.4 and 13.3 as a pure decision over verified
+  relation and delegation results, purpose, operation, source clauses,
+  destination and proposed effect. Require every applicable authority
+  to permit the flow. Use the existing envelope factory for reason codes,
+  obligations and revision pins. Preserve the existing phase gate contract.
+  Bind any permitted human exception to the exact invocation and payload."
+
+ :spec/intent {:type :feature
+               :scope ["components/policy-clause/**" "components/policy/**" "components/decision-envelope/**"
+                       "components/execution-grant/**" "components/tenancy/**"]}
+
+ :spec/constraints
+ ["Authority to read, permission to disclose and authority to cause an effect must each succeed when applicable."
+  "Only out-of-band proof from every required authority may satisfy an exception. Unsupported obligations deny."]
+
+ :spec/acceptance-criteria
+ ["A read permit alone cannot authorize sending the same bytes to a provider."
+  "A training request fails against a service-delivery-only clause."
+  "Changing any one of recipient, tenant, region, retention or training terms to a forbidden value yields denial."
+  "A signed approval from just one of two required authorities leaves the decision denied."
+  "A nonrelaxable denial creates no approval request."
+  "An exact approved exception leaves the original source policy unchanged."
+  "Missing or stale decision inputs cannot produce an allow envelope."]
+
+ :spec/priority
+ {:tier :high :theme :ariadne-disclosure
+  :axes #{:correctness :governance-credibility}
+  :rationale "Every downstream consumer needs the same answer for the same authority and destination."
+  :blocks ["ariadne-context-lineage.spec.edn"
+           "ariadne-disclosure-receipts.spec.edn"]
+  :blocked-by ["ariadne-disclosure-clauses.spec.edn"
+               "ariadne-destination-bindings.spec.edn"
+               "ariadne-disclosure-purpose.spec.edn"]}
+
+ :spec/workflow-type :canonical-sdlc}

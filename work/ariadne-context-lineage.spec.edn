@@ -1,0 +1,39 @@
+{:spec/title "Propagate restrictions from delivered context to derived outputs"
+
+ :spec/description
+ "Track the input versions actually delivered to each agent session.
+  At context assembly and tool reads check read authority before release.
+  Include system and user inputs, files, retrieved knowledge, tool results,
+  peer outputs and repair history. Track cumulative exposure across turns.
+  Use publish-candidate! and inspect-candidate for retained artifacts.
+  Apply the same label union to other derived outputs. Persist trusted
+  lineage across compaction and resume.
+  Recheck rights on cache, index and checkpoint reads."
+
+ :spec/intent {:type :feature
+               :scope ["components/context-pack/**" "components/agent/**" "components/artifact/**"
+                       "components/workflow/**" "components/phase-software-factory/**"
+                       "bases/mcp-context-server/**"]}
+
+ :spec/constraints
+ ["Keep provenance and policy references runtime-owned. Refuse delivery when an opaque session cannot account for its inputs."
+  "Preserve independent clauses through summaries and embeddings. Never substitute a run-wide label for per-session exposure."]
+
+ :spec/acceptance-criteria
+ ["A summary combining two customers’ data retains both authorities through a second agent’s rewrite."
+  "An independent public-only branch inherits neither restriction."
+  "A file delivered through the context server appears in the next turn’s lineage."
+  "Compaction and resume preserve restrictions from earlier tool results."
+  "A withdrawn source prevents reuse of an affected cached derivative."
+  "A missing input reference stops handoff before the receiving agent sees content."
+  "A model-proposed public label cannot downgrade an output."]
+
+ :spec/priority
+ {:tier :high :theme :ariadne-disclosure
+  :axes #{:correctness :governance-credibility}
+  :rationale "Derived text can carry the same restricted facts as its original inputs."
+  :blocks ["ariadne-model-admission.spec.edn"]
+  :blocked-by ["ariadne-source-policies.spec.edn"
+               "ariadne-disclosure-decision.spec.edn"]}
+
+ :spec/workflow-type :canonical-sdlc}
