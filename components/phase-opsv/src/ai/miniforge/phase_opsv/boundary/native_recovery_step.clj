@@ -2,6 +2,7 @@
 ;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.phase-opsv.boundary.native-recovery-step
+  "API surface class 1: single-step recovery handoff and failure accounting."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.phase-opsv.boundary.kubernetes-effect-handoff :as handoff]
             [ai.miniforge.phase-opsv.messages :as msg]
