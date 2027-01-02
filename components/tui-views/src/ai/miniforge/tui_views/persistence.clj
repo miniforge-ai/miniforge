@@ -115,12 +115,10 @@
   [file]
   (try
     (let [events (files/read-events file)
-          workflow-id (timeline/workflow-id-from-events events)]
-      (when (and workflow-id
-                 (seq events)
-                 (timeline/top-level-workflow-events? events))
+          workflow-id (some :workflow/id events)
+          start (timeline/workflow-start-event events)]
+      (when (and workflow-id (timeline/real-workflow? start))
         (let [detail     (detail/detail-from-events workflow-id events)
-              start      (timeline/workflow-start-event events)
               started-at (or (:event/timestamp start)
                              (:event/timestamp (first events)))
               workflow   (model/make-workflow
@@ -140,12 +138,9 @@
 
 (defn ^{:stratum 0} load-workflow-detail
   "Load the reconstructed detail snapshot for a single workflow from disk."
-  [workflow-id & [{:keys [dir]}]]
-  (let [file (files/workflow-events-file workflow-id {:dir dir})]
-    (when (.exists file)
-      (let [events (files/read-events file)]
-        (when (seq events)
-          (detail/detail-from-events workflow-id events))))))
+  [workflow-id & [opts]]
+  (when-let [events (seq (files/workflow-events workflow-id opts))]
+    (detail/detail-from-events workflow-id events)))
 
 ;------------------------------------------------------------------------------ Layer 1
 

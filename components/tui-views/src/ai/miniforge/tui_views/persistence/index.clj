@@ -11,15 +11,8 @@
 (defn ^{:stratum 0} workflow->index-entry
   "Extract the indexable fields from a workflow summary map."
   [wf]
-  {:id (:id wf)
-   :name (:name wf)
-   :status (:status wf)
-   :phase (:phase wf)
-   :progress (:progress wf)
-   :started-at (:started-at wf)
-   :duration-ms (:duration-ms wf)
-   :error (:error wf)
-   :gate-results (get wf :gate-results [])})
+  (let [fields [:id :name :status :phase :progress :started-at :duration-ms :error]]
+    (assoc (zipmap fields (map wf fields)) :gate-results (get wf :gate-results []))))
 
 (defn- ^{:stratum 0} archive-single-workflow
   "Archive a single workflow by moving its event file and updating the index.

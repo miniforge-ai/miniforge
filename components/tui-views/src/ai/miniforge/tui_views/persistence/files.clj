@@ -3,6 +3,7 @@
 (ns ai.miniforge.tui-views.persistence.files
   "Read workflow files and the lightweight local index."
   (:require [ai.miniforge.config.interface :as config]
+            [ai.miniforge.event-stream.interface :as stream]
             [ai.miniforge.tui-views.persistence.timeline :as timeline]
             [clojure.edn :as edn]
             [clojure.java.io :as io]))
@@ -54,11 +55,6 @@
             false))))
     (catch Exception _ false)))
 
-(defn ^{:stratum 1} workflow-events-file
-  "Resolve the persisted event file for a workflow UUID."
-  [workflow-id & [{:keys [dir]}]]
-  (io/file (or dir (events-dir)) (str workflow-id ".edn")))
-
 (defn ^{:stratum 1} index-file
   "Returns the index file path."
   [& [{:keys [dir]}]]
@@ -70,6 +66,12 @@
   (io/file (or dir (events-dir)) "archive"))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} workflow-events [id {:keys [dir]}]
+  (let [root (or dir (events-dir))]
+    (or (stream/read-layout-events root id)
+        (when (and (some? id) (not (re-find #"[/\\]" (str id))))
+          (read-events (io/file root (str id ".edn")))))))
 
 (defn ^{:stratum 2} read-index
   "Read the workflow index from disk. Returns map of {workflow-id -> entry}."

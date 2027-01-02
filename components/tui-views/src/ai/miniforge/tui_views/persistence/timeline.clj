@@ -17,10 +17,6 @@
   [events]
   (first (filter #(= :workflow/started (:event/type %)) events)))
 
-(defn ^{:stratum 0} workflow-id-from-events
-  [events]
-  (some :workflow/id events))
-
 (defn ^{:stratum 0} derive-phase
   "Derive current/last phase from events."
   [events]
@@ -43,16 +39,5 @@
       (get-in (workflow-start-event events) [:workflow/spec :workflow/name])
       (let [s (if (keyword? workflow-id) (name workflow-id) (str workflow-id))]
         (str "workflow-" (subs s 0 (min 8 (count s)))))))
-
-;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} top-level-workflow-events?
-  "True when the file contains lifecycle events for a real, named workflow.
-   Excludes:
-   - Phase-only files (DAG child traces without lifecycle events)
-   - Anonymous workflows (no spec name — typically sub-workflows)
-   - Test artifacts (spec names like 'test' or 'test-wf')"
-  [events]
-  (some-> (workflow-start-event events) real-workflow?))
 
 (comment :leave-this-here)

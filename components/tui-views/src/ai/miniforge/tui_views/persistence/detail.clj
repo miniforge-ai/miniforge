@@ -2,7 +2,8 @@
 ;; Copyright 2025-2027 Christopher Lester. Licensed under Apache 2.0.
 (ns ai.miniforge.tui-views.persistence.detail
   "Fold live or persisted events into the same workflow detail."
-  (:require [ai.miniforge.tui-views.persistence.artifacts :as artifacts]
+  (:require [ai.miniforge.event-stream.interface :as stream]
+            [ai.miniforge.tui-views.persistence.artifacts :as artifacts]
             [ai.miniforge.tui-views.persistence.phases :as phases]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -66,7 +67,8 @@
       (assoc :duration-ms (:workflow/duration-ms event))
       (cond->
        (and (some? (:workflow-id detail))
-            (= (:workflow-id detail) (:workflow/id event))
+            (= (stream/canonical-workflow-id (:workflow-id detail))
+               (stream/canonical-workflow-id (:workflow/id event)))
             (uuid? (:workflow/evidence-bundle-id event)))
         (assoc-in [:evidence :bundle-id] (:workflow/evidence-bundle-id event))
 
