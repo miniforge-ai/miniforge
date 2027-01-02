@@ -16,12 +16,13 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.policy-clause.interface
-  "Public API for the policy-clause component: the single definition
+  "API surface class 1 (internal EDN). Disclosure policies and the single definition
    site for the policy severity scale and the enforcement-action
    vocabulary (Ariadne step 1a). Unknown values are anomalies, never
    defaults."
   (:require
    [ai.miniforge.policy-clause.core :as core]
+   [ai.miniforge.policy-clause.spec :as spec]
    [ai.miniforge.policy-clause.vocabulary :as voc]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -93,3 +94,18 @@
 (def ^{:stratum 0} EnforcementAction
   "Malli enum for an enforcement action."
   voc/EnforcementAction)
+
+(def ^{:stratum 0} PolicyClause
+  "Closed Malli schema for one authority's restrictions, including explicit expiry polarity."
+  spec/PolicyClause)
+
+(def ^{:stratum 0} PolicyTransform
+  "Malli schema for a declared rule. A matching value supplies no proof of execution."
+  spec/PolicyTransform)
+
+(def ^{:stratum 0} Processor
+  "Malli schema for the recipient and processing terms at one destination."
+  spec/Processor)
+
+(comment
+  PolicyClause)
