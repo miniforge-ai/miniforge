@@ -75,6 +75,24 @@
         (is (= bundle (:workflow/evidence-bundle-id event)))
         (is (= (some? bundle) (contains? event :workflow/evidence-bundle-id)))))))
 
+(deftest ^{:stratum 2} a-dangling-archive-root-blocks-fallback
+  (fs/with-temp-dir [dir {}]
+    (let [id (random-uuid)]
+      (complete! dir id (random-uuid))
+      (fs/create-sym-link (fs/path dir "archived") (fs/path dir "missing"))
+      (is (= [] (events/read-layout-events dir id))))))
+
+(deftest ^{:stratum 2} an-archived-uppercase-key-precedes-an-older-live-record
+  (fs/with-temp-dir [dir {}]
+    (let [id (random-uuid)
+          upper (str/upper-case (str id))
+          bundle (random-uuid)]
+      (complete! dir upper bundle)
+      (archive! dir upper)
+      (complete! dir id (random-uuid))
+      (doseq [key [id (str id) upper]]
+        (is (= [bundle] (mapv :workflow/evidence-bundle-id (events/read-layout-events dir key))))))))
+
 (deftest ^{:stratum 2} an-unusable-archive-never-selects-an-older-store
   (fs/with-temp-dir [dir {}]
     (let [id (random-uuid)

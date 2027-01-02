@@ -19,31 +19,38 @@
         events))
     (catch Exception _ [])))
 
-(defn- ^{:stratum 0} locate [paths]
-  ;; notExists is false on denied or indeterminate access. A failed listing then yields [].
-  (let [options (into-array LinkOption [LinkOption/NOFOLLOW_LINKS])]
-    (first (drop-while #(Files/notExists (.toPath ^File %) options) paths))))
-
-(defn- ^{:stratum 0} candidates [base id canonical]
-  (let [original (reader/workflow-event-paths base id)]
-    (if (= (str id) (str canonical))
-      original
-      (interleave original (reader/workflow-event-paths base canonical)))))
+(defn- ^{:stratum 0} entry [^File candidate uuid?]
+  (let [root (.getParentFile candidate)
+        name (.getName candidate)]
+    (if-let [names (.list root)]
+      (let [matches (take 2 (filter #(if uuid? (.equalsIgnoreCase name %) (= name %)) names))]
+        (cond
+          (second matches) ::unavailable
+          (first matches) (File. root ^String (first matches))))
+      ;; A missing root is empty. Do not skip an inaccessible root or a broken link.
+      (when-not (Files/notExists (.toPath root) (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))
+        ::unavailable))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} read-events
+(defn- ^{:stratum 1} locate [paths canonical]
+  (some (fn [path]
+          (when-let [dir (entry path (uuid? canonical))]
+            [path (if (= ::unavailable dir) [] (snapshot dir canonical))]))
+        paths))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} read-events
   "Only confirmed absence permits fallback. Retry higher-priority paths once
    in case the writer moved the run to archived during lookup or decoding."
   [base id]
   (try+
     (let [canonical (layout/as-uuid id)
-          paths (candidates base id canonical)
-          before (locate paths)
-          events (when before (snapshot before canonical))]
-      (if-let [newer (locate (take-while #(not= before %) paths))]
-        (snapshot newer canonical)
-        events))
+          paths (reader/workflow-event-paths base id)
+          [before events] (locate paths canonical)
+          higher (take-while #(not= before %) paths)]
+      (or (second (locate higher canonical)) events))
     (catch SecurityException _ [])))
 
 (comment ::workflow-snapshot)
