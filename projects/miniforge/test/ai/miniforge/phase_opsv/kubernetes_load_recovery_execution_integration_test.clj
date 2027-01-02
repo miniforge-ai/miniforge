@@ -6,7 +6,9 @@
             [ai.miniforge.effect-transaction.interface :as effect]
             [ai.miniforge.execution-grant.interface :as grant]
             [ai.miniforge.execution-grant.opsv-scope-fixtures :as clock]
+            [ai.miniforge.execution-grant.run-authority-fixtures :as authority]
             [ai.miniforge.opsv-actuation.interface :as actuation]
+            [ai.miniforge.phase-opsv.interface :as phase]
             [ai.miniforge.phase-opsv.kubernetes-baseline-restoration-execution-fixtures :as recovery]
             [ai.miniforge.phase-opsv.kubernetes-effect-publication-fault-fixtures :as publication]
             [ai.miniforge.phase-opsv.kubernetes-forward-execution-fixtures :as forward]
@@ -91,9 +93,12 @@
     (is (empty? (fixtures/mutations calls)))
     (is (some? (:grant/revoked-at (recovery/current-grant fixture (:effect/grant-id record)))))))
 
-(defn- ^{:stratum 0} check-late-refusal [operation change {:keys [host/runtime] :as fixture}]
+(defn- ^{:stratum 0} full-stop! [{:keys [host/runtime ctx]}]
+  (is (= :locally-fenced (phase/fence-attempt-control! (:control runtime) (:execution/id ctx)
+                                                       authority/identity-digest))))
+
+(defn- ^{:stratum 0} check-late-refusal [operation change! {:keys [host/runtime] :as fixture}]
   (let [armed (atom true)
-        change! (partial trial/change! change)
         [result calls] (fixtures/execute operation fixture (partial forward/on-claim! change! armed))]
     (is (false? @armed))
     (is (anomaly/anomaly? result))
@@ -137,6 +142,16 @@
     (is (= 1 (count (fixtures/mutations calls))))
     (fixtures/check-exact-admission operation fixture result)))
 
+(defn- ^{:stratum 0} check-serialized-permission! [operation fixture]
+  (let [denied (recovery/deny-effect! fixture)]
+    (doseq [path [[:request] [:request :ownership/runtime]]]
+      (let [claimed (update-in denied path assoc :opsv/recovery-effect-operations #{operation})
+            [result calls requests] (fixtures/execute operation claimed)]
+        (is (= :invalid-input (:anomaly/type result)))
+        (is (empty? calls))
+        (is (empty? requests))
+        (is (empty? (forward/dispositions fixture)))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} independently-authorized-stop-remains-available-after-forward-creation-authority-is-revoked-test
@@ -173,10 +188,11 @@
   (doseq [operation [:stop-load :cleanup-load]]
     (fixtures/with-input operation (partial check-publication-failure operation))))
 
-(deftest ^{:stratum 1} fresh-policy-revocation-and-expiry-after-durable-claim-prevent-compensation-test
+(deftest ^{:stratum 1} full-stop-or-lost-authority-after-durable-claim-prevents-compensation-test
   (doseq [operation [:stop-load :cleanup-load]
-          change [:policy :revoke :expiry]]
-    (fixtures/with-input operation (partial check-late-refusal operation change))))
+          change! [full-stop! (partial trial/change! :policy) (partial trial/change! :revoke)
+                   (partial trial/change! :expiry)]]
+    (fixtures/with-input operation (partial check-late-refusal operation change!))))
 
 (deftest ^{:stratum 1} physical-root-owned-uid-and-exact-current-revision-remain-sensitive-after-claim-test
   (doseq [operation [:stop-load :cleanup-load]
@@ -186,6 +202,10 @@
 (deftest ^{:stratum 1} plan-approval-is-not-exact-load-effect-admission-before-issuance-or-after-claim-test
   (doseq [operation [:stop-load :cleanup-load] late? [false true]]
     (fixtures/with-input operation (partial check-effect-denied operation late?))))
+
+(deftest ^{:stratum 1} serialized-input-cannot-supply-host-recovery-permission-test
+  (doseq [operation [:stop-load :cleanup-load]]
+    (fixtures/with-input operation (partial check-serialized-permission! operation))))
 
 (deftest ^{:stratum 1} fresh-native-preconditions-must-still-match-construction-before-any-root-grant-is-issued-test
   (doseq [operation [:stop-load :cleanup-load]]

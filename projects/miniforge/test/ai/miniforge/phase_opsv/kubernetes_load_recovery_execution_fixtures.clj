@@ -49,9 +49,9 @@
         path (str collection "/" (get-in pod ["metadata" "name"]))
         host (assoc (:host/runtime fixture) :effects-directory directory)
         routes (assoc (:routes native) path pod)]
-    (swap! (:host/context fixture) update :execution/opts dissoc :opsv/experiment-execution)
-    (swap! (:host/context fixture) assoc-in
-           [:execution/opts :opsv/governance :policy/context :opsv/recovery-effect-operations] #{:stop-load :cleanup-load})
+    (forward/disabled fixture)
+    ((:host/update-context! fixture) assoc-in
+                                     [:execution/opts :opsv/governance :policy/context :opsv/recovery-effect-operations] #{:stop-load :cleanup-load})
     (f (for-operation operation (assoc fixture :host/runtime host :host/routes routes :load/path path)))))
 
 (defn ^{:stratum 1} execute-response [operation fixture pending on-read!]
@@ -74,8 +74,10 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} with-input [operation f]
-  (stop/with-created (partial forward/with-runtime (partial configured operation f))))
+(defn ^{:stratum 2} with-input
+  ([operation f] (with-input operation forward/with-runtime f))
+  ([operation with-runtime f]
+   (stop/with-created (partial with-runtime (partial configured operation f)))))
 
 (defn ^{:stratum 2} execute
   ([operation fixture] (execute operation fixture (constantly nil)))
