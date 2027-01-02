@@ -4,9 +4,9 @@
 (ns ai.miniforge.phase-opsv.boundary.retained-recovery-plan
   "API surface class 1: uncached producer/acknowledgement proof plus fresh independent N4 admission."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
-            [ai.miniforge.artifact.interface :as artifact]
             [ai.miniforge.evidence-bundle.interface :as evidence]
             [ai.miniforge.phase-opsv.boundary.recovery-plan-admission :as admission]
+            [ai.miniforge.phase-opsv.boundary.retained-publication :as publication]
             [ai.miniforge.phase-opsv.boundary.verification-reporting :as reporting]
             [ai.miniforge.phase-opsv.exception-policy :as exception-policy]
             [ai.miniforge.phase-opsv.messages :as msg]
@@ -22,15 +22,10 @@
 (defn- ^{:stratum 0} refused [category]
   (anomaly/anomaly category (msg/ts :recovery/retained-plan-required) {}))
 
-(defn- ^{:stratum 0} check-interruption! []
-  (when (.isInterrupted (Thread/currentThread)) (throw (InterruptedException.))))
-
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} read-admitted! [ctx admitted id]
-  (check-interruption!)
-  (let [value (artifact/read-published (get-in ctx [:execution/opts :opsv/artifact-directory]) id)
-        _interruption (check-interruption!)
+  (let [value (publication/read! ctx id)
         assembly (evidence/get-opsv-assembly (:opsv/evidence-assembly-store ctx)
                                              (get-in ctx [:execution/input :opsv/evidence-bundle-id]))]
     (cond
@@ -46,7 +41,7 @@
 (defn ^{:stratum 2} read! [ctx input id]
   (exception-policy/attempt!
    (fn []
-     (check-interruption!)
+     (publication/check-interruption!)
      (anomaly/let-ok [_bounded (reporting/admit [input id])]
        (if-not (valid-arguments? [ctx id])
          (refused :invalid-input)

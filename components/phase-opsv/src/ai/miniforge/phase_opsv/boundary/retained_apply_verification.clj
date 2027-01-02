@@ -1,10 +1,11 @@
 ;; Title: Miniforge.ai
 ;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 (ns ai.miniforge.phase-opsv.boundary.retained-apply-verification
-  "Check retained verification evidence, not permission to apply or roll back."
+  "API surface class 1: check retained verification evidence, not permission to apply or roll back."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.evidence-bundle.interface :as evidence]
             [ai.miniforge.execution-grant.interface :as grant]
+            [ai.miniforge.phase-opsv.boundary.retained-publication :as publication]
             [ai.miniforge.phase-opsv.boundary.retained-verification-reference :as reference]
             [ai.miniforge.phase-opsv.boundary.verification-reporting :as reporting]
             [ai.miniforge.phase-opsv.exception-policy :as exception-policy]
@@ -61,7 +62,7 @@
 (defn ^{:stratum 2} read! [ctx intent]
   (exception-policy/attempt!
    (fn []
-     (reference/check-interruption!)
+     (publication/check-interruption!)
      (anomaly/let-ok [_bounded (reporting/admit intent)
                       scope (admit-scope ctx intent)
                       assembly (current-assembly ctx scope)]

@@ -7,6 +7,7 @@
             [ai.miniforge.evidence-bundle.interface :as evidence]
             [ai.miniforge.phase-opsv.recovery-plan-retention-fixtures :as fixtures]
             [ai.miniforge.phase-opsv.retained-preparation-test-support :as storage]
+            [ai.miniforge.phase-opsv.retained-read-probe :as probe]
             [clojure.test :refer [deftest is]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -41,6 +42,7 @@
     (is (anomaly/anomaly? (fixtures/read-plan selected)))))
 
 (defn- ^{:stratum 1} check-io-errors [{:keys [plan-id] :as fixture}]
+  (probe/check! plan-id #(fixtures/read-plan fixture))
   (let [original artifact/read-published]
     (with-redefs [artifact/read-published (partial fail-plan-read original plan-id (java.io.IOException.))]
       (is (= :unavailable (:anomaly/type (fixtures/read-plan fixture)))))
