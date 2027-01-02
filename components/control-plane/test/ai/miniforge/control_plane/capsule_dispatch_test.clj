@@ -174,6 +174,8 @@
   (doseq [stage [:local :audit :dispatch]
           wrap [#(java.io.IOException. ^Throwable %)
                 #(java.util.concurrent.ExecutionException. ^Throwable %)
+                #(.initCause (InterruptedException.) %)
+                #(java.io.IOException. (.initCause (InterruptedException.) %))
                 #(ex-info "control" {:stage stage} %)]]
     (let [fatal (Error.)
           calls (atom [])
