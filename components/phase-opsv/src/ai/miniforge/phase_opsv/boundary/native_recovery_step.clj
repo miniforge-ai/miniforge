@@ -5,8 +5,7 @@
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.phase-opsv.boundary.kubernetes-effect-handoff :as handoff]
             [ai.miniforge.phase-opsv.messages :as msg]
-            [ai.miniforge.resource-cleanup.interface :as cleanup]
-            [slingshot.slingshot :refer [try+]]))
+            [ai.miniforge.resource-cleanup.interface :as cleanup]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -27,8 +26,8 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} attempt! [interrupted? operation]
-  (try+
-    (operation)
-    (catch Object _ (failed! interrupted? (:throwable &throw-context)))
-    ;; A governed effect can return a recorded failure with the thread interrupted.
-    (finally (handoff/defer-interruption! interrupted?))))
+  ;; Settle the flag before classification can rethrow a fatal cause.
+  (let [thrown (volatile! nil)
+        result (cleanup/on-failure! operation #(vreset! thrown %))]
+    (handoff/defer-interruption! interrupted?)
+    (if-let [failure @thrown] (failed! interrupted? failure) result)))
