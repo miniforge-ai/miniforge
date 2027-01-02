@@ -20,6 +20,7 @@
    [ai.miniforge.relation-checker.interface :as relation]
    [ai.miniforge.sandbox-mcp.inspection :as inspection]
    [ai.miniforge.sandbox-mcp.session :as session]
+   [ai.miniforge.sandbox.inspection-probe :as probe]
    [ai.miniforge.sandbox.service-fixtures :as fx]
    [clojure.test :refer [deftest is]])
   (:import (java.time Instant)
@@ -195,3 +196,53 @@
                                 (is (current?))
                                 true))))
     (is (= :read (:outcome (invoke! read holder cmd))))))
+
+(deftest ^{:stratum 1} withhold-changed-authority-through-stdio
+  (doseq [path [[:scope :delegation] [:scope :installation] [:scope :session] [:scope :recipient :session]
+                [:scope :lease :lease/run-id] [:row :object :tenant] [:row :object :project] [:row :object :id]
+                [:row :lease :lease/environment-uid] [:row :lease :lease/generation] [:row :holder] [:row :session]]]
+    (let [[ports scope live {:keys [row]}] (fixture)
+          replace! #(do (swap! live update-in path (fn [v] (cond (int? v) (inc v) (string? v) "rotated" :else (random-uuid)))) true)]
+      (is (true? (probe/check! ports scope (merge (:summary row) (:detail row)) replace!)) (str path)))))
+
+(deftest ^{:stratum 1} recheck-both-relationships-and-expiry-before-writing
+  (doseq [withdraw [:operator :agent :expiry :unavailable]]
+    (let [[ports scope live {:keys [row until]} now] (fixture)
+          clock (atom now)
+          change! (fn []
+                    (case withdraw
+                      :operator (swap! live update-in [:snapshot :assignments] dissoc [:tenant fx/person])
+                      :agent (swap! live update-in [:snapshot :assignments] dissoc [:agent-instance (get-in scope [:recipient :principal])])
+                      :expiry (reset! clock until)
+                      :unavailable (reset! live nil))
+                    true)]
+      (is (true? (probe/check! (assoc ports :clock #(deref clock)) scope (merge (:summary row) (:detail row)) change!))
+          (name withdraw)))))
+
+(deftest ^{:stratum 1} the-probe-requires-a-working-control-and-a-real-withdrawal
+  (let [[ports scope live {:keys [row]}] (fixture)
+        public (merge (:summary row) (:detail row))
+        close! #(do (reset! live nil) true)]
+    (is (false? (probe/check! ports scope public (constantly true))))
+    (is (false? (probe/check! ports scope (assoc public "name" "different") close!)))
+    (is (false? (probe/check! ports scope public #(throw (java.io.IOException. "change failed")))))
+    (is (false? (probe/check! (assoc ports :current! (constantly nil)) scope public close!)))))
+
+(deftest ^{:stratum 1} a-broken-reconnect-is-not-evidence-of-denial
+  (let [[ports scope live {:keys [row]}] (fixture)
+        observed (atom false)
+        read! (fn [requested]
+                (when @observed (throw (java.io.IOException. "unavailable")))
+                (when-not @live (reset! observed true))
+                ((:current! ports) requested))
+        close! #(do (reset! live nil) true)]
+    (is (false? (probe/check! (assoc ports :current! read!) scope (merge (:summary row) (:detail row)) close!)))))
+
+(deftest ^{:stratum 1} a-broken-checker-is-not-evidence-of-withdrawal
+  (let [[ports scope _ {:keys [row]}] (fixture)
+        changed (atom false)
+        checker (fn [& args]
+                  (when @changed (throw (java.io.IOException. "check failed")))
+                  (apply (:checker ports) args))]
+    (is (false? (probe/check! (assoc ports :checker checker) scope (merge (:summary row) (:detail row))
+                              #(reset! changed true))))))
