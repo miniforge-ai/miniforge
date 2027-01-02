@@ -7,6 +7,10 @@
 
 ## Overview
 
+API surface class 1: internal Clojure operations with EDN results.
+Scoped exception propagation runs on the native publisher's thread.
+It does not change the format of an artifact or a stored transaction.
+
 Preserve the original fatal error or cancellation at verification
 and retained-proof boundaries.
 

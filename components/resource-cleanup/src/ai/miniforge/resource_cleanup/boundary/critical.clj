@@ -21,8 +21,25 @@
   (when (instance? InterruptedException throwable) (.interrupt (Thread/currentThread)))
   (throw throwable))
 
+(def ^{:stratum 0 :dynamic true :private true} *owner* nil)
+
+(defn ^{:stratum 0} preserving [operation]
+  ;; Futures can inherit bindings. Only the synchronous publisher opted in.
+  (binding [*owner* (Thread/currentThread)] (operation)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} cause [throwable] (find-cause critical? throwable))
+
+(defn ^{:stratum 1} propagate-critical! [throwable]
+  (when-let [failure (or (find-cause #(instance? Error %) throwable)
+                         (find-cause #(instance? InterruptedException %) throwable))]
+    (propagate! failure)))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} propagate-if-requested! [throwable]
+  (when (identical? *owner* (Thread/currentThread))
+    (propagate-critical! throwable)))
 
 (comment (cause nil))

@@ -10,9 +10,6 @@
 (defn ^{:stratum 0} nonfatal? [failure]
   (not (instance? Error failure)))
 
-(defn ^{:stratum 0} propagate-critical! [throwable]
-  (when-let [cause (or (cleanup/find-cause #(instance? Error %) throwable)
-                       (cleanup/fatal-cause throwable))]
-    (cleanup/propagate! cause)))
+(def ^{:stratum 0} propagate-critical! cleanup/propagate-critical!)
 
 (comment (propagate-critical! nil))

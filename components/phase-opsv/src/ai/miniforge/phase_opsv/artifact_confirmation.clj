@@ -11,6 +11,7 @@
             [ai.miniforge.phase-opsv.messages :as msg]
             [ai.miniforge.phase-opsv.exception-policy :as exceptions]
             [ai.miniforge.phase-opsv.runtime-context :as context]
+            [ai.miniforge.resource-cleanup.interface :as cleanup]
             [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -41,7 +42,7 @@
 (defn ^{:stratum 2} publish-native!
   "Preserve thrown critical causes for native effect settlement. Ordinary failures remain unconfirmed."
   [ctx value output]
-  (try+ (confirm! ctx value output)
+  (try+ (cleanup/preserving-critical (partial confirm! ctx value output))
         (catch Object _
           (exceptions/propagate-critical! (:throwable &throw-context))
           (failure output))))

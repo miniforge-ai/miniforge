@@ -2,6 +2,7 @@
 ;; Copyright 2025-2027 Christopher Lester. Licensed under Apache 2.0.
 (ns ai.miniforge.phase-opsv.native-publication-failure-test
   (:require [ai.miniforge.artifact.interface :as artifact]
+            [ai.miniforge.artifact.interface.protocols.publication-storage :as storage]
             [ai.miniforge.evidence-bundle.interface :as evidence]
             [ai.miniforge.phase-opsv.boundary.effect-disposition-event :as event]
             [ai.miniforge.phase-opsv.boundary.kubernetes-effect-audit-publication :as audit]
@@ -12,6 +13,15 @@
             [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} target [stage failure]
+  (let [store (artifact/memory-publication-storage)]
+    (reify storage/PublicationStorage
+      (create-record! [_ id bytes]
+        (if (= stage :create) (throw failure) (storage/create-record! store id bytes)))
+      (read-record [_ id]
+        (if (= stage :read-back) (throw failure) (storage/read-record store id)))
+      (record-ids [_] (storage/record-ids store)))))
 
 (defn- ^{:stratum 0} acknowledge [workflow-id _store bundle-id refs]
   {:evidence-bundle/id bundle-id
@@ -27,12 +37,13 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} exercise [path stage failure]
-  (let [ctx {:execution/id (random-uuid) :execution/input {:opsv/evidence-bundle-id (random-uuid)}}
+  (let [ctx {:execution/id (random-uuid)
+             :execution/input {:opsv/evidence-bundle-id (random-uuid)}
+             :execution/opts {:opsv/artifact-directory (target stage failure)}}
         record {:effect/id (random-uuid)}
         draft {:event/id (random-uuid)}
         fail! (fn [& _] (throw failure))]
-    (with-redefs [artifact/publish! (if (= stage :publish) fail! (fn [_ value] value))
-                  evidence/accumulate-opsv-evidence! (if (= stage :acknowledge) fail!
+    (with-redefs [evidence/accumulate-opsv-evidence! (if (= stage :acknowledge) fail!
                                                          (partial acknowledge (:execution/id ctx)))
                   event/draft (constantly draft)
                   delivery/emit! (if (= stage :deliver) fail! (constantly nil))]
@@ -44,8 +55,8 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} native-retention-and-delivery-preserve-critical-causes
-  (doseq [[path stage] [[:audit :publish] [:audit :acknowledge] [:audit :deliver]
-                        [:report :publish] [:report :acknowledge]]]
+  (doseq [path [:audit :report]
+          stage (cond-> [:create :read-back :acknowledge] (= path :audit) (conj :deliver))]
     (testing (str path stage)
       (let [fatal (Error.)
             interrupted (InterruptedException.)

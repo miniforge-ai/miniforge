@@ -79,8 +79,11 @@
   ([operation file action completed-value]
    (try+
      (completed-value (action))
-     (catch anomaly/anomaly? result result)
+     (catch anomaly/anomaly? result
+       (cleanup/propagate-if-requested! (:throwable &throw-context))
+       result)
      (catch Object _
+       (cleanup/propagate-if-requested! (:throwable &throw-context))
        (let [critical (cleanup/fatal-cause (:throwable &throw-context))]
          (when (instance? Error critical) (throw critical))
          (when (instance? InterruptedException critical)

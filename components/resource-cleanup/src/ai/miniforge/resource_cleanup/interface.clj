@@ -2,7 +2,9 @@
 ;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.resource-cleanup.interface
-  "Exception policy at owned-resource effect boundaries, not domain control flow."
+  "API surface class 1: internal Clojure exception policy at owned-resource
+   boundaries. Scoped propagation is local to the calling thread, never part
+   of a serialized EDN result or a wire protocol."
   (:require [ai.miniforge.resource-cleanup.boundary.critical :as critical]
             [ai.miniforge.resource-cleanup.boundary.operations :as operations]))
 
@@ -19,6 +21,20 @@
 (def ^{:stratum 0} propagate!
   "Rethrow the original Throwable, restoring the thread flag for interruption."
   critical/propagate!)
+
+(def ^{:stratum 0} propagate-critical!
+  "Propagate the first Error in a cause chain or, failing that, its first interruption."
+  critical/propagate-critical!)
+
+(def ^{:stratum 0} preserving-critical
+  "For a synchronous operation, opt into propagation at participating anomaly boundaries.
+   No change to callers outside the binding. Args: [operation]."
+  critical/preserving)
+
+(def ^{:stratum 0} propagate-if-requested!
+  "Before returning an anomaly, honor preserving-critical. Re-throw the original Error
+   in preference to interruption, otherwise restore and throw the interruption. Args: [throwable]."
+  critical/propagate-if-requested!)
 
 (def ^{:stratum 0} holding-interrupt
   "Call f with the thread's pending interrupt cleared, and set the flag again
