@@ -23,11 +23,15 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} patch! [runtime record dispatch]
+(defn ^{:stratum 1} invoke! [send! runtime record dispatch]
   (anomaly/let-ok [configured (admission/admit runtime record dispatch valid-arguments? :load/invalid-stop-provider)
                    _canonical (admission/reconstruct! runtime record stop/prepare! :load/stop-request-refused)]
-    (handoff/dispatch! dispatch configured record #{transport/success-status}
-                       outcome/report outcome/refused (diagnostics))))
+    (send! dispatch configured record #{transport/success-status}
+           outcome/report outcome/refused (diagnostics))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(def ^{:stratum 2} patch! (partial invoke! handoff/dispatch!))
 
 (comment
   (patch! {} {} identity))
