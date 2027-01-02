@@ -1175,6 +1175,10 @@
    vector's metadata under `:event-stream/unreadable-files`."
   reader/read-workflow-events-by-id)
 
+(def ^{:stratum 0} canonical-workflow-id
+  "Restore a canonical workflow UUID string. Preserve all other IDs."
+  layout-reader/as-uuid)
+
 (def ^{:stratum 0} read-layout-events
   "Read a workflow's typed file-sink events in tail order. Returns nil for
    an absent layout, [] for an empty, incomplete or foreign snapshot."

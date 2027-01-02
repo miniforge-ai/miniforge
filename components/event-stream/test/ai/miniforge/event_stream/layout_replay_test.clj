@@ -34,9 +34,11 @@
           typed (reader/read-event file)]
       (is (= (str bundle) (:workflow/evidence-bundle-id (events/read-event-file file))))
       (is (= bundle (:workflow/evidence-bundle-id typed)))
-      (is (= [typed] (events/read-layout-events dir id)))
+      (doseq [input [id (str id)]]
+        (is (= [typed] (events/read-layout-events dir input))))
       (archive! dir id)
-      (is (= [typed] (events/read-layout-events dir id))))))
+      (doseq [input [id (str id)]]
+        (is (= [typed] (events/read-layout-events dir input)))))))
 
 (deftest ^{:stratum 2} moving-during-a-read-retries-in-the-archive
   (fs/with-temp-dir [dir {}]
