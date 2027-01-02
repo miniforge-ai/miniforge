@@ -9,8 +9,7 @@
             [ai.miniforge.control-plane.full-stop-failure :as failure]
             [ai.miniforge.control-plane.launch-exclusion :as exclusion]
             [ai.miniforge.control-plane.messages :as messages]
-            [ai.miniforge.workflow-identity.interface :as identity]
-            [slingshot.slingshot :refer [try+]]))
+            [ai.miniforge.workflow-identity.interface :as identity]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -72,16 +71,14 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} launch! [{:keys [pin stop-flag] :as host} id]
-  (try+
-    (let [{:keys [job signed event]} (when (and (uuid? id) (ready? host)) (preflight host id))
+  (failure/attempt!
+   #(let [{:keys [job signed event]} (when (and (uuid? id) (ready? host)) (preflight host id))
           stopped? (when job (stop-flag id))]
       (if (and job (instance? clojure.lang.Ref stopped?) (false? @stopped?))
         (let [target (bound-host host job signed)]
           (anomaly/let-ok [owner (initial/begin! target pin id)]
             (exclusion/invoke! (:root pin) owner stopped? (partial start/prepare! target signed event owner))))
         (refused)))
-    (catch Object _
-      (failure/restore-interrupt! (:throwable &throw-context))
-      (anomaly/anomaly :unavailable (messages/t :workflow-start/uncertain) {}))))
+   #(anomaly/anomaly :unavailable (messages/t :workflow-start/uncertain) {})))
 
 (comment ::admitted-job)

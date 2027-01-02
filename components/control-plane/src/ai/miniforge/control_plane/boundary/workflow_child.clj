@@ -7,8 +7,7 @@
             [ai.miniforge.control-plane.boundary.workflow-start :as start]
             [ai.miniforge.control-plane.child-authority :as authority]
             [ai.miniforge.control-plane.full-stop-failure :as failure]
-            [ai.miniforge.control-plane.messages :as messages]
-            [slingshot.slingshot :refer [try+]]))
+            [ai.miniforge.control-plane.messages :as messages]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -48,14 +47,12 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} launch! [{:keys [read-parent!] :as host} request actor]
-  (try+
-    (let [id (:workflow/id request)
+  (failure/attempt!
+   #(let [id (:workflow/id request)
           parent (when (and (some? actor) (ready? host request)) (read-parent! actor id))]
       (if (and parent (authority/parent-claims host actor id parent))
         (start/launch! :delegated (bind-child host actor parent) request actor)
         (refused)))
-    (catch Object _
-      (failure/restore-interrupt! (:throwable &throw-context))
-      (refused))))
+   refused))
 
 (comment ::controller)

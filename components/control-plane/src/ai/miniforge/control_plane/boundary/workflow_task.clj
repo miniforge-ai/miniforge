@@ -7,8 +7,7 @@
             [ai.miniforge.control-plane.full-stop-failure :as failure]
             [ai.miniforge.control-plane.launch-exclusion :as exclusion]
             [ai.miniforge.control-plane.messages :as messages]
-            [ai.miniforge.control-plane.workflow-runtime :as runtime]
-            [slingshot.slingshot :refer [try+]]))
+            [ai.miniforge.control-plane.workflow-runtime :as runtime]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -62,8 +61,8 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} invoke! [{:keys [pin stop-flag read-task!] :as host} owner task action preference]
-  (try+
-    (if (ready? host task)
+  (failure/attempt!
+   #(if (ready? host task)
       (let [stopped? (stop-flag (:workflow/id owner))
             acquire (fn []
                       (if-let [choice (runtime/select host owner preference)]
@@ -72,8 +71,6 @@
             submit (fn [] (partial submit! host stopped? owner task (read-task! owner task)))]
         (exclusion/invoke! (:root pin) owner stopped? (case action :acquire acquire :submit submit)))
       (refused))
-    (catch Object _
-      (failure/restore-interrupt! (:throwable &throw-context))
-      (uncertain))))
+   uncertain))
 
 (comment ::no-host-fallback)

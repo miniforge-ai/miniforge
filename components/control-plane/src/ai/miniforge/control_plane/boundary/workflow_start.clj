@@ -9,9 +9,9 @@
             [ai.miniforge.control-plane.launch-exclusion :as exclusion]
             [ai.miniforge.control-plane.messages :as messages]
             [ai.miniforge.event-stream.interface.attested :as journal]
+            [ai.miniforge.resource-cleanup.interface :as cleanup]
             [ai.miniforge.runtime-signing.interface :as signing]
-            [ai.miniforge.workflow-identity.interface :as identity]
-            [slingshot.slingshot :refer [try+]])
+            [ai.miniforge.workflow-identity.interface :as identity])
   (:import [java.util Arrays Date]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -50,10 +50,10 @@
   (let [id (:workflow/id owner)]
     (anomaly/let-ok [store (journal/open! (directory id) controller id 0 (constantly nil))]
       (let [closed (volatile! nil)
-            receipt (try+
-                      (journal/append! store controller owner event)
-                      (finally (vreset! closed (journal/close! store))))]
-        (if (anomaly/any-anomaly? @closed) @closed receipt)))))
+            receipt (volatile! nil)]
+        (cleanup/finish! #(vreset! receipt (journal/append! store controller owner event))
+                         #(vreset! closed (journal/close! store)))
+        (if (anomaly/any-anomaly? @closed) @closed @receipt)))))
 
 (defn- ^{:stratum 0} ready? [{:keys [controller pin] :as host}]
   (and (some? (:root pin))
@@ -91,8 +91,8 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} launch! [scope {:keys [controller pin stop-flag] :as host} request actor]
-  (try+
-    (if (ready? host)
+  (failure/attempt!
+   #(if (ready? host)
       (let [payload (volatile! nil)
             resolve-inputs (:resolve-inputs controller)
             capture (fn [input principal]
@@ -108,8 +108,6 @@
                                (partial prepare! host signed @payload owner)))
           (refused)))
       (refused))
-    (catch Object _
-      (failure/restore-interrupt! (:throwable &throw-context))
-      (uncertain))))
+   uncertain))
 
 (comment ::fresh-launch)

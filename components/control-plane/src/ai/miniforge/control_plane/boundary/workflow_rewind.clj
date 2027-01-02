@@ -10,8 +10,7 @@
             [ai.miniforge.control-plane.launch-exclusion :as exclusion]
             [ai.miniforge.control-plane.messages :as messages]
             [ai.miniforge.control-plane.rewind :as rewind]
-            [ai.miniforge.control-plane.rewind-publication :as publication]
-            [slingshot.slingshot :refer [try+]]))
+            [ai.miniforge.control-plane.rewind-publication :as publication]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -52,14 +51,12 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} rewind! [host request phase actor]
-  (try+
-    (let [prepared (when (and (ready? host) (some? actor) (keyword? phase))
+  (failure/attempt!
+   #(let [prepared (when (and (ready? host) (some? actor) (keyword? phase))
                      (preflight! host request phase actor))]
       (if prepared
         (replace! host prepared)
         (anomaly/anomaly :unauthorized (messages/t :workflow-continuation/refused) {})))
-    (catch Object _
-      (failure/restore-interrupt! (:throwable &throw-context))
-      (uncertain))))
+   uncertain))
 
 (comment ::rewind-before-resuming)

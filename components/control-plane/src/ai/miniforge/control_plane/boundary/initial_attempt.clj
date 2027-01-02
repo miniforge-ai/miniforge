@@ -7,8 +7,7 @@
             [ai.miniforge.control-plane.full-stop-failure :as failure]
             [ai.miniforge.control-plane.messages :as messages]
             [ai.miniforge.execution-grant.interface :as grant]
-            [ai.miniforge.workflow-identity.interface :as identity]
-            [slingshot.slingshot :refer [try+]]))
+            [ai.miniforge.workflow-identity.interface :as identity]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -45,15 +44,13 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} begin! [{:keys [clock authorize-start? consume-start!] :as host} pin id]
-  (try+
-    (let [{:keys [subject claims]} (retained host id pin)]
+  (failure/attempt!
+   #(let [{:keys [subject claims]} (retained host id pin)]
       (if (and claims (fn? clock) (fn? authorize-start?) (fn? consume-start!)
                (true? (authorize-start? subject claims))
                (true? (consume-start! subject)))
         (acquire! (:root pin) subject (clock))
         (refused)))
-    (catch Object _
-      (failure/restore-interrupt! (:throwable &throw-context))
-      (uncertain))))
+   uncertain))
 
 (comment ::first-ownership)

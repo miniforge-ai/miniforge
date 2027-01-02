@@ -10,8 +10,7 @@
             [ai.miniforge.control-plane.full-stop-failure :as failure]
             [ai.miniforge.control-plane.launch-exclusion :as exclusion]
             [ai.miniforge.control-plane.messages :as messages]
-            [ai.miniforge.event-stream.interface.attested :as journal]
-            [slingshot.slingshot :refer [try+]]))
+            [ai.miniforge.event-stream.interface.attested :as journal]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -51,8 +50,8 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} resume! [{:keys [pin stop-flag consume-resume!] :as host} request actor]
-  (try+
-    (let [{:keys [owner selection] :as prepared}
+  (failure/attempt!
+   #(let [{:keys [owner selection] :as prepared}
           (when (and (some? actor) (ready? host)) (preflight! host request actor))
           root (:root pin)
           stopped? (when owner (stop-flag (:workflow/id owner)))
@@ -63,8 +62,6 @@
         (not allowed?) (refused)
         (nil? successor) (uncertain)
         :else (exclusion/invoke! root successor stopped? (partial prepare! host prepared successor))))
-    (catch Object _
-      (failure/restore-interrupt! (:throwable &throw-context))
-      (uncertain))))
+   uncertain))
 
 (comment ::controller)

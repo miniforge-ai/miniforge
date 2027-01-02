@@ -15,7 +15,7 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} restore-interrupt! [throwable]
+(defn- ^{:stratum 1} restore-interrupt! [throwable]
   (when (interrupted-or-throw! throwable)
     (.interrupt (Thread/currentThread))
     true))
