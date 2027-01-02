@@ -1,13 +1,18 @@
 ;; Title: Miniforge.ai
 ;; Copyright 2025-2027 Christopher Lester. Licensed under Apache 2.0.
 (ns ai.miniforge.phase-opsv.native-publication-cleanup-integration-test
-  (:require [ai.miniforge.artifact.publication-files :as files]
+  (:require [ai.miniforge.artifact.interface :as artifact]
+            [ai.miniforge.artifact.publication-boundary :as publication]
+            [ai.miniforge.artifact.publication-files :as files]
+            [ai.miniforge.file-durability.boundary :as durability]
             [ai.miniforge.file-durability.io :as disk]
+            [ai.miniforge.phase-opsv.artifact-confirmation :as confirmation]
             [ai.miniforge.phase-opsv.boundary.native-report-publication :as native]
             [ai.miniforge.phase-opsv.kubernetes-load-quiescence-material :as quiescence]
             [ai.miniforge.phase-opsv.prometheus-test-support :as wire]
             [babashka.fs :as fs]
-            [clojure.test :refer [deftest is]]))
+            [clojure.test :refer [deftest is]]
+            [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -15,7 +20,28 @@
   (swap! calls conj (.isInterrupted (Thread/currentThread)))
   (delete! temporary))
 
+(defn- ^{:stratum 0} cyclic-io []
+  (let [failure (java.io.IOException.)
+        other (Exception.)]
+    (.initCause failure other)
+    (.initCause other failure)
+    failure))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} cyclic-storage-failure-does-not-block-release
+  (let [failure (cyclic-io)
+        fail! (fn [& _] (throw failure))
+        released (atom 0)
+        worker (future [(publication/safe-path-with-exception-handling fail! ::path)
+                        (:anomaly/type (publication/store-with-cleanup (random-uuid) fail! #(swap! released inc)))
+                        (:anomaly/type (durability/call-with-exception-handling :publish ::path fail!))
+                        (with-redefs [artifact/publish! fail!]
+                          (:anomaly/type (confirmation/publish-native! {} {} {})))])]
+    (try+
+      (is (= [false :unavailable :fault :unavailable] (deref worker 5000 ::timeout)))
+      (is (= 1 @released))
+      (finally (future-cancel worker)))))
 
 (defn- ^{:stratum 1} check-write [cause directory]
   (let [calls (atom [])

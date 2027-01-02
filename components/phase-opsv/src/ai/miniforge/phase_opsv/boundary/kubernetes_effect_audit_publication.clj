@@ -11,8 +11,7 @@
             [ai.miniforge.phase-opsv.kubernetes-effect-audit :as model]
             [ai.miniforge.phase-opsv.kubernetes-effect-audit-schema :as schema]
             [ai.miniforge.phase-opsv.messages :as msg]
-            [ai.miniforge.phase-opsv.runtime-context :as context]
-            [slingshot.slingshot :refer [try+]]))
+            [ai.miniforge.phase-opsv.runtime-context :as context]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -29,10 +28,8 @@
 (defn- ^{:stratum 1} emit! [ctx record decision]
   (let [bundle-id (get-in ctx [:execution/input :opsv/evidence-bundle-id])
         draft (event/draft ctx (context/stream ctx) bundle-id (model/payload record decision))
-        failure (try+ (delivery/emit! ctx (context/stream ctx) draft)
-                      (catch Object _
-                        (exceptions/propagate-critical! (:throwable &throw-context))
-                        (failed record)))]
+        failure (exceptions/attempt! #(delivery/emit! ctx (context/stream ctx) draft)
+                                     #(failed record))]
     (if (anomaly/anomaly? failure)
       (assoc-in failure [:anomaly/data :opsv/disposition-event] draft)
       record)))
@@ -40,14 +37,12 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} publish! [ctx record decision]
-  (try+
-    (let [result (anomaly/let-ok [_retained (retain! ctx record decision)] (emit! ctx record decision))]
+  (exceptions/attempt!
+   #(let [result (anomaly/let-ok [_retained (retain! ctx record decision)] (emit! ctx record decision))]
       (if (anomaly/anomaly? result)
         (assoc-in result [:anomaly/data :effect/transaction] record)
         result))
-    (catch Object _
-      (exceptions/propagate-critical! (:throwable &throw-context))
-      (failed record))))
+   #(failed record)))
 
 (comment
   (model/payload {} {}))

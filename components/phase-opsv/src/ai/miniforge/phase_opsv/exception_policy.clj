@@ -12,4 +12,12 @@
 
 (def ^{:stratum 0} propagate-critical! cleanup/propagate-critical!)
 
+(defn ^{:stratum 0} attempt!
+  "Run one operation and use the fallback only for ordinary failures."
+  [operation fallback]
+  (cleanup/on-failure! operation
+                       (fn [failure]
+                         (cleanup/propagate-critical! failure)
+                         (fallback))))
+
 (comment (propagate-critical! nil))

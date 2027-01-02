@@ -2,31 +2,30 @@
 ;; Copyright 2025-2027 Christopher Lester. Licensed under Apache 2.0.
 (ns ai.miniforge.resource-cleanup.critical-scope-test
   (:require [ai.miniforge.resource-cleanup.interface :as cleanup]
-            [clojure.test :refer [deftest is]]
-            [slingshot.slingshot :refer [try+]]))
+            [clojure.test :refer [deftest is]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0 :private true} worker-timeout-ms 5000)
 
 (defn- ^{:stratum 0} classify [failure]
-  (try+ (cleanup/propagate-if-requested! failure)
-        :ordinary
-        (catch Object _ [(:throwable &throw-context) (Thread/interrupted)])
-        (finally (Thread/interrupted))))
+  (try (cleanup/propagate-if-requested! failure)
+       :ordinary
+       (catch Throwable thrown [thrown (Thread/interrupted)])
+       (finally (Thread/interrupted))))
 
 (deftest ^{:stratum 0} exceptional-exit-restores-the-original-policy
   (let [failure (Error.)
         probe #(cleanup/propagate-if-requested! failure)]
-    (is (identical? failure (try+ (cleanup/preserving-critical probe) (catch Error e e))))
+    (is (identical? failure (try (cleanup/preserving-critical probe) (catch Error e e))))
     (is (nil? (probe)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} on-worker [operation]
   (let [worker (future (operation))]
-    (try+ (deref worker worker-timeout-ms :timeout)
-          (finally (future-cancel worker)))))
+    (try (deref worker worker-timeout-ms :timeout)
+         (finally (future-cancel worker)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
