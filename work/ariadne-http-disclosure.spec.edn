@@ -1,0 +1,36 @@
+{:spec/title "Require disclosure authorization before direct model HTTP calls"
+
+ :spec/description
+ "Route buffered and streaming direct calls through admission at the last
+  trusted boundary before http-post-request. Carry verified context through
+  chat, complete, agent sessions, semantic judges and auxiliary callers.
+  Bind the effective URL, model, metadata and serialized body actually
+  sent. Cover every HTTP backend including compatible servers, aggregators
+  and local runners. Preserve CLI host isolation in host-exec-refusal."
+
+ :spec/intent {:type :feature
+               :scope ["components/llm/**" "components/agent/**" "components/gate/**" "components/operator/**"
+                       "components/semantic-analyzer/**" "components/tui-views/**" "bases/cli/**"]}
+
+ :spec/constraints
+ ["Require a trusted policy for real model requests in both local and governed operation. A missing governed flag cannot authorize disclosure."
+  "Use synthetic data and a recording HTTP transport. Keep mock-only clients offline."]
+
+ :spec/acceptance-criteria
+ ["The governed OpenAI, Anthropic and Gemini clients produce zero POSTs for an unlabeled synthetic prompt."
+  "An unauthorized system prompt blocks an otherwise permitted user message."
+  "A compatible endpoint override cannot reuse approval for the default URL."
+  "A redirect to an unapproved recipient receives no request bytes."
+  "A streaming retry with withdrawn permission produces no second POST."
+  "An authorized request reaches the recorder once with the approved payload digest."
+  "A semantic judge without disclosure authority sends nothing."]
+
+ :spec/priority
+ {:tier :high :theme :ariadne-disclosure
+  :axes #{:correctness :governance-credibility}
+  :rationale "The ordinary client can currently reach HTTP transport without a disclosure decision."
+  :blocks ["ariadne-deliberation-disclosure.spec.edn"]
+  :blocked-by ["ariadne-model-admission.spec.edn"
+               "ariadne-model-routing.spec.edn"]}
+
+ :spec/workflow-type :canonical-sdlc}

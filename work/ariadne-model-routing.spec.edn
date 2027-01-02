@@ -1,0 +1,36 @@
+{:spec/title "Filter model candidates by disclosure policy before ranking"
+
+ :spec/description
+ "Apply the shared eligibility decision to candidate bindings before
+  select-model ranks them. Cover explicit overrides, role defaults, local
+  requirements and fallback selection. Use execution-grant/eligible? for
+  breach ceilings where applicable. Recompute eligibility from current
+  authority and the actual intended inputs whenever a retry, stall recovery
+  or backend change creates another attempt. Keep final dispatch admission
+  mandatory even after successful selection."
+
+ :spec/intent {:type :feature
+               :scope ["components/llm/**" "components/agent/**" "components/self-healing/**"
+                       "components/workflow/**" "bases/cli/**"]}
+
+ :spec/constraints
+ ["Preserve the health and cooldown behavior owned by backend-failover and agent-stream-watchdog-and-resume."
+  "A configured backend list limits candidates. It cannot grant permission. Never send protected text to a routing model for scoring."]
+
+ :spec/acceptance-criteria
+ ["A cheaper forbidden candidate never enters the ranked set."
+  "An explicit forbidden model returns a typed refusal without silent substitution."
+  "A rate limit cannot switch an EU-only task to an otherwise healthy US binding."
+  "The default fallback fails when no eligible candidate survives."
+  "A policy withdrawal during cooldown excludes the previously allowed binding on retry."
+  "Two eligible bindings still respect cost, context and locality constraints."]
+
+ :spec/priority
+ {:tier :high :theme :ariadne-disclosure
+  :axes #{:correctness :governance-credibility}
+  :rationale "Failover can otherwise route the same confidential prompt to a different processor."
+  :blocks ["ariadne-http-disclosure.spec.edn"
+           "ariadne-cli-disclosure.spec.edn"]
+  :blocked-by ["ariadne-context-lineage.spec.edn"]}
+
+ :spec/workflow-type :canonical-sdlc}
