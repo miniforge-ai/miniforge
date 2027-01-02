@@ -6,8 +6,8 @@
 
 # N10 — Governed Tool Execution
 
-**Version:** 0.7.0-draft
-**Date:** 2026-12-12
+**Version:** 0.8.0-draft
+**Date:** 2027-01-02
 **Status:** Draft
 **Conformance:** MUST
 
@@ -207,6 +207,20 @@ The runtime MUST use registered N3 events and N6 evidence for the dispositions.
 
 ---
 
+### 1.7 SDLC publication
+
+Every branch push and PR creation by the software factory MUST use §1.1, including requests from
+the CLI, capsules, monitors and repair loops. Local execution MUST NOT publish. A subsequent PR
+body update requires its own authorization. The trusted controller MUST check N4 policy and issue
+a separate single-use, nondelegable grant for each exact operation. Pin the resolved repository,
+remote, destination ref, commit and force policy for push. For PR creation pin the repository,
+base and head refs, head revision, payload and governance digests. Dispatch the durable proposal
+only after rechecking the grant, envelope, target, payload, current attempt and fence.
+Missing run identity, an unenforced marker or a changed binding MUST yield zero provider writes.
+Only the controller MAY hold publication credentials. Match independent provider observations to
+the proposal before reporting success. Reconcile unknown outcomes before any new attempt.
+Retain N6 §2.16 evidence. OPSV remains subject to its additional N7 restrictions.
+
 ## 2. Operational Intent (Informative Legacy Design Input)
 
 ### 2.1 Intent Model
@@ -266,7 +280,7 @@ An OIR containing one Class C action and three Class A actions is classified Cla
 
 | Class | Name | Reversibility | Autonomous Execution | Examples |
 |-------|------|--------------|---------------------|----------|
-| A | Observational | N/A (read-only) | Always allowed | logs, metrics, describe, list |
+| A | Observational | N/A (read-only) | Within authorized scope | logs, metrics, describe, list |
 | B | Ephemeral Reversible | Auto-rollback exists | Allowed when rollback verified | restart pod, requeue job, bounded scale |
 | C | Persistent Rollbackable | Manual rollback possible | Policy evaluation + possible approval | deployment rollout, feature flag, config change |
 | D | Destructive Stateful | Difficult/impossible | Human approval REQUIRED | database deletion, storage removal |
@@ -294,11 +308,17 @@ The tool registry schema (N1 §2.3, `tool-registry` component) MUST be extended 
 **Classification rules (normative):**
 
 1. Tool authors MUST declare `:tool/action-class` for every registered tool.
-2. Tools without a declared class MUST default to Class D (fail safe).
+2. Reject new registrations without a valid class. At invocation an unclassified legacy tool MUST
+   default to D. Unknown tools remain denied. B+ means any class from B through E.
 3. Agents MUST NOT reclassify actions. The orchestrator MUST reject intent where
    requested actions exceed the tool-declared class.
 4. Per-verb overrides (`:tool/verb-classes`) allow a single tool to expose both
    read and write operations with appropriate classification.
+
+The runtime MUST resolve the actual verb and target before granting authority. Unresolved targets
+MUST block dispatch. Apply the strictest resolved class across composite operations, including
+indirect effects on §8 protected assets. A grant MUST NOT override a prohibition or substitute for
+required human approval. These rules apply to Ariadne proposals independently of legacy IR.
 
 ### 3.3 Class Determination for Composite Actions
 
@@ -1037,7 +1057,7 @@ revoked authority, rollback to an older signed record and restart after full sto
 | ID | Level | Requirement |
 |----|-------|-------------|
 | N10.TR.1 | MUST | Every registered tool MUST declare `:tool/action-class` |
-| N10.TR.2 | MUST | Tools without declared class MUST default to Class D |
+| N10.TR.2 | MUST | Reject incomplete registrations. Default a legacy registration with no class to D. |
 | N10.TR.3 | MUST NOT | Agents MUST NOT reclassify tool actions |
 
 ### 13.2 Verification
@@ -1137,6 +1157,12 @@ full stop, including after restart. The disposition MUST remain unresolved
 when required rollback is not authorized or its outcome is unknown (N10.PA.2).
 
 ---
+
+### 13.12 SDLC publication
+
+| ID | Level | Requirement |
+|----|-------|-------------|
+| N10.PUB.1 | MUST | Test both effects with missing, revoked, mismatched and stopped authority, including after restart (§1.7). |
 
 ## 14. Trust Level Progression
 
@@ -1274,6 +1300,7 @@ guarantees and are currently assertions.
 
 **Version History:**
 
+- 0.8.0-draft (2027-01-02): Require scoped SDLC publication grants and conservative tool classification.
 - 0.7.0-draft (2026-12-12): Bind signed decisions, grants and transactions to workflow identity and current
   attempt (§1.1).
 

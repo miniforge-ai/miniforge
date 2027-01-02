@@ -6,8 +6,8 @@
 
 # N8 — Observability Control Interface
 
-**Version:** 0.7.0-draft
-**Date:** 2026-12-12
+**Version:** 0.8.0-draft
+**Date:** 2027-01-02
 **Status:** Draft
 **Conformance:** MUST
 
@@ -392,14 +392,17 @@ When safe-mode is active, implementations MUST:
 1. **Demote autonomy** — All subsystem autonomy levels MUST be demoted to A0 (Observe)
    per N1 §5.6. New forward write actions MUST NOT execute.
 2. **Queue new workflows** — New workflow submissions MUST be queued, not executed.
-   Queued workflows MUST be persisted and released when safe-mode exits.
+   Queued workflows MUST be persisted for reauthorization on exit.
 3. **Pause in-flight workflows** — In-flight workflows MUST be paused at the next phase
-   boundary. Paused workflows MUST be resumable when safe-mode exits.
+   boundary. Paused workflows MAY resume only after the checks in §3.4.3.
 4. **Open circuit breakers** — All circuit breakers for Class B+ tools (N10 §3.5)
    MUST be forced to `:open`.
 5. **Emit event** — A `:safe-mode/entered` event MUST be emitted (see §3.4.4).
 6. **Display indicator** — The TUI/CLI MUST display a prominent safe-mode indicator
    (see N5 extensions).
+
+Persist the demotion and queue across restart. If the active posture cannot be verified, keep
+forward effects fenced. Emergency entry MUST work without SLI telemetry.
 
 For active N7 staging trials, the runtime MUST invoke only the separately
 authorized compensation path in N7 §5.5 and N10 §1.5. This path MUST stop load,
@@ -416,12 +419,14 @@ Exiting safe-mode MUST require:
 
 1. **Explicit operator action** — `mf fleet safe-mode exit --reason "..."` or equivalent
    API call. Safe-mode MUST NOT exit automatically.
-2. **Justification** — A human-readable justification string is REQUIRED.
+2. **Justification** — Require a recorded reason, trigger resolution and expiry of the configured cooldown.
 3. **Event emission** — A `:safe-mode/exited` event MUST be emitted with justification,
    duration, and exit principal.
-4. **Autonomy restoration** — Autonomy levels MUST be restored to their pre-safe-mode
-   values. If pre-safe-mode state is unavailable, autonomy MUST default to A1 (Recommend).
-5. **Queue release** — Queued workflows MUST be released for execution.
+4. **Autonomy restoration** — Recompute N1 §5.6 against current policy. Previous levels MUST only
+   cap restoration. Missing prior state MUST leave the affected subsystem at A0.
+5. **Queue release** — Reauthorize each queued or paused run under N4 §§5.6–5.8 before dispatch.
+   Process queued submissions in arrival order.
+   A full-stop fence MUST survive exit and restart. Denied runs MUST NOT restart.
 6. **Circuit breaker reset** — Forced-open circuit breakers MUST be reset to `:half-open`
    to re-probe tool health.
 
@@ -438,27 +443,8 @@ Exiting safe-mode MUST require:
  :safe-mode/queued-workflow-ids  [uuid]}  ; OPTIONAL: workflows queued during safe-mode
 ```
 
-```clojure
-;; safe-mode/entered event (emitted to N3)
-{:event/type :safe-mode/entered
- :event/id uuid
- :event/timestamp inst
- :event/version "1.0.0"
- :safe-mode/trigger keyword
- :safe-mode/trigger-details string
- :message "Safe-mode entered: {trigger}"}
-
-;; safe-mode/exited event (emitted to N3)
-{:event/type :safe-mode/exited
- :event/id uuid
- :event/timestamp inst
- :event/version "1.0.0"
- :safe-mode/exited-by string             ; Principal who exited safe-mode
- :safe-mode/justification string         ; REQUIRED: why safe-mode was exited
- :safe-mode/duration-ms long             ; How long safe-mode was active
- :safe-mode/workflows-queued long        ; Number of workflows that were queued
- :message "Safe-mode exited after {duration}: {justification}"}
-```
+N3 §§3.17, 4.1 and 6 define the deployment audit events. Loss of the audit sink MUST NOT delay
+demotion or containment. An unrecorded exit MUST NOT enable work.
 
 ---
 
@@ -1126,6 +1112,7 @@ any requirement in §0–§14.
 
 **Version History:**
 
+- 0.8.0-draft (2027-01-02): Reauthorize safe-mode exit and defer event schemas to N3.
 - 0.7.0-draft (2026-12-12): Bind current authority, recovery and irreversible full-stop fencing to attested
   workflow identity (§3.5).
 

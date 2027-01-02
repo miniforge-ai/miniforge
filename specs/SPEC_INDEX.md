@@ -6,8 +6,8 @@
 
 # miniforge Specification Index
 
-**Version:** 0.35.0-draft
-**Date:** 2026-12-28
+**Version:** 0.36.0-draft
+**Date:** 2027-01-02
 **Status:** Living specification during OSS development
 
 ---
@@ -94,7 +94,7 @@ Defines:
 - **Reliability Model:** Canonical failure taxonomy, SLIs/SLOs, error budgets, degradation modes (§5.3.3, §5.5)
 - **Unified Autonomy Model:** A0-A5 levels with cross-spec mapping (§5.6)
 - **Trust Boundary Validation:** 5 named boundaries with architectural invariants (§5.7)
-- **Evaluation Pipeline:** Golden sets, replay mode, shadow mode, canary deployment (§3.3.3)
+- **Evaluation Pipeline:** Golden sets, replay mode, shadow mode, canary deployment (§3.3.4)
 - **Status vocabulary aligned with N2 §2.2** — §2's Workflow entity still carried the
   superseded `:pending`-based set
 - **Conformance requirement IDs** for the domain model (`N1.DM.*`) and architecture
@@ -480,7 +480,7 @@ Defines:
 - Termination: success/budget/quiescence/deadlock closing rules, forced synthesis, dissent-at-close (§7)
 - Capsule-bound artifacts by reference; adoption decisions, never merges (§8, N11)
 - Workspace events on the N3 envelope; closure exports as N6 artifacts (§9)
-- Conformance Stages 0–2 with promotion gated on N15 experiments; demotion to Informative on gate failure (§0.4, §11)
+- Conformance Stages 0–2 with promotion gated on N15 experiments; demotion of the tested edition on G0 failure (§0.4, §11)
 - Ariadne v1.6.1 §§11 and 13 as the authority and information-flow contract; a decision never authorizes an
   external effect (§0.5, §10.1)
 
@@ -590,6 +590,15 @@ Documents superseded by normative specs. Retained for reference during migration
 ## Specification Governance
 
 ### Approved contract decisions
+
+On 2027-01-02 the product owner requested contract and queue updates addressing the responsible
+scaling review. These draft controls implement that direction. The review used
+[Anthropic’s RSP v3.4](https://assets.claude.com/0bacdc8440ea96e62a8766d99ebe1d4eea6d5f3a.pdf)
+as a design reference. Miniforge defines its own admission decisions and evidence requirements.
+N1 §§3.3.4–3.3.5, 5.6 and 6.1 govern evaluation, authority and provider refusals. N4 §§5.7–5.8 and N6 §2.16
+apply to agent deployments as scoped there. N2/N3/N5/N8/N10/N11 govern execution and publication.
+N14/N15 determine experimental merit separately. Earlier evidence remains readable but MUST NOT
+establish new privileges without satisfying the amended contracts.
 
 On 2026-12-13 the product owner approved tagging stable commits as Polylith's tagging
 guide describes. CI tags each `main` commit whose run passes. Dogfooding and the P0/P1
@@ -718,6 +727,7 @@ Normative specs are enforced by:
 
 ## Version History
 
+- **0.36.0-draft** (2027-01-02) - Gate agent deployment and publication. Distinguish incomplete experiments.
 - **0.35.0-draft** (2026-12-28) - Propose bounded checkpoint evidence for local repair attempts.
 - **0.34.0-draft** (2026-12-24) - N11-delta-2 draft 0.2.0 adds §5.8, the per-capsule model gateway.
   The capsule gets a run-scoped token. A Babashka sidecar holds the credential on an isolated per-capsule network.
