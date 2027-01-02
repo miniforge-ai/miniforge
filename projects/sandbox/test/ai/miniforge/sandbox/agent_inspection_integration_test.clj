@@ -239,10 +239,13 @@
     (is (false? (probe/check! (assoc ports :current! read!) scope (merge (:summary row) (:detail row)) close!)))))
 
 (deftest ^{:stratum 1} a-broken-checker-is-not-evidence-of-withdrawal
-  (let [[ports scope _ {:keys [row]}] (fixture)
-        changed (atom false)
-        checker (fn [& args]
-                  (when @changed (throw (java.io.IOException. "check failed")))
-                  (apply (:checker ports) args))]
-    (is (false? (probe/check! (assoc ports :checker checker) scope (merge (:summary row) (:detail row))
-                              #(reset! changed true))))))
+  (doseq [kind [:human :agent-instance] failure [:exception :indeterminate nil]]
+    (let [[ports scope _ {:keys [row]}] (fixture)
+          changed (atom false)
+          checker (fn [snapshot principal action object]
+                    (if (and @changed (= kind (:principal/kind principal)))
+                      (if (= :exception failure) (throw (java.io.IOException. "check failed")) failure)
+                      ((:checker ports) snapshot principal action object)))]
+      (is (false? (probe/check! (assoc ports :checker checker) scope (merge (:summary row) (:detail row))
+                                #(reset! changed true)))
+          (str [kind failure])))))

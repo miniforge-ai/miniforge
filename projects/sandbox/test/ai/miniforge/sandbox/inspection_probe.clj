@@ -60,6 +60,15 @@
         (vreset! stage :changed))
       result)))
 
+(defn- ^{:stratum 0} observe-checker [checker unresolved]
+  ;; An I/O exception can become an indeterminate result inside inspection.
+  ;; Count each lookup until the checker itself returns a definite decision.
+  (fn [snapshot principal action object]
+    (vswap! unresolved inc)
+    (let [decision (checker snapshot principal action object)]
+      (when (#{:allow :deny} decision) (vswap! unresolved dec))
+      decision)))
+
 (defn- ^{:stratum 0} observe-guard [guard! stage]
   ;; stdio disconnects on exceptions too. Require a normally returned denial.
   (fn [holder body!]
@@ -72,16 +81,18 @@
 
 (defn- ^{:stratum 1} withheld? [{:keys [current! fence] :as ports} scope data prefix invalidate!]
   (let [stage (volatile! (if invalidate! :pending :changed))
+        unresolved (volatile! 0)
         observe! (fn [requested]
                    (let [facts (current! requested)]
                      (when (and (= :changed @stage) (= scope requested) (.isHeldByCurrentThread ^ReentrantLock fence))
                        (vreset! stage :rechecked))
                      facts))
-        binding (-> (inspection/bind (assoc ports :current! observe!) scope)
+        observed (-> ports (assoc :current! observe!) (update :checker observe-checker unresolved))
+        binding (-> (inspection/bind observed scope)
                     (update :guard! observe-guard stage)
                     (cond-> invalidate! (update :client! intercept invalidate! stage)))]
     (and (= [:disconnected prefix] (transmit! binding (:recipient scope) data))
-         (= :denied @stage) (not (.isLocked ^ReentrantLock fence)))))
+         (= :denied @stage) (zero? @unresolved) (not (.isLocked ^ReentrantLock fence)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

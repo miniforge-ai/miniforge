@@ -46,8 +46,9 @@ thread to acquire that lock. Leave the change in place through reconnect.
 
 Run separate cases for each session, controller conflict, parent grant,
 stop state, expiry, deployment policy, data policy, relationship and live
-lease. Exercise missing authority too. A no-op, failed mutation or
-lookup exception cannot establish a successful denial.
+lease. Exercise missing authority too. Every permission lookup must return an
+explicit allow or deny. A no-op, failed mutation, lookup exception or
+indeterminate permission cannot establish a successful denial.
 
 ## Review the differences for the selected host
 
