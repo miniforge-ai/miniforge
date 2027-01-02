@@ -12,6 +12,6 @@
   (let [output {(nth material 2) report}]
     (anomaly/let-ok [value (artifacts/record ctx output material)]
       (let [protected-output (artifacts/recorded-output output material value)]
-        (confirmation/publish-with-exception-handling ctx value (artifacts/begin-publication protected-output))))))
+        (confirmation/publish-native! ctx value (artifacts/begin-publication protected-output))))))
 
 (comment ::one-protected-output-and-acknowledged-reference-shape-for-native-reports)

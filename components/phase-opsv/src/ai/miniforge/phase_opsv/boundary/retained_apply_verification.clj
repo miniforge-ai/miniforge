@@ -1,18 +1,18 @@
 ;; Title: Miniforge.ai
 ;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 (ns ai.miniforge.phase-opsv.boundary.retained-apply-verification
-  "Check retained verification evidence, not permission to apply or roll back."
+  "API surface class 1: check retained verification evidence, not permission to apply or roll back."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.evidence-bundle.interface :as evidence]
             [ai.miniforge.execution-grant.interface :as grant]
+            [ai.miniforge.phase-opsv.boundary.retained-publication :as publication]
             [ai.miniforge.phase-opsv.boundary.retained-verification-reference :as reference]
             [ai.miniforge.phase-opsv.boundary.verification-reporting :as reporting]
             [ai.miniforge.phase-opsv.exception-policy :as exception-policy]
             [ai.miniforge.phase-opsv.retained-preparation-schema :as schema]
             [ai.miniforge.phase-opsv.verification-artifact-reference :as artifacts]
             [ai.miniforge.phase-opsv.verification-lineage :as lineage]
-            [malli.core :as m]
-            [slingshot.slingshot :refer [try+]]))
+            [malli.core :as m]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -60,15 +60,13 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} read! [ctx intent]
-  (try+
-    (reference/check-interruption!)
-    (anomaly/let-ok [_bounded (reporting/admit intent)
-                     scope (admit-scope ctx intent)
-                     assembly (current-assembly ctx scope)]
-      (load-lineage! ctx assembly scope))
-    (catch InterruptedException interrupted
-      (.interrupt (Thread/currentThread))
-      (throw interrupted))
-    (catch exception-policy/nonfatal? _ (reference/refused :unavailable))))
+  (exception-policy/attempt!
+   (fn []
+     (publication/check-interruption!)
+     (anomaly/let-ok [_bounded (reporting/admit intent)
+                      scope (admit-scope ctx intent)
+                      assembly (current-assembly ctx scope)]
+       (load-lineage! ctx assembly scope)))
+   #(reference/refused :unavailable)))
 
 (comment (read! {} {}))

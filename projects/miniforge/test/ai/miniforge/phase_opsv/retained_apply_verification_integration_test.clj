@@ -10,6 +10,7 @@
             [ai.miniforge.phase-opsv.interface :as phase]
             [ai.miniforge.phase-opsv.interface.apply-verification :as apply-verification]
             [ai.miniforge.phase-opsv.test-support :as support]
+            [ai.miniforge.phase-opsv.retained-read-probe :as probe]
             [clojure.test :refer [deftest is]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -57,6 +58,8 @@
         report (artifact/read-published directory (:verification-lineage ids))
         proposal (intent verified report)
         bundle-id (get-in proposal [:opsv/policy-apply :opsv/evidence-bundle-id])]
+    (doseq [field [:verification-lineage :verification :verification-environment :verification-measurements]]
+      (probe/check! (get ids field) #(apply-verification/read-verified-report! verified proposal)))
     (is (= (get-in proposal [:opsv/policy-apply :verification/report])
            (apply-verification/read-verified-report! verified proposal)))
     (is (= :invalid-input (:anomaly/type (apply-verification/read-verified-report!

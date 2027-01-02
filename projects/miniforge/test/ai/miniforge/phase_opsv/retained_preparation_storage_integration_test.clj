@@ -2,9 +2,12 @@
 ;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.phase-opsv.retained-preparation-storage-integration-test
-  (:require [ai.miniforge.artifact.publication-files :as files]
+  (:require [ai.miniforge.artifact.interface :as artifact]
+            [ai.miniforge.artifact.publication-files :as files]
             [ai.miniforge.phase-opsv.interface :as phase]
             [ai.miniforge.phase-opsv.retained-preparation-fixtures :as fixtures]
+            [ai.miniforge.phase-opsv.retained-read-probe :as probe]
+            [ai.miniforge.resource-cleanup.interface :as cleanup]
             [clojure.test :refer [deftest is]]
             [slingshot.slingshot :refer [try+]]))
 
@@ -16,14 +19,24 @@
   (swap! calls inc)
   (original file))
 
+(defn- ^{:stratum 0} check-read-anomaly [read! source expected]
+  (with-redefs [files/read-bytes source]
+    (let [result (read!)]
+      (is (= expected (:anomaly/type result)))
+      (is (= {} (:anomaly/data result))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} check-storage-errors [{:keys [ctx request id]}]
-  (doseq [[failure expected] [[(java.io.IOException.) :unavailable] [(AssertionError.) :fatal]]]
-    (with-redefs [files/read-bytes (partial throw-failure failure)]
-      (let [result (phase/read-retained-verification-preparation! ctx request id)]
-        (is (= expected (:anomaly/type result)))
-        (is (= {} (:anomaly/data result)))))))
+(defn- ^{:stratum 1} check-storage-errors [{:keys [ctx request id directory]}]
+  (let [read! #(phase/read-retained-verification-preparation! ctx request id)
+        fatal (AssertionError.)
+        fail! (partial throw-failure fatal)
+        stored (with-redefs [files/read-bytes fail!] (artifact/read-published directory id))]
+    (probe/check! id read!)
+    (check-read-anomaly read! (partial throw-failure (java.io.IOException.)) :unavailable)
+    (check-read-anomaly read! (constantly stored) :fatal)
+    (with-redefs [files/read-bytes fail!]
+      (is (identical? fatal (cleanup/on-failure! read! identity))))))
 
 (defn- ^{:stratum 1} check-storage-interruption [{:keys [ctx request id]}]
   (with-redefs [files/read-bytes (partial throw-failure (InterruptedException.))]

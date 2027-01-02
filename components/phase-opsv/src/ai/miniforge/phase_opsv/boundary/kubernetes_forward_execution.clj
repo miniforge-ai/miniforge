@@ -10,7 +10,7 @@
             [ai.miniforge.phase-opsv.boundary.verification-reporting :as reporting]
             [ai.miniforge.phase-opsv.exception-policy :as exceptions]
             [ai.miniforge.phase-opsv.messages :as msg]
-            [slingshot.slingshot :refer [try+]])
+            [ai.miniforge.resource-cleanup.interface :as cleanup])
   (:import [java.time Instant]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -41,23 +41,21 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} execute-forward! [kind runtime input]
-  (try+
-    (when (.isInterrupted (Thread/currentThread)) (throw (InterruptedException.)))
-    (anomaly/let-ok [_bounded (reporting/admit input)]
-      (if ((:valid-arguments? kind) [runtime input])
-        (let [result (execute! kind runtime input)]
-          (when (anomaly/anomaly? result) (result/fence! runtime input))
-          result)
-        (invalid)))
-    (catch InterruptedException interrupted
-      (result/fence! runtime input) (.interrupt (Thread/currentThread)) (throw interrupted))
-    (catch Error fatal (result/fence! runtime input) (throw fatal))
-    (catch exceptions/nonfatal? _
-      (let [failures (cleanup-failures (:throwable &throw-context))]
-        (result/fence! runtime input)
-        (anomaly/exception-anomaly :unavailable (msg/ts :experiment/native-start-unconfirmed)
-                                   {:effect/id ((:effect-id kind) input)
-                                    :grant/cleanup-failures failures} (:throwable &throw-context))))))
+  (cleanup/on-failure!
+   (fn []
+     (when (.isInterrupted (Thread/currentThread)) (throw (InterruptedException.)))
+     (anomaly/let-ok [_bounded (reporting/admit input)]
+       (if ((:valid-arguments? kind) [runtime input])
+         (let [result (execute! kind runtime input)]
+           (when (anomaly/anomaly? result) (result/fence! runtime input))
+           result)
+         (invalid))))
+   (fn [failure]
+     (result/fence! runtime input)
+     (exceptions/propagate-critical! failure)
+     (anomaly/exception-anomaly :unavailable (msg/ts :experiment/native-start-unconfirmed)
+                                {:effect/id ((:effect-id kind) input)
+                                 :grant/cleanup-failures (cleanup-failures failure)} failure))))
 
 (comment
   (execute-forward! {} {} {}))
