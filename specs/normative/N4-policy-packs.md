@@ -1547,7 +1547,9 @@ Before unattended publication, live canaries or production use, require independ
 containment, egress, credential separation and external effects on the target configuration. Synthetic
 tests alone MUST NOT qualify it. Qualification trials MAY precede assessment only in isolation with
 independently authorized disposable resources, no production credentials and no protected data.
-All other policy, grant and containment checks still apply.
+For these trials only, the controller MUST retain and recheck the independent trial authorization
+in place of the assessment at admission and dispatch. The exception ends at the trial boundary.
+All other policy, grant, evidence and containment checks still apply.
 
 An accountable human owner and a distinct authorized reviewer independent of the proposal MUST approve
 the exact assessed configuration and evidence. Affected workloads MUST NOT select their reviewers,
@@ -1556,7 +1558,8 @@ independent human approval bound to the exact change before publication or activ
 existing trusted controls throughout review. Guidance, learned policy, consensus and waivers MUST NOT
 replace these decisions.
 
-Pin the assessment digest in the retained policy baseline (§5.6). At admission and before dispatch,
+For assessed work pin the assessment digest in the retained policy baseline (§5.6).
+At admission and before dispatch,
 `:proceed` permits normal authorization checks, `:restrict` additionally enforces the recorded limits and
 `:stop` denies workload execution. Missing, unverifiable, expired, withdrawn or out-of-scope decisions MUST
 block affected work. Reassess before material changes, after safety incidents and at least every 90 days.

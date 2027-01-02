@@ -3290,9 +3290,18 @@ proving it. The specific hazard is `capability/denied` and
 operation but drops the event has enforced the policy and lost the evidence.
 This is indistinguishable from never having been asked.
 
-#### 9.1.1 Authorized Full-Stop Containment During Audit Outage
+#### 9.1.1 Protective Actions During Audit Outage
 
-Only N8 §3.5 full-stop containment MAY proceed without durable audit acknowledgment.
+Only the following protective actions MAY proceed without durable audit acknowledgment.
+Section 9.1 still requires reporting failure. Neither exception permits workload effects.
+
+**Safe mode (N8 §3.4).** On a verified automatic trigger or authorized manual request, the host MUST
+fence forward effects and demote to A0 even if the entry audit fails. Retain the trigger, authorization
+where applicable, pending audit records and observed outcomes for identity-preserving retry. Report the
+audit failure. Do not claim durable entry without persistence. This exception MUST NOT permit exit,
+queue release, compensation or workload dispatch. Reconcile entry evidence before authorizing exit.
+
+**Full stop (N8 §3.5).** Only proven run-owned isolation is in scope for termination.
 The host MUST first verify N4 run-scoped authorization and required Critical-risk/human approval.
 Unavailable or rejected authorization MUST NOT become permission through this exception.
 The exception permits only local fencing, authority quarantine, and containment/termination of proven run-owned
@@ -3472,7 +3481,7 @@ withdrawn, not deleted.
 | N3.EF.3 | MUST | Count dropped `:ephemeral` / `:operational` events and reflect them in SLIs (§9.2). |
 | N3.EF.4 | MUST NOT | Consume a sequence number for a failed emission (§9.3). |
 | N3.EF.5 | MUST NOT | Let listener backpressure drop an event from storage or fail the triggering operation (§9.4). |
-| N3.EF.6 | MUST | Restrict audit-outage execution to authorized full-stop containment, retaining failure and audit obligations (§9.1.1). |
+| N3.EF.6 | MUST | Limit outage exceptions to safe-mode fencing and demotion or authorized full-stop containment. Preserve failure and retry obligations (§9.1.1). |
 | N3.EF.7 | MUST | Verify attested workflow event bindings and durably admit start/resume before execution (§2.1.2). |
 
 ### 10.5 Test Obligations
@@ -3518,6 +3527,8 @@ A conformance suite MUST cover, at minimum:
 14. **Containment outage** — authorized containment proceeds during audit failure; unauthorized containment and all
   workload effects remain denied (N3.EF.6).
     The intervention reports failure, retains actual outcomes, and cannot authorize restart without N8 §3.5 prerequisites.
+15. **Safe-mode outage** — a verified trigger fences writes and demotes despite audit failure. Retry preserves
+    the entry identity. No unacknowledged exit releases work (N3.EF.6).
 
 ---
 

@@ -707,10 +707,15 @@ verify each reference against protected records, including attempt binding under
 
 | Key | Value |
 |-----|-------|
-| `:assessment/digest` | Required for N4 §5.7 work. Digest of the independently approved `:deployment-assessment` artifact |
+| `:assessment/digest` | Required for N4 §5.7 work except pre-assessment qualification trials. Digest of the independently approved `:deployment-assessment` artifact |
+| `:assessment/trial-authorization-digest` | Required only for a pre-assessment qualification trial under N4 §5.7. Digest of its retained independent authorization |
 | `:assessment/routes` | Vector of maps with `:route/request-id` (UUID), `:route/binding-digest`, `:route/policy-digest`, `:route/decision` (`:allow` or `:deny`) and `:route/reason` (sanitized string) for every routing decision |
 | `:assessment/stops` | Vector of maps with `:stop/request-id` (N3 §3.6 request UUID) and `:stop/reason` (sanitized provider code string) for each provider policy stop |
 | `:assessment/publications` | Vector of N10 §1.1 effect, grant and envelope UUID triples for attempted SDLC publication under grant, linked to the durable proposal, outcome and independent provider observation |
+
+The controller MUST verify trial scope and authorization independently of the bundle. A trial MUST
+omit the assessment digest and satisfy every other evidence requirement. Trial authorization MUST
+NOT substitute for assessment in a live deployment.
 
 For allowed calls the request UUID MUST match N3 §3.6. Binding digests MUST resolve to the provider,
 destination and exact model revision. For unresolved denied routes use the digest of the retained
