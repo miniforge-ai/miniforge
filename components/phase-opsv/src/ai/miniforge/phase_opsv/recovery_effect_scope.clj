@@ -18,6 +18,7 @@
          (= (:comparison/artifact-ref plan) (:comparison/artifact-ref scope))
          (= (:comparison/hash plan) (:comparison/hash scope))
          (= (:kubernetes/context plan) (:kubernetes/context scope))
+         (= (get-in plan [:recovery/restore :resource :name]) (:kubernetes/deployment-name scope))
          (= (:recovery/duration-ms plan) (:opsv/duration-ms scope))
          (= (hash/content-hash payload) (:opsv/payload-hash scope)))))
 

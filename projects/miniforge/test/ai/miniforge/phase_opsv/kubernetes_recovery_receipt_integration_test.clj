@@ -33,6 +33,7 @@
      (assoc record :effect/id (random-uuid))
      (assoc-in record [proposal :workflow-run/id] (random-uuid))
      (assoc-in record [proposal :opsv/experiment :verification/id] (random-uuid))
+     (assoc-in record [proposal :opsv/experiment :kubernetes/deployment-name] (str (random-uuid)))
      (assoc-in record [proposal :opsv/experiment :comparison/artifact-ref] (random-uuid))
      (assoc-in record [proposal :opsv/experiment :opsv/resources 0 :name] (str (random-uuid)))
      (assoc-in record [proposal :opsv/experiment :opsv/resources 0 :uid] (str (random-uuid)))]))
