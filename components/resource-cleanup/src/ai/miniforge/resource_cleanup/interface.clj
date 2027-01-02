@@ -11,7 +11,7 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} on-failure!
-  "API surface class 1: call operation with no arguments. Return its value unchanged.
+  "Call operation with no arguments. Return its value unchanged.
    If it throws, pass the original Throwable to handle! without traversing causes.
    The handler owns classification and propagation. Args: [operation handle!]."
   critical/on-failure!)
