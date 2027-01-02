@@ -3,14 +3,12 @@
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.resource-cleanup.interface-test
   (:require [ai.miniforge.resource-cleanup.interface :as cleanup]
-            [clojure.test :refer [deftest is]]
-            [slingshot.slingshot :refer [try+ throw+]]))
+            [clojure.test :refer [deftest is]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} structured-failure []
-  (try+ (throw+ {:fixture/failure true})
-        (catch Object _ (:throwable &throw-context))))
+  (ex-info "fixture failure" {:fixture/failure true}))
 
 (defn- ^{:stratum 0} operation [calls label failure]
   (swap! calls conj label)
@@ -21,9 +19,9 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} run-pair [calls primary secondary]
-  (try+ (cleanup/finish! (partial operation calls :primary primary)
-                         (partial operation calls :cleanup secondary))
-        (catch Object _ (:throwable &throw-context))))
+  (try (cleanup/finish! (partial operation calls :primary primary)
+                        (partial operation calls :cleanup secondary))
+       (catch Throwable failure failure)))
 
 (defn- ^{:stratum 1} failure-cases []
   [[(failure) (failure) :primary]
@@ -57,7 +55,7 @@
 
 (deftest ^{:stratum 2} interruption-restores-thread-flag-after-cleanup
   (let [calls (atom []) interrupted (InterruptedException. "fixture interruption")]
-    (try+
+    (try
       (let [result (run-pair calls interrupted (failure))
             interrupted? (.isInterrupted (Thread/currentThread))]
         (is (identical? interrupted result))
