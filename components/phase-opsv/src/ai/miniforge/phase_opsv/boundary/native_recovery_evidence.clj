@@ -35,6 +35,7 @@
          (= [id] (:opsv/phase-produced-artifact-refs output))
          (original/acknowledged? ctx assembly id)
          (= content (get output content-key))
+         (some? (get-in value [:artifact/metadata :evidence/content-protection]))
          (protected/valid? ctx value))))
 
 ;------------------------------------------------------------------------------ Layer 1
