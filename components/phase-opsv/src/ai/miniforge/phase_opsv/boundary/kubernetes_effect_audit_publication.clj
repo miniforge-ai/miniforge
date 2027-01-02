@@ -22,7 +22,7 @@
 (defn- ^{:stratum 0} retain! [ctx record decision]
   (let [output (model/material record decision)]
     (anomaly/let-ok [value (artifacts/record ctx output schema/material)]
-      (confirmation/publish-with-exception-handling ctx value (artifacts/begin-publication output)))))
+      (confirmation/publish-native! ctx value (artifacts/begin-publication output)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

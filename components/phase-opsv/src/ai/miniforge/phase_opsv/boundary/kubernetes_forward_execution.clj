@@ -49,15 +49,13 @@
           (when (anomaly/anomaly? result) (result/fence! runtime input))
           result)
         (invalid)))
-    (catch InterruptedException interrupted
-      (result/fence! runtime input) (.interrupt (Thread/currentThread)) (throw interrupted))
-    (catch Error fatal (result/fence! runtime input) (throw fatal))
-    (catch exceptions/nonfatal? _
-      (let [failures (cleanup-failures (:throwable &throw-context))]
+    (catch Object _
+      (let [failure (:throwable &throw-context)]
         (result/fence! runtime input)
+        (exceptions/propagate-critical! failure)
         (anomaly/exception-anomaly :unavailable (msg/ts :experiment/native-start-unconfirmed)
                                    {:effect/id ((:effect-id kind) input)
-                                    :grant/cleanup-failures failures} (:throwable &throw-context))))))
+                                    :grant/cleanup-failures (cleanup-failures failure)} failure)))))
 
 (comment
   (execute-forward! {} {} {}))

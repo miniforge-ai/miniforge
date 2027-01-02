@@ -9,7 +9,9 @@
             [ai.miniforge.phase-opsv.artifact-model :as model]
             [ai.miniforge.phase-opsv.evidence-acknowledgment :as acknowledgment]
             [ai.miniforge.phase-opsv.messages :as msg]
-            [ai.miniforge.phase-opsv.runtime-context :as context]))
+            [ai.miniforge.phase-opsv.exception-policy :as exceptions]
+            [ai.miniforge.phase-opsv.runtime-context :as context]
+            [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -25,21 +27,28 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} attach-acknowledged! [ctx output published]
-  (let [id (:artifact/id published)]
-    (if (acknowledged! ctx id)
-      (model/attach output published)
-      (assoc-in (failure output) [:anomaly/data :artifact/id] id))))
+(defn- ^{:stratum 1} confirm! [ctx value output]
+  (let [directory (get-in ctx [:execution/opts :opsv/artifact-directory])
+        published (if (anomaly/anomaly? value) value (artifact/publish! directory value))
+        id (:artifact/id published)]
+    (cond
+      (anomaly/anomaly? published) (assoc-in published [:anomaly/data :opsv/phase-output] output)
+      (acknowledged! ctx id) (model/attach output published)
+      :else (assoc-in (failure output) [:anomaly/data :artifact/id] id))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
+(defn ^{:stratum 2} publish-native!
+  "Preserve thrown critical causes for native effect settlement. Ordinary failures remain unconfirmed."
+  [ctx value output]
+  (try+ (confirm! ctx value output)
+        (catch Object _
+          (exceptions/propagate-critical! (:throwable &throw-context))
+          (failure output))))
+
 (defn ^{:stratum 2} publish-with-exception-handling [ctx value output]
   (try
-    (let [directory (get-in ctx [:execution/opts :opsv/artifact-directory])
-          published (if (anomaly/anomaly? value) value (artifact/publish! directory value))]
-      (if (anomaly/anomaly? published)
-        (assoc-in published [:anomaly/data :opsv/phase-output] output)
-        (attach-acknowledged! ctx output published)))
+    (confirm! ctx value output)
     (catch InterruptedException _
       (let [result (failure output)] (.interrupt (Thread/currentThread)) result))
     (catch Error _ (assoc (failure output) :anomaly/type :fatal))
