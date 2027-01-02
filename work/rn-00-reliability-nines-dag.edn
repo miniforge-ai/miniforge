@@ -98,7 +98,7 @@
    :tier 2
    :depends-on [:rn-01 :rn-02 :rn-03 :rn-03b :rn-04]
    :effort :M
-   :components {:extend [:workflow :reliability-metrics]}}
+   :components {:extend [:workflow :reliability :control-plane :event-stream]}}
 
   {:id :rn-06
    :spec "work/rn-06-outcome-evidence.spec.edn"
@@ -115,7 +115,7 @@
    :tier 3
    :depends-on [:rn-02 :rn-03 :rn-04 :rn-05]
    :effort :M
-   :components {:new [:autonomy] :extend [:event-stream :workflow]}}
+   :components {:new [:autonomy] :extend [:control-plane :workflow :reliability]}}
 
   {:id :rn-08
    :spec "work/rn-08-safe-mode.spec.edn"
