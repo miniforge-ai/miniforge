@@ -2,6 +2,7 @@
 ;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 (ns ai.miniforge.phase-opsv.kubernetes-native-recovery-evidence-integration-test
   (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.artifact.interface :as artifact]
             [ai.miniforge.evidence-bundle.interface :as evidence]
             [ai.miniforge.phase-opsv.boundary.native-recovery-evidence :as proof]
             [ai.miniforge.phase-opsv.boundary.retained-recovery-plan :as plan]
@@ -49,6 +50,17 @@
     (is (= output (read! reference schema/material output)))
     (let [changed (assoc-in reference [:recovery/plan :comparison/hash] (random-uuid))]
       (is (= :conflict (:anomaly/type (read! changed schema/material output)))))))
+
+(deftest ^{:stratum 0} failed-evidence-reads-stop-before-assembly-lookup
+  (let [id (random-uuid)
+        output {:opsv/phase-artifact-ids {:native-load-quiescence id}}
+        calls (atom 0)]
+    (doseq [category [:fault :fatal]]
+      (let [failure (anomaly/anomaly category "injected evidence failure" {})]
+        (with-redefs [artifact/read-published (constantly failure)
+                      evidence/get-opsv-assembly (fn [& _] (swap! calls inc))]
+          (is (identical? failure (proof/read! {} {} {} material/material output)))
+          (is (zero? @calls)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

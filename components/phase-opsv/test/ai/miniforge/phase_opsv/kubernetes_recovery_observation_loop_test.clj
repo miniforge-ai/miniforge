@@ -47,8 +47,9 @@
         (is (= :confirmed (get-in result [:anomaly/data :recovery/last-observation])))))))
 
 (deftest ^{:stratum 1} an-admission-refusal-is-returned-without-retrying-provider-reads-test
-  (let [values (atom [1 1 1 0])
-        refused (anomaly/anomaly :unauthorized "injected current admission refusal" {})]
-    (with-redefs [io/remaining-ms (partial next-remaining! values)]
-      (is (= refused (observation/await! settings #{:confirmed} (constantly refused))))
-      (is (= [1 0] (vec @values))))))
+  (let [refused (anomaly/anomaly :unauthorized "injected current admission refusal" {})]
+    (doseq [remaining [1 0]]
+      (let [values (atom [1 remaining 1 0])]
+        (with-redefs [io/remaining-ms (partial next-remaining! values)]
+          (is (identical? refused (observation/await! settings #{:confirmed} (constantly refused))))
+          (is (= [1 0] (vec @values))))))))

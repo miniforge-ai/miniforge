@@ -18,7 +18,9 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} within-bound [until observed]
-  (if (pos? (io/remaining-ms until)) observed (timeout observed)))
+  (if (or (pos? (io/remaining-ms until)) (anomaly/anomaly? observed))
+    observed
+    (timeout observed)))
 
 ;------------------------------------------------------------------------------ Layer 2
 

@@ -25,24 +25,27 @@
            :baseline-recovery (= (:comparison/hash plan) (get-in report [:comparison/pin :comparison/hash]))
            false))))
 
+(defn- ^{:stratum 0} verified? [ctx [kind type content-key] output value assembly]
+  (let [id (:artifact/id value)
+        content (:artifact/content value)]
+    (and (uuid? id) (= id (get-in output [:opsv/phase-artifact-ids kind]))
+         (= kind (get-in value [:artifact/metadata :opsv/material-kind]))
+         (= type (:artifact/type value))
+         (= kind (:verification/kind content))
+         (= [id] (:opsv/phase-produced-artifact-refs output))
+         (original/acknowledged? ctx assembly id)
+         (= content (get output content-key))
+         (protected/valid? ctx value))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} read! [ctx input reference [kind type content-key] output]
-  (anomaly/let-ok [output output]
-    (let [id (get-in output [:opsv/phase-artifact-ids kind])
-          directory (get-in ctx [:execution/opts :opsv/artifact-directory])
-          value (artifact/read-published directory id)
-          assembly (evidence/get-opsv-assembly (:opsv/evidence-assembly-store ctx)
-                                               (get-in ctx [:execution/input :opsv/evidence-bundle-id]))
-          content (:artifact/content value)]
-      (if (and (uuid? id) (= id (:artifact/id value))
-               (= kind (get-in value [:artifact/metadata :opsv/material-kind]))
-               (= type (:artifact/type value))
-               (= kind (:verification/kind content))
-               (= [id] (:opsv/phase-produced-artifact-refs output))
-               (original/acknowledged? ctx assembly id)
-               (= content (get output content-key))
-               (protected/valid? ctx value)
-               (correlated? input reference content))
-        output
-        (refused)))))
+(defn ^{:stratum 1} read! [ctx input reference [kind :as material] output]
+  (anomaly/let-ok [output output
+                   id (get-in output [:opsv/phase-artifact-ids kind])
+                   value (artifact/read-published (get-in ctx [:execution/opts :opsv/artifact-directory]) id)
+                   assembly (evidence/get-opsv-assembly (:opsv/evidence-assembly-store ctx)
+                                                        (get-in ctx [:execution/input :opsv/evidence-bundle-id]))]
+    (if (and (verified? ctx material output value assembly)
+             (correlated? input reference (:artifact/content value)))
+      output
+      (refused))))
