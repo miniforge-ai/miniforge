@@ -3,7 +3,9 @@
 (ns ai.miniforge.event-stream.layout-replay-test
   (:require [ai.miniforge.event-stream.interface :as events]
             [ai.miniforge.event-stream.layout-reader :as reader]
+            [ai.miniforge.event-stream.reader :as raw]
             [babashka.fs :as fs]
+            [clojure.string :as str]
             [clojure.test :refer [deftest is]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -34,11 +36,25 @@
           typed (reader/read-event file)]
       (is (= (str bundle) (:workflow/evidence-bundle-id (events/read-event-file file))))
       (is (= bundle (:workflow/evidence-bundle-id typed)))
-      (doseq [input [id (str id)]]
+      (doseq [input [id (str id) (str/upper-case (str id))]]
         (is (= [typed] (events/read-layout-events dir input))))
       (archive! dir id)
-      (doseq [input [id (str id)]]
+      (doseq [input [id (str id) (str/upper-case (str id))]]
         (is (= [typed] (events/read-layout-events dir input)))))))
+
+(deftest ^{:stratum 2} replay-preserves-the-writers-directory-spelling
+  (fs/with-temp-dir [dir {}]
+    (let [id (str/upper-case (str (random-uuid)))
+          bundle (random-uuid)
+          file (complete! dir id bundle)
+          typed (reader/read-event file)
+          locate raw/workflow-events-dir]
+      (is (= (parse-uuid id) (:workflow/id typed)))
+      ;; Model exact case on hosts where the filesystem accepts either spelling.
+      (with-redefs [raw/workflow-events-dir (fn [root key] (when (= id (str key)) (locate root key)))]
+        (is (= [typed] (events/read-layout-events dir id)))
+        (archive! dir id)
+        (is (= [typed] (events/read-layout-events dir id)))))))
 
 (deftest ^{:stratum 2} moving-during-a-read-retries-in-the-archive
   (fs/with-temp-dir [dir {}]

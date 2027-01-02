@@ -23,11 +23,13 @@
   "Retry once if the run moves to archived during lookup or decoding.
    Only an absent directory permits fallback to an older store."
   [base id]
-  (let [id (layout/as-uuid id)
-        locate #(reader/workflow-events-dir base id)
+  (let [canonical (layout/as-uuid id)
+        locate #(or (reader/workflow-events-dir base id)
+                    (when (not= (str id) (str canonical))
+                      (reader/workflow-events-dir base canonical)))
         before (locate)
-        events (when before (snapshot before id))
+        events (when before (snapshot before canonical))
         after (locate)]
-    (if (and after (not= before after)) (snapshot after id) events)))
+    (if (and after (not= before after)) (snapshot after canonical) events)))
 
 (comment ::workflow-snapshot)
