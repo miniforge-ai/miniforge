@@ -87,6 +87,8 @@
   [detail event]
   (case (:event/type event)
     :workflow/started        (ensure-evidence-intent detail event)
+    :workflow/resumed        (assoc detail :error nil)
+    :workflow/cancelled      (assoc detail :duration-ms (:workflow/duration-ms event))
     :workflow/phase-started  (phases/apply-phase-started detail event)
     :workflow/phase-completed (phases/apply-phase-completed detail event)
     :agent/started           (apply-agent-status detail event :started)

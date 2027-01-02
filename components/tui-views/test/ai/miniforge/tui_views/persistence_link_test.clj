@@ -2,12 +2,28 @@
 ;; Copyright 2025-2027 Christopher Lester. Licensed under Apache 2.0.
 (ns ai.miniforge.tui-views.persistence-link-test
   (:require [ai.miniforge.tui-views.persistence :as history]
+            [ai.miniforge.tui-views.persistence.summary :as summary]
             [ai.miniforge.tui-views.test-util :as util]
             [ai.miniforge.tui-views.update.events :as events]
             [ai.miniforge.tui-views.update.navigation :as nav]
             [clojure.test :refer [deftest is]]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(deftest ^{:stratum 0} replay-follows-the-last-lifecycle-transition-test
+  (let [id (random-uuid)
+        started (history/workflow-started-event id {:name "opsv"})
+        failed (history/workflow-failed-event id :timeout)
+        resumed [started failed {:event/type :workflow/resumed :workflow/id id}]
+        cancellation {:event/type :workflow/cancelled :workflow/id id
+                      :workflow/duration-ms 27}]
+    (is (= :running (summary/derive-status resumed)))
+    (is (< (summary/derive-progress resumed) 100))
+    (is (nil? (:error (history/detail-from-events id resumed))))
+    (doseq [cancelled [[started cancellation] (conj resumed cancellation)]]
+      (is (= :cancelled (summary/derive-status cancelled)))
+      (is (= 100 (summary/derive-progress cancelled)))
+      (is (= 27 (:duration-ms (history/detail-from-events id cancelled)))))))
 
 (defn- ^{:stratum 0} bundle-id [detail]
   (get-in detail [:evidence :bundle-id]))

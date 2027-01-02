@@ -17,13 +17,14 @@
    Accepts an optional file for age-based stale detection."
   ([events] (derive-status events nil))
   ([events file]
-   (let [terminal (timeline/workflow-terminal-event events)
+   (let [lifecycle (timeline/last-lifecycle-event events)
          last-event (last events)]
-     (case (:event/type terminal)
-       :workflow/completed (get terminal :workflow/status :success)
+     (case (:event/type lifecycle)
+       :workflow/completed (get lifecycle :workflow/status :success)
        :workflow/failed    :failed
+       :workflow/cancelled :cancelled
        (let [active? (contains? #{:workflow/phase-completed :workflow/phase-started
-                                  :agent/chunk :agent/status :workflow/started}
+                                  :agent/chunk :agent/status :workflow/started :workflow/resumed}
                                 (:event/type last-event))
              stale?  (when (and active? file (.exists ^java.io.File file))
                        (> (- (System/currentTimeMillis) (.lastModified ^java.io.File file))
