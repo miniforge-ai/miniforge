@@ -19,31 +19,33 @@
   "Navigation helpers and view transitions.
 
    Pure functions for list navigation and view switching.
-   Pane focus/selection logic lives in `update.pane`.
-   Layers 0-4 (over the 3-layer budget; Wave 2 namespace-split candidate)."
+   Pane focus and selection live in update.pane."
   (:require
    [ai.miniforge.tui-views.effect :as effect]
    [ai.miniforge.tui-views.model :as model]
    [ai.miniforge.tui-views.transition :as transition]
+   [ai.miniforge.tui-views.messages :as msg]
    [ai.miniforge.tui-views.update.chat :as chat]
-   [ai.miniforge.tui-views.update.pane :as pane]))
+   [ai.miniforge.tui-views.update.pane :as pane]
+   [ai.miniforge.tui-views.update.workflow-context :as context]
+   [ai.miniforge.tui-views.view.project.trees :as trees]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 ;; Navigation helpers
 (defn ^{:stratum 0} list-count
-  "Count of items visible in the current list. Respects filtered-indices."
-  [model]
-  (let [raw-count (case (:view model)
-                    :workflow-list    (count (:workflows model))
-                    :artifact-browser (count (get-in model [:detail :artifacts]))
-                    :pr-fleet         (count (:pr-items model))
-                    :repo-manager     (count (model/repo-manager-items model))
-                    :train-view       (count (get-in model [:detail :selected-train :train/prs]))
-                    0)]
-    (if-let [fi (:filtered-indices model)]
-      (count fi)
-      raw-count)))
+  "Evidence uses projected rows, not the originating workflow filter."
+  [{:keys [view filtered-indices] :as model}]
+  (cond
+    (= view :evidence) (count (trees/project-evidence-tree model))
+    filtered-indices (count filtered-indices)
+    :else (case view
+            :workflow-list    (count (:workflows model))
+            :artifact-browser (count (get-in model [:detail :artifacts]))
+            :pr-fleet         (count (:pr-items model))
+            :repo-manager     (count (model/repo-manager-items model))
+            :train-view       (count (get-in model [:detail :selected-train :train/prs]))
+            0)))
 
 (defn ^{:stratum 0} raw-workflow-index
   "Map a cursor index to a raw workflow vector index via filtered-indices.
@@ -71,24 +73,6 @@
     (if-let [fi (:filtered-indices model)]
       (into [] (keep-indexed #(when (contains? fi %1) %2)) prs)
       prs)))
-
-(defn ^{:stratum 0} empty-workflow-detail
-  [workflow-id]
-  {:workflow-id workflow-id
-   :phases []
-   :current-phase nil
-   :current-agent nil
-   :agent-output ""
-   :evidence nil
-   :artifacts []
-   :expanded-nodes #{}
-   :focused-pane 0
-   :selected-pr nil
-   :pr-readiness nil
-   :pr-risk nil
-   :selected-train nil
-   :duration-ms nil
-   :error nil})
 
 (defn ^{:stratum 0} enter-train-detail [model]
   (let [prs (get-in model [:detail :selected-train :train/prs])]
@@ -132,7 +116,7 @@
 ;; Action helpers
 (defn ^{:stratum 0} refresh [model]
   (assoc model
-         :flash-message "Refreshed"
+         :flash-message (msg/t :flash/refreshed)
          :last-updated (java.util.Date.)))
 
 (defn ^{:stratum 0} toggle-help [model]
@@ -153,15 +137,15 @@
   (pane/cycle-pane model))
 
 ;; Detail screen navigation — sibling items + sub-view cycling
-(def ^{:stratum 0} workflow-subviews
-  "Sub-views for a workflow item, cycled with Tab."
-  [:workflow-detail :evidence :artifact-browser])
+(def ^{:stratum 0} workflow-subviews context/workflow-subviews)
 
-(defn ^{:stratum 0} find-workflow-idx
-  "Find the index of a workflow-id in the workflows vector."
-  [workflows wf-id]
-  (some (fn [[i wf]] (when (= (:id wf) wf-id) i))
-        (map-indexed vector workflows)))
+(def ^{:stratum 0} in-detail-subview? context/in-detail-subview?)
+
+(def ^{:stratum 0} workflow-detail-context context/workflow-detail-context)
+
+(defn- ^{:stratum 0} adjacent-item [items selected key-fn step]
+  (when-let [idx (first (keep-indexed #(when (= selected (key-fn %2)) %1) items))]
+    (get items (step idx))))
 
 (defn- ^{:stratum 0} switch-pr-detail
   "Switch the PR detail view to a different PR.
@@ -267,25 +251,6 @@
     (let [max-idx (max 0 (dec (list-count model)))]
       (assoc model :selected-idx max-idx))))
 
-(defn ^{:stratum 1} workflow-row->detail
-  [wf]
-  (merge (empty-workflow-detail (:id wf))
-         {:current-phase (:phase wf)
-          :phases (if-let [phase (:phase wf)]
-                    [{:phase phase
-                      :status (case (:status wf)
-                                :failed :failed
-                                :success :success
-                                :completed :success
-                                :running)}]
-                    [])
-          :current-agent (when-let [[agent entry] (first (:agents wf))]
-                           (assoc entry :agent agent))
-          :evidence (when (seq (:gate-results wf))
-                      {:validation {:results (:gate-results wf)}})
-          :duration-ms (:duration-ms wf)
-          :error (:error wf)}))
-
 (defn ^{:stratum 1} enter-pr-detail [model]
   (if-let [pr (get (visible-prs model) (:selected-idx model))]
     (let [pr-id  [(:pr/repo pr) (:pr/number pr)]
@@ -322,9 +287,6 @@
         (seq effects)
         (assoc :side-effects effects)))
     model))
-
-(def ^{:stratum 1} workflow-subview-set
-  (set workflow-subviews))
 
 ;; Search match navigation
 (defn ^{:stratum 1} next-search-match
@@ -391,28 +353,7 @@
         (assoc :selected-idx 0)
         (assoc-in [:detail :expanded-nodes] #{}))))
 
-;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} workflow-detail-context
-  "Build detail context from the workflow row and any snapshot data already
-   stored on the row."
-  [wf]
-  (merge (workflow-row->detail wf)
-         (get wf :detail-snapshot {})
-         {:workflow-id (:id wf)}))
-
-(defn ^{:stratum 2} in-detail-subview?
-  "True when the model is in a workflow detail sub-view context.
-   This means the current view is one of the workflow sub-views AND
-   a workflow-id is present in :detail (i.e. we drilled in from a list,
-   not navigated directly to a top-level aggregate)."
-  [model]
-  (and (contains? workflow-subview-set (:view model))
-       (some? (get-in model [:detail :workflow-id]))))
-
-;------------------------------------------------------------------------------ Layer 3
-
-(defn ^{:stratum 3} enter-workflow-detail [model]
+(defn ^{:stratum 1} enter-workflow-detail [model]
   (let [raw-idx (raw-workflow-index model (:selected-idx model))]
     (if-let [wf (when raw-idx (get (:workflows model) raw-idx))]
       (-> model
@@ -425,7 +366,7 @@
           (assoc :side-effect (effect/reload-workflow-detail (:id wf))))
       model)))
 
-(defn ^{:stratum 3} current-level-views
+(defn ^{:stratum 1} current-level-views
   "Return views for the current abstraction level (max 10 keys per level).
    - Top-level aggregate: model/top-level-views
    - Workflow detail context: workflow sub-views
@@ -444,75 +385,32 @@
     :else
     model/top-level-views))
 
-(defn ^{:stratum 3} navigate-prev-item
-  "Navigate to the previous item's detail view.
-   In workflow detail/evidence/artifact-browser: show previous workflow.
-   In pr-detail: show previous PR.
-   No-op in list views or at boundary."
-  [model]
-  (case (:view model)
+(defn- ^{:stratum 1} navigate-sibling
+  "Stay on the current item at either boundary. Siblings do not wrap."
+  [{:keys [view detail workflows pr-items] :as model} step]
+  (case view
     (:workflow-detail :evidence :artifact-browser)
-    (let [workflows (:workflows model)
-          wf-id (get-in model [:detail :workflow-id])
-          current-idx (find-workflow-idx workflows wf-id)
-          prev-idx (when current-idx (dec current-idx))]
-      (if (and prev-idx (>= prev-idx 0))
-        (let [wf (get workflows prev-idx)]
-          (-> model
-              (assoc :detail (workflow-detail-context wf))
-              (assoc :selected-idx 0)
-              (assoc-in [:detail :expanded-nodes] #{})))
-        model))
+    (if-let [wf (adjacent-item workflows (:workflow-id detail) :id step)]
+      (assoc model :selected-idx 0
+             :detail (assoc (workflow-detail-context wf) :expanded-nodes #{}))
+      model)
 
     :pr-detail
-    (let [prs (:pr-items model)
-          current-pr (get-in model [:detail :selected-pr])
-          current-idx (some (fn [[i pr]] (when (= pr current-pr) i))
-                            (map-indexed vector prs))
-          prev-idx (when current-idx (dec current-idx))]
-      (if (and prev-idx (>= prev-idx 0))
-        (switch-pr-detail model (get prs prev-idx))
-        model))
+    (if-let [pr (adjacent-item pr-items (:selected-pr detail) identity step)]
+      (switch-pr-detail model pr)
+      model)
 
-    ;; Non-detail views: no-op
     model))
 
-(defn ^{:stratum 3} navigate-next-item
-  "Navigate to the next item's detail view.
-   In workflow detail/evidence/artifact-browser: show next workflow.
-   In pr-detail: show next PR.
-   No-op in list views or at boundary."
-  [model]
-  (case (:view model)
-    (:workflow-detail :evidence :artifact-browser)
-    (let [workflows (:workflows model)
-          wf-id (get-in model [:detail :workflow-id])
-          current-idx (find-workflow-idx workflows wf-id)
-          next-idx (when current-idx (inc current-idx))]
-      (if (and next-idx (< next-idx (count workflows)))
-        (let [wf (get workflows next-idx)]
-          (-> model
-              (assoc :detail (workflow-detail-context wf))
-              (assoc :selected-idx 0)
-              (assoc-in [:detail :expanded-nodes] #{})))
-        model))
+;------------------------------------------------------------------------------ Layer 2
 
-    :pr-detail
-    (let [prs (:pr-items model)
-          current-pr (get-in model [:detail :selected-pr])
-          current-idx (some (fn [[i pr]] (when (= pr current-pr) i))
-                            (map-indexed vector prs))
-          next-idx (when current-idx (inc current-idx))]
-      (if (and next-idx (< next-idx (count prs)))
-        (switch-pr-detail model (get prs next-idx))
-        model))
+(defn ^{:stratum 2} navigate-prev-item [model]
+  (navigate-sibling model dec))
 
-    ;; Non-detail views: no-op
-    model))
+(defn ^{:stratum 2} navigate-next-item [model]
+  (navigate-sibling model inc))
 
-;------------------------------------------------------------------------------ Layer 4
-
-(defn ^{:stratum 4} enter-detail [model]
+(defn ^{:stratum 2} enter-detail [model]
   (case (:view model)
     :workflow-list (enter-workflow-detail model)
     :pr-fleet      (enter-pr-detail model)
