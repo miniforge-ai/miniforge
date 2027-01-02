@@ -1,0 +1,27 @@
+{:spec/title "Bind agent safety evidence to verified runs"
+ :spec/description
+ "Extend attested publication and verified? to authenticate :evidence/agent-safety and the versioned
+  :deployment-assessment from a separate evaluation run. Resolve retained records before trusting a decision."
+ :spec/intent {:type :feature
+               :scope ["components/evidence-bundle/**"
+                       "components/artifact/**"
+                       "components/workflow-identity/**"]}
+ :normative-refs ["N6 §§2.15–2.16, 3.1.1"]
+ :spec/constraints
+ ["Keep :risk-assessment for PR risk and :risk-report for scanner findings"
+  "Verify approvals against the final digest outside the candidate and never reseal historical bundles"]
+ :spec/acceptance-criteria
+ ["A complete fixture round-trips through export-bundle and read-bundle-edn"
+  "Changing a route, attempt, assessment or publication reference invalidates verification"
+  "An isolated pre-assessment trial requires its verified trial authorization digest and omits the assessment digest"
+  "Trial evidence cannot replace an approved assessment for live use"
+  "A missing independent observation remains unresolved"
+  "An older bundle remains readable without qualifying new authority"
+  "Rejected content and raw credentials are absent after export"]
+ :spec/priority
+ {:tier :high :theme :ariadne-tenancy :axes #{:correctness :observation}
+  :rationale "Other controls need a single verifiable record of the authority actually exercised."
+  :blocks ["deployment-risk-admission.spec.edn"
+               "release-publication-grants.spec.edn"]
+  :blocked-by []}
+ :spec/workflow-type :canonical-sdlc}

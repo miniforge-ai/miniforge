@@ -1,0 +1,32 @@
+{:spec/title "Preserve governed defaults through every launch adapter"
+ :spec/description
+ "Carry mode omission through resolve-mode and run-workflow-from-spec! to admit! before starting any
+  workload. Apply the same checks to alternate launchers and children. Show actual isolation separately
+  from the request and update the README using verified role grants and observed launch behavior."
+ :spec/intent {:type :bugfix
+               :scope ["bases/cli/**"
+                       "components/tui-engine/**"
+                       "components/web-dashboard/**"
+                       "components/control-plane/**"
+                       "components/workflow/**"
+                       "components/dag-executor/**"
+                       "components/workflow-identity/**"
+                       "components/agent/**"
+                       "components/llm/**"
+                       "readme.md"]}
+ :normative-refs ["N1 §2.34, N5 §2.3, N11 §§5–7, N6 §2.15"]
+ :spec/constraints
+ ["Only the trusted issuer may default a fresh mode"
+  "Never reinterpret missing or conflicting resume claims as fresh admission"]
+ :spec/acceptance-criteria
+ ["With empty configuration the CLI and controller both sign governed or refuse without a host launch"
+  "A permitted explicit local Class A run discloses host privileges before launch"
+  "Local production, secret-bearing and Class B or higher tasks make zero workload calls"
+  "Missing isolation or a legacy :B+ task fails before execution"
+  "Child, retry, rewind and resume cannot weaken a signed mode"]
+ :spec/priority
+ {:tier :high :theme :ariadne-tenancy :axes #{:correctness :observation}
+  :rationale "The front door currently changes the default trust boundary."
+  :blocks ["release-publication-grants.spec.edn"]
+  :blocked-by []}
+ :spec/workflow-type :canonical-sdlc}

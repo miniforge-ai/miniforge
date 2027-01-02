@@ -1,0 +1,42 @@
+{:spec/title "Enforce independently approved deployment limits"
+ :spec/description
+ "Produce the N6 assessment from an authenticated independent evaluation workflow. Store separate
+  approvals against its digest. Resolve both from protected records at admission. Pin the assessment
+  digest in the retained policy and recheck at dispatch against actual aggregate reach including children.
+  Require separate approval of exact protected changes. Document independent confidential escalation
+  and the review schedule in SECURITY.md using operator-configured recipients."
+ :spec/intent {:type :feature
+               :scope ["components/evaluation/**"
+                       "components/control-plane/**"
+                       "components/policy/**"
+                       "components/execution-grant/**"
+                       "components/workflow-identity/**"
+                       "components/evidence-bundle/**"
+                       "SECURITY.md"]}
+ :normative-refs ["N4 §§5.6–5.8, N6 §2.16, N1 §3.3.5"]
+ :spec/constraints
+ ["Apply limits through existing policy and grants without granting authority from a report"
+  "Preserve independently authorized containment when workload admission is denied"]
+ :spec/acceptance-criteria
+ ["The assessment retains the evaluated profile, critical results, residual risk and decision limits"
+  "Self-review or approval by the proposing agent is refused"
+  "Synthetic trials alone cannot authorize unattended publication, a live canary or production"
+  "Trial dispatch fails if independent authorization has been withdrawn since admission"
+  "Pre-assessment trials cannot access protected data or production credentials"
+  "Changed policy, evaluator or CI content invalidates the corresponding approval"
+  "An assessment expires at its declared end even when shorter than 90 days"
+  "A validity window longer than 90 days is rejected"
+  "Missing evidence, withdrawal or a safety incident blocks covered work pending reassessment"
+  "An unassessed model, fallback, destination or increase in concurrent delegated work is denied"
+  "A restricted decision cannot expand a narrower existing grant"
+  "A stop decision prevents dispatch even with a valid prior grant"
+  "Redacted summaries retain untested cases, dissent and deviations"]
+ :spec/priority
+ {:tier :high :theme :policy-enforcement :axes #{:correctness :observation}
+  :rationale "A signed run alone cannot justify broader deployment authority."
+  :blocks ["release-publication-grants.spec.edn"
+               "backend-failover.spec.edn"
+               "rn-15-evaluation-pipeline.spec.edn"]
+  :blocked-by ["agent-safety-evidence.spec.edn"
+               "independent-agent-evaluation.spec.edn"]}
+ :spec/workflow-type :canonical-sdlc}
