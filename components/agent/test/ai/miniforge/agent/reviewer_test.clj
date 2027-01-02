@@ -1360,10 +1360,11 @@
                                             {worktree-key (str repo)} spec-review-input [approval])]
             (is (= 1 llm-calls))
             (is (= :approved (get-in result [:output :review/decision]))))))
-      (testing "given the same approvals with no worktree to read it from → changes requested"
-        (let [{:keys [result llm-calls]} (invoke-reviewer-with-outputs spec-review-input [approval approval])]
-          (is (= 2 llm-calls) "the first call and one evidence retry")
-          (is (= :changes-requested (get-in result [:output :review/decision])))))
+      (testing "given the same approvals with no worktree, or in a governed run, whose host worktree holds the base → changes requested"
+        (doseq [context [{} {:execution/mode :governed :execution/worktree-path (str repo)}]]
+          (let [{:keys [result llm-calls]} (invoke-reviewer-with-outputs context spec-review-input [approval approval])]
+            (is (= 2 llm-calls) "the first call and one evidence retry")
+            (is (= :changes-requested (get-in result [:output :review/decision]))))))
       (finally (fs/delete-tree repo)))))
 
 (deftest ^{:stratum 2} test-spec-review-retry-decides-over-a-warnings-only-reading

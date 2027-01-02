@@ -42,11 +42,22 @@
   "A cited path that leads out of the worktree."
   "../outside.clj")
 
+(def ^{:stratum 0} ^:private worktree-dir
+  "A worktree path the tests compare and never read."
+  "/work/tree")
+
 (deftest ^{:stratum 0} every-reason-has-catalog-text-test
   (doseq [k (vals @#'evidence-gate/reason-keys)]
     (is (not= (name k) (msg/t k)) (str k " is missing from the agent message catalog"))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} left-alone-root-test
+  (testing "given a governed run → no directory: its host worktree holds the base, not the change"
+    (is (nil? (evidence-gate/left-alone-root {:execution/mode :governed :execution/worktree-path worktree-dir}))))
+  (testing "given any other run → its worktree, under either key"
+    (is (= worktree-dir (evidence-gate/left-alone-root {:execution/mode :local :execution/worktree-path worktree-dir})))
+    (is (= worktree-dir (evidence-gate/left-alone-root {:worktree-path worktree-dir})))))
 
 (def ^{:stratum 1} ^:private artifact
   "A change to one source file."
@@ -74,13 +85,17 @@
 
 (deftest ^{:stratum 2} cited-evidence-test
   (is (= [logged] (evidence-gate/cited-evidence {:review/criteria-evidence [logged]})))
+  (is (= [logged] (evidence-gate/cited-evidence {:review/criteria-evidence [(assoc logged :file detour-path)]})))
+  (let [as-cited ["not an entry" (assoc logged :file "a\u0000b")]]
+    (is (= as-cited (evidence-gate/cited-evidence {:review/criteria-evidence as-cited})) "an entry with no path to normalize, as cited"))
   (is (nil? (evidence-gate/cited-evidence {:review/criteria-evidence logged})))
   (is (nil? (evidence-gate/cited-evidence {}))))
 
 (deftest ^{:stratum 2} approval-must-show-each-criterion-met-test
-  (testing "given evidence for every criterion → no finding"
-    (is (nil? (evidence-gate/findings (assoc spec-input :task/acceptance-criteria ["Entries are logged"])
-                                      artifact {:review/criteria-evidence [logged]} :approved nil))))
+  (testing "given evidence for every criterion, citing a changed file by its path or another path to it → no finding"
+    (doseq [file [source-path (str "./" source-path)]]
+      (is (nil? (evidence-gate/findings (assoc spec-input :task/acceptance-criteria ["Entries are logged"])
+                                        artifact {:review/criteria-evidence [(assoc logged :file file)]} :approved nil)))))
   (testing "given a criterion no entry cites → one finding, naming it and why"
     (let [[finding & more] (evidence-gate/findings spec-input artifact {:review/criteria-evidence [logged]}
                                                    :conditionally-approved nil)]
@@ -108,10 +123,11 @@
         (let [[finding & more] (evidence-gate/findings spec-input docs-change escaping :approved repo)]
           (is (nil? more))
           (is (str/includes? finding outside-path))))
-      (testing "given a cited file the change left alone that passes the read limit, by any path to it → it is not read"
+      (testing "given a cited file the change left alone that passes the read limit, by any path to it → it is not read, and its finding names the path's normal form"
         (spit (str (fs/path repo source-path)) (apply str (:content (first (:code/files artifact))) (repeat @#'evidence-gate/max-evidence-bytes \;)))
-        (doseq [cited [source-path detour-path (str (fs/path repo source-path))]]
-          (is (some #(str/includes? % cited) (evidence-gate/findings spec-input docs-change (assoc-in met-before [:review/criteria-evidence 0 :file] cited) :approved repo)))))
+        (let [absolute (str (fs/path repo source-path))]
+          (doseq [[cited named] [[source-path source-path] [detour-path source-path] [absolute absolute]]]
+            (is (some #(str/includes? % named) (evidence-gate/findings spec-input docs-change (assoc-in met-before [:review/criteria-evidence 0 :file] cited) :approved repo))))))
       (finally (fs/delete-tree root)))))
 
 (deftest ^{:stratum 2} asks-evidence-only-of-a-spec-change-test

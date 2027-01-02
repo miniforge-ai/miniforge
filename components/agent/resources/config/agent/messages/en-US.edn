@@ -110,7 +110,7 @@
   "the cited file {file} is one the change left alone or deleted, and a :file citation names a file the change added or edited"
 
   :reviewer.evidence/changed-definition
-  "{name} is defined in a file the change touched, so its use in {file}, a file the change left alone, does not show the change; cite a use in a changed file, or a test in the change"
+  "{name}, or the last part of it, is defined or named in a file the change touched, so its use in {file}, a file the change left alone, does not show the change; cite a use in a changed file, or a test in the change"
 
   :reviewer.evidence/unreadable
   "the cited file {file} does not read as Clojure"

@@ -49,11 +49,21 @@
   "The most bytes of left-alone cited files one review reads: past any source file, far under its heap."
   (* 4 1024 1024))
 
-(defn ^{:stratum 0} cited-evidence
-  "The evidence entries REVIEW cites; nil when `:review/criteria-evidence` is not a list."
-  [review]
-  (let [cited (:review/criteria-evidence review)]
-    (when (sequential? cited) cited)))
+(defn- ^{:stratum 0} normalized-entry [entry]
+  (let [file (when (map? entry) (:file entry))]
+    (try+
+      (cond-> entry
+        (string? file) (assoc :file (.replace (str (.normalize (.toPath (java.io.File. ^String file)))) java.io.File/separatorChar \/)))
+      ;; Babashka has no InvalidPathException; it extends IllegalArgumentException.
+      (catch IllegalArgumentException _ entry))))
+
+(defn ^{:stratum 0} left-alone-root
+  "The directory a cited file the change left alone is read from: the run's host worktree.
+   Nil in governed mode, where the change is in the capsule's checkout and the host
+   worktree holds the base, so no file the change left alone is read."
+  [context]
+  (when-not (= :governed (:execution/mode context))
+    (or (:execution/worktree-path context) (:worktree-path context))))
 
 (defn- ^{:stratum 0} changed-texts [artifact]
   (into {} (keep (fn [{:keys [path content]}]
@@ -73,8 +83,16 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} unchanged-texts [workdir changed review]
-  (let [left-alone (->> (cited-evidence review) (keep :file) (filter string?) distinct (remove changed))
+(defn ^{:stratum 1} cited-evidence
+  "The evidence entries REVIEW cites, each cited path in its normal form with `/` between its
+   parts on every platform, so that `./a.clj` and `b/../a.clj` name `a.clj`, as the change
+   names its files; nil when `:review/criteria-evidence` is not a list."
+  [review]
+  (let [cited (:review/criteria-evidence review)]
+    (when (sequential? cited) (mapv normalized-entry cited))))
+
+(defn- ^{:stratum 1} unchanged-texts [workdir changed cited]
+  (let [left-alone (->> cited (keep :file) (filter string?) distinct (remove changed))
         readable   (:kept (reduce (partial keep-within-limit max-evidence-bytes workdir) {:kept [] :bytes 0} left-alone))]
     (into {} (map (juxt :path :content)) (file-artifacts/rehydrate-files workdir readable))))
 
@@ -98,16 +116,17 @@
 
 (defn ^{:stratum 2} findings
   "A blocking issue per acceptance criterion REVIEW does not show met, numbered as its prompt
-   numbers them, reading a cited file from ARTIFACT if the change touched it, else WORKDIR.
+   numbers them, reading a cited file from ARTIFACT if the change touched it, else from
+   WORKDIR, the run's `left-alone-root`, which reads none when nil.
    Nil unless the review was asked for evidence (`asks-evidence?`) and DECISION is an approval."
   [input artifact review decision workdir]
   (let [items   (some-> (criteria/items (:task/acceptance-criteria input)) vec)
-        changed (changed-texts artifact)]
+        changed (changed-texts artifact)
+        cited   (cited-evidence review)]
     (when (and (asks-evidence? input artifact)
                (contains? llm-response/approval-decisions decision))
       (seq (map (partial finding-text items)
-                (evidence/findings (count items) (cited-evidence review)
-                                   changed (unchanged-texts workdir changed review)))))))
+                (evidence/findings (count items) cited changed (unchanged-texts workdir changed cited)))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

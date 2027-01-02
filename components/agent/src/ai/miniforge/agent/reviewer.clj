@@ -349,7 +349,7 @@
                     ;; approval. It is decided on the review the reviewer
                     ;; gave, and such a review gets no enumeration retry.
                     gate-blocking (:blocking-issues gate-result)
-                    workdir (or (:execution/worktree-path context) (:worktree-path context))
+                    workdir (evidence-gate/left-alone-root context)
                     warnings-only? (warnings-only-reading? gate-blocking normalized initial-llm-decision initial-llm-issues)
 
                     ;; EVIDENCE GATE: the review of a spec's whole change
