@@ -14,17 +14,23 @@
     (.initCause other root)
     root))
 
-(defn- ^{:stratum 0} bounded [operation]
-  ;; A test report must never print a cyclic Throwable, even on timeout.
-  (let [worker (future (try (true? (operation)) (catch Throwable _ false)))]
-    (try (deref worker 3000 ::timeout)
-         (finally (future-cancel worker)))))
+;; Each probe is an in-memory call with no I/O or sleeps. Allow three
+;; seconds for future scheduling and GC; a cause cycle never completes.
+(def ^{:stratum 0 :private true} scheduling-allowance-ms 3000)
 
 (defn- ^{:stratum 0} fail! [failure] (throw failure))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(deftest ^{:stratum 1} handles-only-thrown-values
+(defn- ^{:stratum 1} bounded [operation]
+  ;; A test report must never print a cyclic Throwable, even on timeout.
+  (let [worker (future (try (true? (operation)) (catch Throwable _ false)))]
+    (try (deref worker scheduling-allowance-ms ::timeout)
+         (finally (future-cancel worker)))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} handles-only-thrown-values
   (let [failure (cycle!)
         fail (partial fail! failure)]
     (doseq [value [nil false failure]]
@@ -33,7 +39,7 @@
     (is (true? (bounded #(identical? failure (cleanup/on-failure! fail identity)))))
     (is (true? (bounded #(= ::caught (cleanup/on-failure! fail (constantly ::caught))))))))
 
-(deftest ^{:stratum 1} cyclic-operation-or-cleanup-failure-terminates
+(deftest ^{:stratum 2} cyclic-operation-or-cleanup-failure-terminates
   (doseq [primary? [true false]]
     (let [failure (cycle!)
           releases (atom 0)
