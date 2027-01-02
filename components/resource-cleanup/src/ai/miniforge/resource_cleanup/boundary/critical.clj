@@ -6,6 +6,11 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(defn ^{:stratum 0} on-failure! [operation handle!]
+  ;; Catch by class before any cause traversal. A Java cause graph can cycle.
+  (try (operation)
+       (catch Throwable failure (handle! failure))))
+
 (defn ^{:stratum 0} find-cause [predicate throwable]
   (loop [current throwable seen #{}]
     (cond
