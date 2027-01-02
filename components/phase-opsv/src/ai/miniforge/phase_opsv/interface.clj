@@ -37,6 +37,7 @@
    [ai.miniforge.phase-opsv.boundary.kubernetes-environment-fingerprint :as native-fingerprint]
    [ai.miniforge.phase-opsv.boundary.kubernetes-verification-preparation :as native-preparation]
    [ai.miniforge.phase-opsv.boundary.kubernetes-baseline-recovery :as baseline-recovery]
+   [ai.miniforge.phase-opsv.boundary.kubernetes-candidate-verification :as candidate-verification]
    [ai.miniforge.phase-opsv.boundary.kubernetes-replica-trial :as native-replica-trial]
    [ai.miniforge.phase-opsv.boundary.kubernetes-replica-trial-execution :as native-replica-trial-execution]
    [ai.miniforge.phase-opsv.boundary.kubernetes-baseline-restoration-execution :as native-restoration-execution]
@@ -58,6 +59,7 @@
    [ai.miniforge.phase-opsv.boundary.kubernetes-load-ownership :as load-ownership]
    [ai.miniforge.phase-opsv.boundary.kubernetes-load-absence :as load-absence]
    [ai.miniforge.phase-opsv.boundary.kubernetes-load-quiescence :as load-quiescence]
+   [ai.miniforge.phase-opsv.boundary.kubernetes-load-quiescence-retention :as quiescence-retention]
    [ai.miniforge.phase-opsv.boundary.kubernetes-load-stop :as load-stop]
    [ai.miniforge.phase-opsv.boundary.kubernetes-load-start :as load-start]
    [ai.miniforge.phase-opsv.boundary.kubernetes-baseline-restoration :as baseline-restoration]
@@ -137,12 +139,30 @@
    Proves neither load termination nor owned-resource absence, candidate SLOs, or authority to mutate."
   baseline-recovery/verify!)
 
+(def ^{:stratum 0} verify-kubernetes-candidate-environment!
+  "Compare fresh native state with the predeclared candidate contract, never an observed expectation.
+   Closed input supplies the retained recovery reference and trusted-host trial/provider settings, without effect ID or replica count.
+   Re-admit the current plan and original; retain protected raw observations, comparison and acknowledged references.
+   Use before load creation and after verified termination and owned absence, while the candidate remains applied.
+   Return native-candidate-environment phase output or an admission/publication anomaly; drift remains linked failure evidence.
+   A true verification/passed? proves only environment conformance, not SLOs, stability, termination, cleanup, recovery or authority."
+  candidate-verification/verify!)
+
 (def ^{:stratum 0} observe-kubernetes-load-absence!
   "Read owned Pod presence between fresh original-cluster and namespace identity checks.
    Input is the closed retained recovery reference/runtime contract, without an effect ID.
    Returns explicit :absent, :present or :unresolved resource state, or an admission anomaly.
    Absence proves neither container termination nor original-baseline recovery; no effects are authorized."
   load-absence/observe!)
+
+(def ^{:stratum 0} retain-kubernetes-load-quiescence!
+  "Retain an acknowledged protected native observation before owned-resource cleanup.
+   Input is the closed recovery-reference/ownership-runtime contract, without an effect ID.
+   Re-admit the retained plan and read actual ownership and worker state between physical-root checks.
+   Return phase output with the report and acknowledged artifact references, or an admission/publication anomaly.
+   Native read failures remain report data. Classification alone grants no authority and proves neither absence nor recovery.
+   Consumers must validate retained lineage, protection and identity before treating an observation as termination evidence."
+  quiescence-retention/retain!)
 
 (def ^{:stratum 0} record-kubernetes-experiment-disposition!
   "Read one durable native effect and retain its exact allowing-decision join in protected N6 material.

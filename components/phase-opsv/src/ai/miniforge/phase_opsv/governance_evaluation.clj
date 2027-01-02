@@ -11,7 +11,7 @@
 
 (defn- ^{:stratum 0} registry-key [id] (keyword "opsv" (str (name id) "-gate")))
 
-(defn- ^{:stratum 0} domain-result [id result]
+(defn ^{:stratum 0} domain-result [id result]
   (let [passed? (gate/passed? result)]
     {:gate/id id
      :gate/passed? passed?}))
@@ -42,7 +42,7 @@
               :pins/event-watermark watermark}]
     (effect/sign-envelope (gate/gates->envelope evaluated artifact-nil? pins))))
 
-(defn- ^{:stratum 1} evaluate-checks [ids ctx artifact evidence policy]
+(defn ^{:stratum 1} evaluate-checks [ids ctx artifact evidence policy]
   (gate/check-gates (mapv registry-key ids) artifact (gate-context ctx evidence policy)))
 
 ;------------------------------------------------------------------------------ Layer 2

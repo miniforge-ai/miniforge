@@ -4,6 +4,7 @@
 (ns ai.miniforge.phase-opsv.retained-preparation
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.phase-opsv.environment-comparison-bindings :as bindings]
+            [ai.miniforge.phase-opsv.evidence-acknowledgment :as acknowledgment]
             [ai.miniforge.phase-opsv.protected-material :as protected]
             [ai.miniforge.phase-opsv.verification-environment :as environment]
             [ai.miniforge.phase-opsv.verification-schema :as verification]))
@@ -11,9 +12,7 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn ^{:stratum 0} acknowledged? [ctx assembly id]
-  (and (= (:execution/id ctx) (:evidence-bundle/workflow-id assembly))
-       (= (get-in ctx [:execution/input :opsv/evidence-bundle-id]) (:evidence-bundle/id assembly))
-       (contains? (:opsv/artifact-refs assembly) id)))
+  (acknowledgment/matches? assembly (:execution/id ctx) (get-in ctx [:execution/input :opsv/evidence-bundle-id]) id))
 
 (defn- ^{:stratum 0} correlated? [ctx request content]
   (let [pin (:comparison/pin content)

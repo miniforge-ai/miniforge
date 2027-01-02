@@ -19,11 +19,11 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} admit [declaration request]
+(defn ^{:stratum 1} admit [declaration request stage]
   (anomaly/let-ok [_finite (reporting/admit [declaration request])]
     (cond
       (not (and (m/validate schema/Declaration declaration) (m/validate schema/Request request))) (invalid)
       (not (preparation/correlated? declaration request)) (mismatch)
-      :else (preparation/capture-context declaration request))))
+      :else (preparation/capture-context declaration request stage))))
 
-(comment (admit nil nil))
+(comment (admit nil nil :rollback))

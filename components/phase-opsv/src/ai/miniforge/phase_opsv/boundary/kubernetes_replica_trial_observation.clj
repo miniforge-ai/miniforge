@@ -6,6 +6,7 @@
             [ai.miniforge.phase-opsv.boundary.kubernetes-verification-preparation :as native]
             [ai.miniforge.phase-opsv.boundary.kubernetes-trial-comparison-reporting :as reporting]
             [ai.miniforge.phase-opsv.kubernetes-baseline-recovery :as baseline]
+            [ai.miniforge.phase-opsv.kubernetes-environment-verification :as environment]
             [ai.miniforge.phase-opsv.kubernetes-replica-proposal :as model]
             [ai.miniforge.phase-opsv.messages :as msg]))
 
@@ -18,7 +19,7 @@
   (let [load (get-in input [:recovery/input :load])
         provider (dissoc (:trial/provider input) :kubernetes/context)]
     (anomaly/let-ok [acquired (native/observe! provider (:declaration load) (:request load))]
-      (baseline/observation acquired))))
+      (environment/observation acquired))))
 
 (defn- ^{:stratum 0} checked! [ctx input admitted retained observed]
   (let [pin (get-in input [:recovery/input :load :request :comparison/pin])

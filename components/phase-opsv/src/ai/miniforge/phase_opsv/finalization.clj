@@ -11,6 +11,7 @@
             [ai.miniforge.phase-opsv.finalization-config :as config]
             [ai.miniforge.phase-opsv.finalization-model :as model]
             [ai.miniforge.phase-opsv.finalization-retained :as retained]
+            [ai.miniforge.phase-opsv.phase-materials :as catalog]
             [ai.miniforge.phase-opsv.publication-boundary :as publication]
             [ai.miniforge.phase-opsv.protected-material :as protected]
             [ai.miniforge.phase-opsv.runtime-context :as context]
@@ -47,7 +48,8 @@
         stored-hash (artifact/content-digest (:artifact/content stored))]
     (and (contains? refs id) (= id (:artifact/id stored))
          (= kind (get-in stored [:artifact/metadata :opsv/material-kind]))
-         (= type (:artifact/type stored)) (protected/valid? ctx stored)
+         (catalog/retained-type? kind type (:artifact/type stored))
+         (protected/valid? ctx stored)
          (string? expected-hash) (= expected-hash stored-hash))))
 
 (defn- ^{:stratum 0} publish-valid-bundle! [ctx output bundle]
@@ -68,7 +70,7 @@
       record)))
 
 (defn- ^{:stratum 1} confirmed-output? [ctx output refs]
-  (let [materials (mapcat #(material/materials % output)
+  (let [materials (mapcat #(catalog/select-materials % output)
                           [:opsv/discover :opsv/execute :opsv/converge :opsv/verify :opsv/actuate])]
     (every? (partial confirmed-record? ctx output (set refs)) materials)))
 

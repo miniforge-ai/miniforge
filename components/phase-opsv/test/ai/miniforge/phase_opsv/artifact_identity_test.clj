@@ -22,6 +22,18 @@
     (doseq [record [vector-record list-record]]
       (is (= record (artifact/publish! directory record))))))
 
+(defn- ^{:stratum 0} assert-snapshot-upgrade [ctx directory]
+  (let [output {:opsv/ramp-steps [1 2]}
+        legacy (model/record ctx output [:metric-snapshot :telemetry :opsv/ramp-steps])
+        current (first (model/records ctx :opsv/execute output))]
+    (is (= :opsv-metric-snapshot (:artifact/type current)))
+    (is (= (:artifact/content legacy) (:artifact/content current)))
+    (is (not= (:artifact/id legacy) (:artifact/id current)))
+    (doseq [record [legacy current]]
+      (is (= record (artifact/publish! directory record))))
+    (doseq [record [legacy current]]
+      (is (= record (artifact/read-published directory (:artifact/id record)))))))
+
 (defn- ^{:stratum 0} assert-fatal-preflight [ctx _directory]
   (let [prepared (runtime/ensure-assembly ctx)
         fatal (anomaly/anomaly :fatal "fatal read" {})]
@@ -47,6 +59,9 @@
 
 (deftest ^{:stratum 1} collection-types-publish-with-distinct-identities-test
   (fixtures/with-context assert-collection-identities))
+
+(deftest ^{:stratum 1} canonical-snapshot-does-not-replace-a-legacy-record-test
+  (fixtures/with-context assert-snapshot-upgrade))
 
 (deftest ^{:stratum 1} directory-preflight-preserves-fatal-failures-test
   (fixtures/with-context assert-fatal-preflight))

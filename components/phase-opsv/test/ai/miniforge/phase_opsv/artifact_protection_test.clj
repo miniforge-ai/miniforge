@@ -45,7 +45,8 @@
         legacy (protected/record ctx :verification :review {:status :passed} nil)]
     (is (protected/valid? ctx record))
     (is (protected/valid? ctx legacy))
-    (doseq [changed [(assoc-in record [:artifact/metadata :compliance/sensitive-findings] [])
+    (doseq [changed [(assoc legacy :artifact/type :opsv-verification-report)
+                     (assoc-in record [:artifact/metadata :compliance/sensitive-findings] [])
                      (assoc-in record [:artifact/metadata :workflow/id] (random-uuid))
                      (assoc record :artifact/type :telemetry)
                      (protected/record ctx :verification :review {:password "fake-test-password"} nil)]]

@@ -6,6 +6,7 @@
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.artifact.interface :as artifact]
             [ai.miniforge.evidence-bundle.interface :as evidence]
+            [ai.miniforge.phase-opsv.phase-materials :as materials]
             [ai.miniforge.phase-opsv.runtime-context :as context]
             [ai.miniforge.redaction.interface :as redaction])
   (:import [java.nio.charset StandardCharsets]
@@ -42,10 +43,12 @@
 
 (defn ^{:stratum 2} valid? [ctx value]
   (let [metadata (protection value)
+        kind (get-in value [:artifact/metadata :opsv/material-kind])
+        type (:artifact/type value)
         content (:artifact/content value)
         legacy? (empty? metadata)
         protected {:artifact/content content :artifact/metadata metadata}]
-    (and (if legacy? (and (redaction/supported? value) (redaction/clean? value))
+    (and (if legacy? (and (materials/unbound-type? kind type)
+                          (redaction/supported? value) (redaction/clean? value))
              (evidence/valid-protected-artifact-content? protected))
-         (= value (record ctx (get-in value [:artifact/metadata :opsv/material-kind])
-                          (:artifact/type value) content (when-not legacy? metadata))))))
+         (= value (record ctx kind type content (when-not legacy? metadata))))))

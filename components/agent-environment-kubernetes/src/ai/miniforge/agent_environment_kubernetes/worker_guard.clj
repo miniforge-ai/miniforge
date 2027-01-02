@@ -7,7 +7,9 @@
             [ai.miniforge.agent-environment-kubernetes.handle :as handle]
             [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]
             [ai.miniforge.agent-environment-kubernetes.step :as step]
-            [ai.miniforge.agent-environment-kubernetes.worker-policy :as policy]))
+            [ai.miniforge.agent-environment-kubernetes.worker-policy :as policy]
+            [ai.miniforge.anomaly.interface :as anomaly]
+            [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -28,19 +30,30 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} install! [settings run placed]
+(defn ^{:stratum 1} install! [settings run placed guarded?]
   (let [expected (policy/manifest settings placed)
         created (cluster/create! run expected)
-        uid (get-in (cluster/parsed created) [:metadata :uid])
-        verified? (and uid (policy/verified? run expected uid)
-                       (current? settings placed (cluster/namespace-identity run (:target/namespace placed))))]
+        {:keys [metadata] :as reply} (cluster/parsed created)
+        id (:uid metadata)
+        uid (when (or (not guarded?)
+                      (and (string? id) (not (str/blank? id)) (not (str/includes? id "/"))
+                           (nil? (:deletionTimestamp metadata))
+                           (= (:metadata expected) (select-keys metadata (keys (:metadata expected))))
+                           (= (dissoc expected :metadata) (select-keys reply [:apiVersion :kind :spec])))) id)
+        identify (if guarded? cluster/guarded-identity cluster/namespace-identity)
+        result (when uid
+                 (anomaly/let-ok [verified (policy/verify run expected uid)
+                                  known (when verified (identify run (:target/namespace placed)))]
+                   (and verified (current? settings placed known))))]
     {:policy/uid uid
      :policy/steps [(step/named :step/worker-policy (cluster/created-outcome created))
-                    (step/checked :step/worker-policy-verified verified?)]}))
+                    (if (and guarded? (or (anomaly/anomaly? result) (and (cluster/ok? created) (nil? uid))))
+                      (step/named :step/worker-policy-verified :outcome/uncertain)
+                      (step/checked :step/worker-policy-verified (true? result)))]}))
 
 (defn ^{:stratum 1} allowed?
   "Read the namespace again after the policy list to fence namespace reuse."
-  [settings run {:target/keys [namespace uid placement-id workload-uid] :as target} known pod]
+  [settings run {:target/keys [namespace uid placement-id workload-uid] :as target} known pod identify]
   (or (and (nil? placement-id) (nil? (:namespace/placement-id known)))
       (let [bound (handle/parts uid)
             placed (assoc target :target/uid (:handle/namespace-uid bound) :target/cluster-uid (:handle/cluster-uid bound))]
@@ -52,9 +65,10 @@
              (= (manifests/pod-name (:target/uid placed)) (get-in pod [:pod/metadata :name]))
              (= [(manifests/namespace-owner namespace (:target/uid placed))] (get-in pod [:pod/metadata :ownerReferences]))
              (= placement-id (get-in pod [:pod/metadata :annotations :miniforge.ai/placement-id]))
-             (policy/verified? run (policy/manifest settings placed)
-                               (get-in pod [:pod/metadata :annotations :miniforge.ai/worker-policy-uid]))
-             (= known (cluster/namespace-identity run namespace))))))
+             (anomaly/let-ok [verified (policy/verify run (policy/manifest settings placed)
+                                                      (get-in pod [:pod/metadata :annotations :miniforge.ai/worker-policy-uid]))
+                              current (when verified (identify run namespace))]
+               (= known current))))))
 
 (comment
   (unavailable? {} {:environment/placement-id "placement"}))

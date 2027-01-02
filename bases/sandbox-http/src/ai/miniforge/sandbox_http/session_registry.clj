@@ -100,4 +100,14 @@
     (when (and record (fn? current?))
       (session/installation! (assoc ports :current? live?) record))))
 
+(defn ^{:stratum 2} session-until!
+  "Under the service fence return the signed expiry for this live session.
+   Reopen the installed credential and require current external authority."
+  [ports id]
+  (let [record (when (uuid? id) (active! ports))
+        installed (when (and record (= id (:session record)) (fn? (:current? ports)))
+                    (session/installation! (assoc ports :routes {}) record))]
+    (when (and installed (true? ((:current? installed) (:owner installed))) (= record (active! ports)))
+      (:expires-at record))))
+
 (comment (open! {}))
