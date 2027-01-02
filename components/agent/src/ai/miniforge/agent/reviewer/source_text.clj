@@ -50,6 +50,9 @@
   [spans [start end]]
   (boolean (some (fn [[from to]] (<= from start end to)) spans)))
 
+(defn- ^{:stratum 0} end-after [from ^Matcher matcher]
+  (when (and from (.find matcher (int from))) (.end matcher)))
+
 (defn ^{:stratum 0} word-in?
   "True when TEXT holds WORD whole, not inside a longer identifier."
   [text word]
@@ -66,12 +69,16 @@
   "Each `[start end]` stretch of TEXT, END exclusive, that LINE matches:
    LINE's parts in order, any `gap` between its words matching any other, a
    stretch LINE marks with `...` or `…` matching anything, and closing
-   parens LINE leaves out free to follow. None when LINE keeps no part."
+   parens LINE leaves out free to follow. None when LINE keeps no part.
+   Each part is taken at its first place after the part before and never
+   tried at a later one, so the search's time grows with the text alone,
+   however many `...` LINE has."
   [text line]
-  (let [parts   (line-parts line)
-        matcher ^Matcher (re-matcher (re-pattern (str/join "[\\s\\S]*?" (map part-pattern parts))) (str text))]
-    (loop [found []]
-      (if (and (seq parts) (.find matcher)) (recur (conj found [(.start matcher) (.end matcher)])) found))))
+  (let [[head & more] (map #(re-matcher (re-pattern (part-pattern %)) (str text)) (line-parts line))]
+    (loop [from 0 found []]
+      (let [start (when (and head (.find ^Matcher head (int from))) (.start ^Matcher head))
+            end   (when start (reduce end-after (.end ^Matcher head) more))]
+        (if end (recur end (conj found [start end])) found)))))
 
 ;; Rich comment
 (comment

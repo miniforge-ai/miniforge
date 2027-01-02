@@ -99,11 +99,13 @@ citations and acts on the checker's findings.
 | `components/agent/resources/prompts/reviewer.edn` | A flagged review numbers its criteria and gets an evidence section, which lets a criterion met before the change cite a file the change left alone, by `:behavior` or `:code`. New `:prompt/evidence-retry-template` |
 | `components/agent/src/ai/miniforge/agent/reviewer/prompts.clj` | `cite_evidence` template flag, set by `evidence-gate/asks-evidence?`. `evidence-retry-prompt`, sharing a private builder with `enumeration-retry-prompt` |
 | `components/agent/src/ai/miniforge/agent/reviewer/evidence_gate.clj` | New. `asks-evidence?` says which reviews cite evidence; `findings` turns the checker's findings into text, reading a cited file the change left alone from the worktree, up to 4 MiB of such files in all; `left-alone-root` is that worktree, and none in governed mode; `blocking-issues` makes that text review issues; `cited-evidence` reads a review's evidence list, each path in its normal form |
+| `components/agent/src/ai/miniforge/agent/reviewer/source_text.clj` | `spans` takes each part of a quote at its first place after the part before, so a quote with many `...` cannot stall the gate |
 | `components/agent/resources/config/agent/messages/en-US.edn` | The finding text and one reason per checker problem. A cited file missing from both the change and the repository, or left unread for the size limit, has its own reason, as do a `:file` citation of a file the change left alone or deleted and a var the change defines cited from such a file |
 | `components/agent/src/ai/miniforge/agent/reviewer/combine.clj` | A split review keeps every session's evidence |
 | `components/agent/src/ai/miniforge/agent/reviewer/llm_response.clj` | `approval-decisions` is public. New `supported-decision`, the decision a review's own findings support |
 | `components/agent/src/ai/miniforge/agent/reviewer.clj` | Checks the evidence against `left-alone-root`, runs the retry, and blocks an approval whose evidence still fails, adding the findings to the review's issues. The retry function takes its prompt, so both retries share it. Both the first review and a retry get the warnings-only reading. The gate-only review, with no backend, is held to the gate as well |
 | `components/agent/test/ai/miniforge/agent/reviewer/evidence_gate_test.clj` | New. Which reviews are asked for evidence, which the gate checks, the text of its findings, and catalog text for every checker problem. A criterion met by a file in a temporary worktree holds; a path out of the worktree is not read, and neither is a file past the size limit, whether cited directly, through a directory the worktree lacks, or by its absolute path. A governed run reads no file from its host worktree; another path to a changed file is read from the change |
+| `components/agent/test/ai/miniforge/agent/reviewer/source_text_test.clj` | A quote that cannot match a text of one repeated letter is found to match nothing within 5 seconds |
 | `components/agent/test/ai/miniforge/agent/reviewer_test.clj` | An evidenced approval stands. A failed one is asked for again, and blocks if it fails twice, with each finding once in the review's issues. An approval citing a file the change left alone stands when the run's worktree has it, under either worktree key, and blocks in a governed run. A retry that rejects on a blocker decides; one that rejects with only warnings and evidence that holds is a conditional approval. Split sessions keep their evidence. With no backend, a review asked for evidence requests changes with one blocker that is also a review issue, and one not asked for it is approved |
 | `components/agent/test/ai/miniforge/agent/reviewer/prompts_test.clj` | The evidence section for the spec's review and not a DAG task's, and the retry prompt. The gate tests cover which reviews `asks-evidence?` accepts |
 | `components/phase-software-factory/test/ai/miniforge/phase_software_factory/task_criteria_test.clj` | Only the spec-level review is asked for evidence |
@@ -123,6 +125,11 @@ answer. This follows #3252: warnings never block.
 The gate takes the checker's limits from #3788 and #3838. It cannot catch new code
 whose only caller is itself called only by tests. Nor can it catch tests
 that stub a call so the behavior under test never runs.
+
+The quote search takes each part at its first place and never tries a
+later one. So a stretch that starts in a `;` comment, inside an earlier
+match that crossed the comment, is no longer found. In a Clojure file
+that stretch is comment text, where the checker accepts no use.
 
 The checker's limits on files the change left alone come from #3838:
 it matches names, not resolved vars.
@@ -231,4 +238,10 @@ added empty, as deleted.
   change's paths left as recorded, the gate test fails twice. The two
   failures are a changed source file and a changed document, each
   recorded with a leading `./`.
+- Commit 16 bounds the search for a quoted line. The six namespaces
+  above, with the source-text tests, pass: 102 tests with 552
+  assertions and 0 failures. With the old search, the new source-text
+  test fails: its search of 200 letters is still running at 5 seconds.
+  On 80,000 random texts and quotes, the old and new searches return the
+  same stretches.
 - clj-kondo, cljfmt and stratum-lint report nothing on the changed files.

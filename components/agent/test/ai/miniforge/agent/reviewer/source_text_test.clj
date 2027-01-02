@@ -22,18 +22,14 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(deftest ^{:stratum 0} spans-test
-  (testing "a quote's parts match in order, across any whitespace, closing parens left out"
-    (is (= [[0 10]] (text/spans "(f a\n  b c)" "(f a b c)")))
-    (is (= [[0 8]] (text/spans "(f a b c)" "(f a … c")))
-    (is (empty? (text/spans "(f c b a)" "(f a ... c"))))
-  (testing "commas and whole line comments part words as whitespace does, but a comment's words are not the file's"
-    (is (= [[0 14]] (text/spans "(f a, ;; b\n  c)" "(f a c)")))
-    (is (empty? (text/spans "(f a ;; c\n)" "(f a c"))))
-  (testing "each match of the quote is a stretch"
-    (is (= [[0 4] [6 10]] (text/spans "(g x) (g x)" "(g x"))))
-  (testing "a quote of nothing but an elision matches nothing"
-    (is (empty? (text/spans "(f a)" "...")))))
+(def ^{:stratum 0} ^:private repeated-text
+  "Text that repeats one letter, where trying every way to place a quote's
+   parts takes minutes."
+  (apply str (repeat 200 \a)))
+
+(def ^{:stratum 0} ^:private search-limit-ms
+  "How long a search for a quote that cannot match may take."
+  5000)
 
 (deftest ^{:stratum 0} places-test
   (testing "a reader's 1-based place becomes indexes into the text"
@@ -47,3 +43,21 @@
   (is (text/word-in? "x = run(y)" "run"))
   (is (not (text/word-in? "prerun(y)" "run")))
   (is (not (text/word-in? "run_all(y)" "run"))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} spans-test
+  (testing "a quote's parts match in order, across any whitespace, closing parens left out"
+    (is (= [[0 10]] (text/spans "(f a\n  b c)" "(f a b c)")))
+    (is (= [[0 8]] (text/spans "(f a b c)" "(f a … c")))
+    (is (empty? (text/spans "(f c b a)" "(f a ... c"))))
+  (testing "commas and whole line comments part words as whitespace does, but a comment's words are not the file's"
+    (is (= [[0 14]] (text/spans "(f a, ;; b\n  c)" "(f a c)")))
+    (is (empty? (text/spans "(f a ;; c\n)" "(f a c"))))
+  (testing "each match of the quote is a stretch"
+    (is (= [[0 4] [6 10]] (text/spans "(g x) (g x)" "(g x"))))
+  (testing "a quote of nothing but an elision matches nothing"
+    (is (empty? (text/spans "(f a)" "..."))))
+  (testing "a quote whose parts repeat in the text, with no place for its last part → no match, found in time"
+    (let [search (future (text/spans repeated-text "a ... a ... a ... a ... b"))]
+      (is (= [] (deref search search-limit-ms ::timed-out))))))
