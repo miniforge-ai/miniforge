@@ -60,21 +60,23 @@ a simulated write. Expect zero writes and a failed record in the first
 case, one write and an unknown outcome in the second. Verify audit order,
 grant revocation and propagation of the original error in both cases.
 
-### January 1 integration checks
+### January 2 integration checks
 
-The latest local integration included #3831, #3840 and the tests in
-this change. It passed 81 JVM tests (3,513 assertions). The CLI and
-TUI both loaded the recovery operations. All 71 checked sources and
-resources matched the isolated CLI package. The package passed 60 tests
-(4,385 assertions) without a production source overlay.
-Package SHA-256: `24d44cc449ab7d7bc46abc8f0e6e7cec7631d2bc754035bb024c0fd94d84e1df`.
+The [signed integration](https://github.com/miniforge-ai/miniforge/commit/730a4aab4a6472e1e42379a5b615ca096ea39a52)
+passed 81 JVM tests (3,513 assertions). Both CLI and TUI loaded the
+recovery operations. All 71 checked sources and resources matched the
+isolated CLI package. The package passed 60 tests (4,385 assertions)
+without a production source overlay.
+Package SHA-256: `75825cd81a5c2218adc0426496c0f788646b3fac44000608454af64253092447`.
 
-In a separate earlier build, four native attempt-control tests passed
-503 assertions each on the JVM and the isolated Babashka package. They
-used standard timeouts, real qualified local storage and simulated HTTP.
-The durable fence blocked both writes after a full stop without a local
-notification. These checks do not qualify a deployment or a host.
-Earlier package SHA-256: `bbf35420021d0103859dc86f22bbbe82bd0c8978482dc48f1ed3edfce055e21d`.
+Four native attempt-control tests passed 503 assertions each on Java
+and the isolated Babashka package. They used standard timeouts, real
+qualified local storage and simulated HTTP. The durable fence blocked
+both writes after a full stop without a local notification. These checks
+do not qualify a deployment or a host.
+
+The storage guard runner now includes the effect transaction fixtures
+needed to load those tests. The product and peer classpaths stay unchanged.
 
 ### Earlier January 1 recovery validation
 
@@ -146,7 +148,7 @@ pre-issuance payload preconditions. The tested package SHA-256 is
 Builds on #2498, #3180, the native provider handoffs (#3158 and #3075)
 and the guarded staging launch (#3831). It uses the shared
 [owned Pod observation](2027-01-01-fix-opsv-owned-pod-observation.md).
-The January 1 results cover the local attempt-control integration. The
+The January 2 results cover the local attempt-control integration. The
 earlier package and fault-injection results do not cover these changes.
 
 ## Checklist
