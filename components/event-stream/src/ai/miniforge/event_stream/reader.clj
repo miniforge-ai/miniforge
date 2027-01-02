@@ -100,30 +100,20 @@
   [f]
   (json/parse-string (slurp (io/file f) :encoding "UTF-8") false))
 
-(defn ^{:stratum 0} workflow-events-dir
-  "Resolve the on-disk events directory for `workflow-id` under
-   `base-dir`. Probes three locations in priority order and returns
-   the first one that exists:
-
-     1. `{base-dir}/archived/{wid}/` — terminal workflows the BD-2b
-        sub-3b archive moved.
-     2. `{base-dir}/live/{wid}/` — in-flight workflows.
-     3. `{base-dir}/{wid}/` — legacy flat layout from before sub-3b.
-
-   Returns the matching `java.io.File`, or nil if none exist."
-  ^java.io.File [base-dir workflow-id]
-  (let [base     (io/file (str base-dir))
-        archived (sinks/archived-workflow-dir base workflow-id)
-        live     (sinks/live-workflow-dir base workflow-id)
-        ;; The segment, never the raw id: "../x" must not climb out of `base`.
-        legacy   (io/file base (naming/workflow-id-segment workflow-id))]
-    (cond
-      (.isDirectory archived) archived
-      (.isDirectory live)     live
-      (.isDirectory legacy)   legacy
-      :else                   nil)))
+(defn ^{:stratum 0} workflow-event-paths
+  "Candidate paths in store precedence order. Use the writer's safe segment for every layout."
+  [base-dir workflow-id]
+  (let [base (io/file (str base-dir))]
+    [(sinks/archived-workflow-dir base workflow-id)
+     (sinks/live-workflow-dir base workflow-id)
+     (io/file base (naming/workflow-id-segment workflow-id))]))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} workflow-events-dir
+  "First directory for workflow-id in archived, live, then legacy order, or nil."
+  ^java.io.File [base-dir workflow-id]
+  (first (filter #(.isDirectory ^java.io.File %) (workflow-event-paths base-dir workflow-id))))
 
 ;; ── Single-file reader ─────────────────────────────────────────────────────
 (defn ^{:stratum 1} read-event-file

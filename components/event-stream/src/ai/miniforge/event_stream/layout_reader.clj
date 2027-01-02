@@ -48,26 +48,11 @@
   [^File f]
   (naming/event-file-ms (.getName f)))
 
-(defn ^{:stratum 0} read-event
-  "Decode one event file; nil when unreadable or not an event. Event,
-   workflow and artifact ids come back as UUIDs and :event/timestamp as a
-   Date, as a live event carries them."
-  [f]
-  (let [event    (reader/read-event-file f)
-        as-uuid  #(or (when (string? %) (parse-uuid %)) %)
-        as-date  (fn [s] (try+ (java.util.Date/from (java.time.Instant/parse s))
-                               (catch Exception _ s)))
-        artifact (fn [a] (if (map? a)
-                           (cond-> a
-                             (contains? a :artifact/id) (update :artifact/id as-uuid)
-                             (contains? a :id)          (update :id as-uuid))
-                           (as-uuid a)))]
-    (when (:event/type event)
-      (cond-> event
-        (contains? event :event/id)            (update :event/id as-uuid)
-        (contains? event :workflow/id)         (update :workflow/id as-uuid)
-        (string? (:event/timestamp event))     (update :event/timestamp as-date)
-        (sequential? (:phase/artifacts event)) (update :phase/artifacts (partial mapv artifact))))))
+(defn ^{:stratum 0} as-uuid
+  "Restore canonical UUIDs without coercing abbreviated or malformed IDs."
+  [id]
+  (let [parsed (when (string? id) (parse-uuid id))]
+    (if (and parsed (= (str parsed) (str/lower-case id))) parsed id)))
 
 (defn ^{:stratum 0} roots
   "The per-workflow roots under `events-dir`, live first: a directory
@@ -104,6 +89,27 @@
      :names     (into {} (filter #(= newest (val %))) names)}))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} read-event
+  "Decode one event file; nil when unreadable or not an event. Event,
+   workflow, bundle and artifact ids return as UUIDs and :event/timestamp as a
+   Date, as a live event carries them."
+  [f]
+  (let [event    (reader/read-event-file f)
+        as-date  (fn [s] (try+ (java.util.Date/from (java.time.Instant/parse s))
+                               (catch Exception _ s)))
+        artifact (fn [a] (if (map? a)
+                           (cond-> a
+                             (contains? a :artifact/id) (update :artifact/id as-uuid)
+                             (contains? a :id)          (update :id as-uuid))
+                           (as-uuid a)))]
+    (when (:event/type event)
+      (cond-> event
+        (contains? event :event/id)            (update :event/id as-uuid)
+        (contains? event :workflow/id)         (update :workflow/id as-uuid)
+        (contains? event :workflow/evidence-bundle-id) (update :workflow/evidence-bundle-id as-uuid)
+        (string? (:event/timestamp event))     (update :event/timestamp as-date)
+        (sequential? (:phase/artifacts event)) (update :phase/artifacts (partial mapv artifact))))))
 
 (defn ^{:stratum 1} event-files
   "The event files in `dir` by recorded ms, then name; nil when `dir`
