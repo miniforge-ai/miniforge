@@ -5,6 +5,8 @@
         cheshire/cheshire {:mvn/version "5.13.0"}
         ai.miniforge/anomaly {:local/root "../anomaly"}
         ai.miniforge/config {:local/root "../config"}
+        ai.miniforge/content-hash {:local/root "../content-hash"}
+        ai.miniforge/policy-clause {:local/root "../policy-clause"}
         ai.miniforge/logging {:local/root "../logging"}
         ai.miniforge/messages {:local/root "../messages"}
         ai.miniforge/subprocess {:local/root "../subprocess"}

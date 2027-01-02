@@ -24,3 +24,10 @@
 (def ^{:stratum 0} t
   "Look up an LLM message by key, with optional param substitution."
   (messages/create-translator "config/llm/messages/en-US.edn" :llm/messages))
+
+(def ^{:stratum 0} system
+  "Translate a diagnostic for the host without exposing model input."
+  (messages/create-translator "config/llm/messages/system.edn" :llm/system))
+
+(comment
+  (system :anomaly/ineligible-destination {:reason :stale}))

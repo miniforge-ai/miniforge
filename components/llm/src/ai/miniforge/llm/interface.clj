@@ -16,12 +16,14 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.llm.interface
-  "Public API for LLM client using CLI backends.
+  "API surface class 1 (internal EDN). LLM client and model destinations.
    Supports the CLI, HTTP and mock backends."
   (:require
    [ai.miniforge.llm.cancellation :as cancellation]
    [ai.miniforge.llm.cost :as cost]
    [ai.miniforge.llm.cost-estimate :as cost-estimate]
+   [ai.miniforge.llm.destination :as destination]
+   [ai.miniforge.llm.destination-spec :as destination-spec]
    [ai.miniforge.llm.interface.protocols.llm-client :as p]
    [ai.miniforge.llm.protocols.impl.llm-client :as impl]
    [ai.miniforge.llm.protocols.impl.llm-client.completion :as completion]
@@ -35,6 +37,30 @@
    [ai.miniforge.llm.usage-ledger :as usage-ledger]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} ModelBinding
+  "Malli schema for one tenant's versioned reference to a provider account.
+   The host supplies immutable capability identity separately from any grant."
+  destination-spec/ModelBinding)
+
+(def ^{:stratum 0} DestinationDescriptor
+  "Malli schema for a binding and the verified profile it resolves to.
+   The route names the first processor and, for intermediaries, every
+   onward processor. Shape alone conveys no trust or authority."
+  destination-spec/DestinationDescriptor)
+
+(def ^{:stratum 0} resolve-model-destination
+  "Resolve [catalog target runtime now] to :destination and :binding-digest
+   or an ineligible-destination anomaly. The trusted host supplies current
+   :bindings keyed by [tenant-id binding-id] and :verified-providers keyed
+   by [tenant-id account-ref backend model]. Each verification covers the
+   entire processing route. Never populate either table from a model.
+
+   Supply the actual credential's verified account reference in target,
+   the effective client config in runtime (an independently observed
+   :observed-endpoint is mandatory for CLIs), and an Instant. Re-resolve
+   at each use. No credential lookup, grant check or dispatch occurs."
+  destination/resolve-model-destination)
 
 ;; Backend information
 (def ^{:stratum 0} backends

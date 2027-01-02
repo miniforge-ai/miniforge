@@ -279,7 +279,7 @@
   ["A derived result retains every applicable source restriction unless a verified transform authorizes removal."
    "No denied request reaches a recording provider or publication target, including after fallback or resume."
    "Every authorized send is traceable to its exact decision and observed outcome without storing payloads in receipts."]
-  :theme/status :planned
+  :theme/status :in-flight
   :theme/owner :christopher}
 
  :ariadne-grants
