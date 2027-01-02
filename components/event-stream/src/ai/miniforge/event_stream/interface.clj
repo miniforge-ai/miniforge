@@ -31,6 +31,7 @@
    [ai.miniforge.event-stream.digest :as digest]
    [ai.miniforge.event-stream.boundary.heartbeat :as heartbeat]
    [ai.miniforge.event-stream.layout-reader :as layout-reader]
+   [ai.miniforge.event-stream.layout-replay :as layout-replay]
    [ai.miniforge.event-stream.layout-tail :as layout-tail]
    [ai.miniforge.event-stream.operator-requests :as operator-requests]
    [ai.miniforge.event-stream.reader :as reader]
@@ -1173,6 +1174,11 @@
    workflow. Unreadable files are skipped; their paths are in the
    vector's metadata under `:event-stream/unreadable-files`."
   reader/read-workflow-events-by-id)
+
+(def ^{:stratum 0} read-layout-events
+  "Read a workflow's typed file-sink events in tail order. Returns nil for
+   an absent layout, [] for an empty, incomplete or foreign snapshot."
+  layout-replay/read-events)
 
 (def ^{:stratum 0} start-layout-tail!
   "`(start-layout-tail! events-dir on-event & [opts])`: follow the runs

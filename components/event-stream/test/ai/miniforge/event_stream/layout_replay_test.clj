@@ -1,0 +1,71 @@
+;; Title: Miniforge.ai
+;; Copyright 2025-2027 Christopher Lester. Licensed under Apache 2.0.
+(ns ai.miniforge.event-stream.layout-replay-test
+  (:require [ai.miniforge.event-stream.interface :as events]
+            [ai.miniforge.event-stream.layout-reader :as reader]
+            [babashka.fs :as fs]
+            [clojure.test :refer [deftest is]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} file-stream [dir]
+  (events/create-event-stream
+   {:config {:observability {:event-sinks [{:type :file :base-dir (str dir)}]}}}))
+
+(defn- ^{:stratum 0} archive! [dir id]
+  (fs/create-dirs (fs/path dir "archived"))
+  (fs/move (fs/path dir "live" (str id)) (fs/path dir "archived" (str id))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} complete! [dir id bundle]
+  (let [stream (file-stream dir)
+        event (events/workflow-completed stream id :completed 1)]
+    (events/publish! stream (cond-> event bundle (assoc :workflow/evidence-bundle-id bundle)))
+    (first (reader/event-files (events/workflow-events-dir dir id)))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} tail-and-replay-restore-the-link-without-changing-raw-events
+  (fs/with-temp-dir [dir {}]
+    (let [id (random-uuid)
+          bundle (random-uuid)
+          file (complete! dir id bundle)
+          typed (reader/read-event file)]
+      (is (= (str bundle) (:workflow/evidence-bundle-id (events/read-event-file file))))
+      (is (= bundle (:workflow/evidence-bundle-id typed)))
+      (is (= [typed] (events/read-layout-events dir id)))
+      (archive! dir id)
+      (is (= [typed] (events/read-layout-events dir id))))))
+
+(deftest ^{:stratum 2} moving-during-a-read-retries-in-the-archive
+  (fs/with-temp-dir [dir {}]
+    (let [id (random-uuid)
+          bundle (random-uuid)
+          file (complete! dir id bundle)
+          list-files reader/event-files]
+      (with-redefs [reader/event-files (fn [d]
+                                         (when (fs/exists? file) (archive! dir id))
+                                         (list-files d))]
+        (is (= [bundle] (mapv :workflow/evidence-bundle-id (events/read-layout-events dir id))))))))
+
+(deftest ^{:stratum 2} missing-or-malformed-links-never-become-uuids
+  (fs/with-temp-dir [dir {}]
+    (doseq [bundle [nil "bad" "1-2-3-4-5"]]
+      (let [event (reader/read-event (complete! dir (random-uuid) bundle))]
+        (is (= :workflow/completed (:event/type event)))
+        (is (= bundle (:workflow/evidence-bundle-id event)))
+        (is (= (some? bundle) (contains? event :workflow/evidence-bundle-id)))))))
+
+(deftest ^{:stratum 2} only-an-absent-layout-allows-fallback
+  (fs/with-temp-dir [dir {}]
+    (let [id (random-uuid)
+          foreign (complete! dir (random-uuid) (random-uuid))
+          live (fs/path dir "live" (str id))]
+      (is (nil? (events/read-layout-events dir id)))
+      (fs/create-dirs live)
+      (is (= [] (events/read-layout-events dir id)))
+      (let [file (fs/move foreign (fs/path live (fs/file-name foreign)))]
+        (is (= [] (events/read-layout-events dir id)))
+        (spit (str file) "invalid")
+        (is (= [] (events/read-layout-events dir id)))))))

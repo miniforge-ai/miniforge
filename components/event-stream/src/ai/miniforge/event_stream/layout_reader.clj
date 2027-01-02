@@ -50,11 +50,13 @@
 
 (defn ^{:stratum 0} read-event
   "Decode one event file; nil when unreadable or not an event. Event,
-   workflow and artifact ids come back as UUIDs and :event/timestamp as a
+   workflow, bundle and artifact ids return as UUIDs and :event/timestamp as a
    Date, as a live event carries them."
   [f]
   (let [event    (reader/read-event-file f)
-        as-uuid  #(or (when (string? %) (parse-uuid %)) %)
+        as-uuid  (fn [id]
+                   (let [parsed (when (string? id) (parse-uuid id))]
+                     (if (and parsed (= (str parsed) (str/lower-case id))) parsed id)))
         as-date  (fn [s] (try+ (java.util.Date/from (java.time.Instant/parse s))
                                (catch Exception _ s)))
         artifact (fn [a] (if (map? a)
@@ -66,6 +68,7 @@
       (cond-> event
         (contains? event :event/id)            (update :event/id as-uuid)
         (contains? event :workflow/id)         (update :workflow/id as-uuid)
+        (contains? event :workflow/evidence-bundle-id) (update :workflow/evidence-bundle-id as-uuid)
         (string? (:event/timestamp event))     (update :event/timestamp as-date)
         (sequential? (:phase/artifacts event)) (update :phase/artifacts (partial mapv artifact))))))
 
