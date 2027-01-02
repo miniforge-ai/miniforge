@@ -211,7 +211,8 @@ A canonical failure taxonomy + reliability event schema + SLI/SLO
 |---|---|---|---|---|
 | medium | ● | reliability-taxonomy | `rn-03-reliability-events.spec.edn` — RN-03: Conform reliability and repo-index event shapes to N3 §3.17 and §3.18 | correctness |
 | medium | ● | reliability-taxonomy | `rn-13-success-predicates.spec.edn` — RN-13: N2 §13.6.5 success predicates for workflow DAG tasks | correctness |
-| high | ○ | reliability-taxonomy | `rn-05-degradation-modes.spec.edn` — RN-05: Degradation Mode State Machine | correctness |
+| high | ○ | reliability-taxonomy | `rn-05-degradation-modes.spec.edn` — RN-05 Persist and recover the existing degradation posture | correctness+observation |
+| high | ○ | reliability-taxonomy | `rn-07-autonomy-model.spec.edn` — RN-07 Bound workflow autonomy by every active ceiling | correctness+observation |
 | medium | ○ | reliability-taxonomy | `rn-03b-reliability-deployment-id.spec.edn` — RN-03b: Every reliability event carries its deployment's :deployment/id | correctness |
 
 ## Theme — unassigned (`unassigned`, status: planned)
@@ -246,7 +247,6 @@ A canonical failure taxonomy + reliability event schema + SLI/SLO
 | medium | ● | unassigned | `rn-01-failure-taxonomy.spec.edn` — RN-01: Expand Failure Taxonomy to 10-Class Canonical Enum | - |
 | medium | ● | unassigned | `rn-02-workflow-tiers.spec.edn` — RN-02: Add Workflow Tier Field to Workflow Specs | - |
 | medium | ● | unassigned | `rn-06-outcome-evidence.spec.edn` — RN-06: Extend Outcome Evidence with Reliability Fields | - |
-| medium | ● | unassigned | `rn-07-autonomy-model.spec.edn` — RN-07: Unified Autonomy Model (A0-A5) | - |
 | medium | ● | unassigned | `rn-08-safe-mode.spec.edn` — RN-08: Safe-Mode Posture with Triggers, Behavior, and Exit Protocol | - |
 | medium | ● | unassigned | `rn-09-trust-boundaries.spec.edn` — RN-09: Complete Trust Boundary Validation (TB-1 through TB-5) | - |
 | medium | ● | unassigned | `rn-10-validation-layers.spec.edn` — RN-10: Implement 5-Layer Validation Taxonomy (L0-L4) | - |
