@@ -39,8 +39,15 @@
                              [:start-load :effect/load-test] [:stop-load :effect/load-test]
                              [:cleanup-load :effect/load-test]]]
     (let [request (fixtures/request class operation)
+          proposal (assoc (scope/scope operation) :effect/class class)
+          other-class (if (= class :effect/deploy) :effect/load-test :effect/deploy)
           selected (:opsv/experiment grant/issuance-policies)
           options (policy/grant-options request scope/now)]
+      (is (grant/valid-experiment-proposal? class scope/effect-id proposal))
+      (is (not (grant/valid-experiment-proposal? class (random-uuid) proposal)))
+      (is (not (grant/valid-experiment-proposal? other-class scope/effect-id (assoc proposal :effect/class other-class))))
+      (is (not (grant/valid-experiment-proposal? class scope/effect-id (dissoc proposal :effect/class))))
+      (is (not (grant/valid-experiment-proposal? class scope/effect-id (dissoc proposal :opsv/experiment))))
       (is (valid-arguments? [request scope/now]))
       (is (policy/admissible-request? request selected))
       (is (= (scope/scope operation) (:scope options)))

@@ -32,6 +32,7 @@
    [ai.miniforge.execution-grant.lineage :as lineage]
    [ai.miniforge.execution-grant.messages :as msg]
    [ai.miniforge.execution-grant.model-owner :as model-owner]
+   [ai.miniforge.execution-grant.opsv-profile :as opsv-profile]
    [ai.miniforge.execution-grant.opsv-scope-schema :as opsv-schema]
    [ai.miniforge.execution-grant.policy-apply-reservation :as apply-reservation]
    [ai.miniforge.execution-grant.policy-apply-scope :as apply-scope]
@@ -73,6 +74,10 @@
 (def ^{:stratum 0} experiment-authority-required?
   "Whether an effect class/proposal requires explicit experiment authority; classification only, not permission."
   opsv-schema/experiment-effect?)
+
+(def ^{:stratum 0} valid-experiment-proposal?
+  "Check a typed staging proposal against its transaction class, ID and operation profile. Not grant authorization."
+  opsv-profile/valid-proposal?)
 
 (def ^{:stratum 0} policy-apply-authority-required?
   "Classify a permanent policy effect; neither the class nor the binding grants authority."
