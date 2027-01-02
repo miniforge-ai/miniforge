@@ -42,6 +42,10 @@
   "A cited path that leads out of the worktree."
   "../outside.clj")
 
+(def ^{:stratum 0} ^:private here
+  "The path prefix that names the current directory."
+  "./")
+
 (def ^{:stratum 0} ^:private worktree-dir
   "A worktree path the tests compare and never read."
   "/work/tree")
@@ -93,9 +97,14 @@
 
 (deftest ^{:stratum 2} approval-must-show-each-criterion-met-test
   (testing "given evidence for every criterion, citing a changed file by its path or another path to it → no finding"
-    (doseq [file [source-path (str "./" source-path)]]
+    (doseq [file [source-path (str here source-path)]]
       (is (nil? (evidence-gate/findings (assoc spec-input :task/acceptance-criteria ["Entries are logged"])
                                         artifact {:review/criteria-evidence [(assoc logged :file file)]} :approved nil)))))
+  (testing "given a change that records a file by another path to it → a citation of the file holds"
+    (doseq [[change entry] [[artifact logged] [docs-change documented]]]
+      (is (nil? (evidence-gate/findings (update spec-input :task/acceptance-criteria subvec 0 1)
+                                        (update-in change [:code/files 0 :path] (partial str here))
+                                        {:review/criteria-evidence [(assoc entry :criterion 1)]} :approved nil)))))
   (testing "given a criterion no entry cites → one finding, naming it and why"
     (let [[finding & more] (evidence-gate/findings spec-input artifact {:review/criteria-evidence [logged]}
                                                    :conditionally-approved nil)]

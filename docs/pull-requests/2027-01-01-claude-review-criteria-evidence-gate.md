@@ -65,9 +65,10 @@ citations and acts on the checker's findings.
   as the review phase does. A governed run's change is in the capsule's
   checkout, and its host worktree holds the base. So the gate reads no
   such file there, and a citation of one does not hold. The gate first
-  puts each cited path in its normal form, with `/` between its parts on
-  every platform. So `./a.clj` and `b/../a.clj` both name `a.clj`, and
-  another path to a changed file is read from the change. The gate
+  puts each cited path, and each path the change records, in its normal
+  form, with `/` between its parts on every platform. So `./a.clj` and
+  `b/../a.clj` both name `a.clj`, and another path to a changed file is
+  read from the change. The gate
   checks the size of each file the change left alone before reading it,
   and reads at most 4 MiB of them in all. It measures the file the path leads to, the one
   the read opens, so a path through `..` counts as the file it reaches.
@@ -224,4 +225,10 @@ added empty, as deleted.
 - Each part of commit 14's fix fails a test when undone. With a governed
   run read like any other, the gate and reviewer tests fail 3 times.
   Without the normal form, the gate tests fail twice.
+- Commit 15 puts the paths the change records in the same normal form as
+  the citations. The gate, reviewer, checker, prompt and usage-marker
+  tests pass, 99 tests with 537 assertions and 0 failures. With the
+  change's paths left as recorded, the gate test fails twice. The two
+  failures are a changed source file and a changed document, each
+  recorded with a leading `./`.
 - clj-kondo, cljfmt and stratum-lint report nothing on the changed files.

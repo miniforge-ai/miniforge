@@ -49,13 +49,14 @@
   "The most bytes of left-alone cited files one review reads: past any source file, far under its heap."
   (* 4 1024 1024))
 
-(defn- ^{:stratum 0} normalized-entry [entry]
-  (let [file (when (map? entry) (:file entry))]
-    (try+
-      (cond-> entry
-        (string? file) (assoc :file (.replace (str (.normalize (.toPath (java.io.File. ^String file)))) java.io.File/separatorChar \/)))
-      ;; Babashka has no InvalidPathException; it extends IllegalArgumentException.
-      (catch IllegalArgumentException _ entry))))
+(defn- ^{:stratum 0} normal-path [path]
+  (try+
+    (.replace (str (.normalize (.toPath (java.io.File. ^String path)))) java.io.File/separatorChar \/)
+    ;; Babashka has no InvalidPathException; it extends IllegalArgumentException.
+    (catch IllegalArgumentException _ path)))
+
+(defn- ^{:stratum 0} text-file? [{:keys [path content]}]
+  (and (string? path) (string? content)))
 
 (defn ^{:stratum 0} left-alone-root
   "The directory a cited file the change left alone is read from: the run's host worktree.
@@ -64,11 +65,6 @@
   [context]
   (when-not (= :governed (:execution/mode context))
     (or (:execution/worktree-path context) (:worktree-path context))))
-
-(defn- ^{:stratum 0} changed-texts [artifact]
-  (into {} (keep (fn [{:keys [path content]}]
-                   (when (and (string? path) (string? content)) [path content])))
-        (:code/files artifact)))
 
 (defn ^{:stratum 0} blocking-issues
   "FINDINGS as blocking review issues: the implementer's repair feedback."
@@ -83,13 +79,16 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} changed-texts [artifact]
+  (into {} (comp (filter text-file?) (map (juxt (comp normal-path :path) :content))) (:code/files artifact)))
+
 (defn ^{:stratum 1} cited-evidence
   "The evidence entries REVIEW cites, each cited path in its normal form with `/` between its
-   parts on every platform, so that `./a.clj` and `b/../a.clj` name `a.clj`, as the change
-   names its files; nil when `:review/criteria-evidence` is not a list."
+   parts on every platform, the form the change's own paths are compared in, so that `./a.clj`
+   and `b/../a.clj` name `a.clj`; nil when `:review/criteria-evidence` is not a list."
   [review]
   (let [cited (:review/criteria-evidence review)]
-    (when (sequential? cited) (mapv normalized-entry cited))))
+    (when (sequential? cited) (mapv #(cond-> % (string? (:file %)) (update :file normal-path)) cited))))
 
 (defn- ^{:stratum 1} unchanged-texts [workdir changed cited]
   (let [left-alone (->> cited (keep :file) (filter string?) distinct (remove changed))
@@ -110,7 +109,7 @@
   [input artifact]
   (boolean (and (:task/criteria-evidence? input)
                 (criteria/items (:task/acceptance-criteria input))
-                (seq (changed-texts artifact)))))
+                (some text-file? (:code/files artifact)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
