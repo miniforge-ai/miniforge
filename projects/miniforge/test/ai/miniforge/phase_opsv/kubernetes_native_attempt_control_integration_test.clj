@@ -2,11 +2,14 @@
 ;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 (ns ai.miniforge.phase-opsv.kubernetes-native-attempt-control-integration-test
   (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.effect-transaction.interface :as effect]
             [ai.miniforge.execution-grant.interface :as grant]
             [ai.miniforge.execution-grant.run-authority-fixtures :as authority]
             [ai.miniforge.execution-grant.run-authority-native-fixtures :as native]
+            [ai.miniforge.phase-opsv.boundary.kubernetes-effect-http :as http]
             [ai.miniforge.phase-opsv.interface :as phase]
             [ai.miniforge.phase-opsv.kubernetes-forward-execution-fixtures :as forward]
+            [ai.miniforge.phase-opsv.kubernetes-load-recovery-execution-fixtures :as recovery]
             [ai.miniforge.phase-opsv.kubernetes-replica-trial-execution-fixtures :as trial]
             [ai.miniforge.phase-opsv.kubernetes-sender-interrupt-fixtures :as interrupt]
             [clojure.test :refer [deftest is]]))
@@ -44,7 +47,35 @@
       (is (anomaly/anomaly? result))
       (is (empty? (trial/mutations calls))))))
 
+(defn- ^{:stratum 0} prepare-recovery! [prepare root id stop? prepared settings record]
+  (let [request (prepare settings record)]
+    (swap! prepared inc)
+    ;; No local stop signal: the launch must observe the durable fence.
+    (when stop?
+      (let [stop (assoc (authority/stop-request id) :workflow/identity-digest authority/identity-digest)]
+        (is (= :full-stop (:authority/state (grant/full-stop-identified-run-authority! root stop))))))
+    request))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} check-recovery! [root operation stop? {:keys [host/runtime request ctx] :as fixture}]
+  (let [id (:execution/id ctx)
+        prepared (atom 0)
+        ;; Native lock observation consumes the real request budget. Use the
+        ;; product default, not the simulated provider's shorter timeout.
+        native-input (update-in fixture [:request :ownership/runtime :provider] dissoc :kubernetes/timeout-ms)
+        prepare! (partial prepare-recovery! http/prepare root id stop? prepared)
+        [_ calls requests] (with-redefs [http/prepare prepare!] (recovery/execute operation native-input))
+        record (effect/read-record (:effects-directory runtime) (:effect/id request))
+        retained (grant/read-identified-run-authority root id authority/identity-digest)
+        expected (if stop? :failed :succeeded)]
+    (is (= 1 @prepared (count requests)))
+    (is (= (if stop? 0 1) (count (recovery/mutations calls))))
+    (is (= expected (:effect/state record)))
+    (is (= [:proposed :committing expected] (mapv :opsv/effect-state (forward/dispositions fixture))))
+    (is (= (if stop? :full-stop :active) (:authority/state retained)))
+    (when stop?
+      (is (some? (:grant/revoked-at (grant/current (:authority-directory runtime) (:effect/grant-id record))))))))
 
 (defn- ^{:stratum 1} race! [{:keys [host/runtime ctx] :as fixture}]
   (let [{:keys [control clock authority-directory]} runtime
@@ -90,6 +121,12 @@
      (fn [root] (with-input (partial registered! root) (partial interrupt/check! execute! provider scenario))))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2 :integration true} durable-stop-after-recovery-preparation-blocks-the-write
+  (doseq [operation [:stop-load :cleanup-load] stop? [false true]]
+    (native/call-with-root
+     (fn [root]
+       (recovery/with-input operation (partial registered! root) (partial check-recovery! root operation stop?))))))
 
 (deftest ^{:stratum 2 :integration true} test-full-stop-during-issuance-retains-the-root
   (native/call-with-root

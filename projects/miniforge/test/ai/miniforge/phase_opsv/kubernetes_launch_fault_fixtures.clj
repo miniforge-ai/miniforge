@@ -8,6 +8,7 @@
             [ai.miniforge.phase-opsv.boundary.kubernetes-launch :as launch]
             [ai.miniforge.phase-opsv.boundary.kubernetes-recovery-dispatch :as recovery]
             [ai.miniforge.phase-opsv.interface :as phase]
+            [ai.miniforge.phase-opsv.kubernetes-baseline-restoration-execution-fixtures :as compensation]
             [ai.miniforge.phase-opsv.kubernetes-forward-execution-fixtures :as forward]
             [ai.miniforge.phase-opsv.kubernetes-permit-release-fixtures :as permit]
             [ai.miniforge.phase-opsv.kubernetes-replica-trial-execution-fixtures :as trial]
@@ -44,6 +45,7 @@
   (case change
     :transfer (swap! record update :authority/attempt transfer!)
     :durable-stop (forward/stop-record! fixture)
+    :recovery-permission (compensation/deny-effect! fixture)
     :local-fence (phase/fence-attempt-control! (:control runtime) (:execution/id ctx) authority/identity-digest)
     (trial/change! change fixture)))
 

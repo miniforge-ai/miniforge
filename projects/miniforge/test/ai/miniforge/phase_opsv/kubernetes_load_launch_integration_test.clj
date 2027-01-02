@@ -13,6 +13,7 @@
             [ai.miniforge.phase-opsv.boundary.kubernetes-effect-http :as http]
             [ai.miniforge.phase-opsv.boundary.kubernetes-load-provider :as provider]
             [ai.miniforge.phase-opsv.boundary.kubernetes-load-start-provider :as release]
+            [ai.miniforge.phase-opsv.boundary.kubernetes-owned-load-provider :as owned]
             [ai.miniforge.phase-opsv.boundary.kubernetes-replica-provider :as replica]
             [ai.miniforge.phase-opsv.kubernetes-forward-execution-wire-fixtures :as wire]
             [ai.miniforge.phase-opsv.interface :as phase]
@@ -22,6 +23,7 @@
             [ai.miniforge.phase-opsv.kubernetes-replica-trial-execution-fixtures :as trial]
             [ai.miniforge.phase-opsv.kubernetes-replica-trial-execution-fault-fixtures :as faults]
             [ai.miniforge.phase-opsv.kubernetes-load-creation-execution-fixtures :as creation]
+            [ai.miniforge.phase-opsv.kubernetes-load-recovery-execution-fixtures :as recovery]
             [ai.miniforge.phase-opsv.kubernetes-load-start-execution-fixtures :as start]
             [ai.miniforge.phase-opsv.messages :as msg]
             [clojure.test :refer [deftest is]]))
@@ -100,6 +102,7 @@
   (letfn [(interrupt! [& _] (throw (wrap (InterruptedException.))))]
     (with-redefs [provider/prepare-handoff (if (= :admission stage) interrupt! provider/prepare-handoff)
                   replica/submit! (if (= :reconstruction stage) interrupt! replica/submit!)
+                  owned/reconstruct! (if (= :reconstruction stage) interrupt! owned/reconstruct!)
                   http/prepare (case stage
                                  :prepare interrupt!
                                  :prepared (partial launch-fault/interrupt-after-prepare! http/prepare)
@@ -107,6 +110,14 @@
                   http/start! (if (= :start stage) interrupt! http/start!)
                   http/observe! (if (= :observe stage) interrupt! http/observe!)]
       (faults/capture-interruption! (partial execute fixture)))))
+
+(defn- ^{:stratum 0} cancelled-refusal! [refuse! fixture]
+  (let [cancelled (->> fixture (compensation/stop! :cancelled) compensation/safe-mode!)
+        [result _ requests] (refuse! cancelled)
+        id (get-in result [:anomaly/data :effect/transaction :effect/grant-id])]
+    (is (= 1 (count requests)))
+    (is (= [:proposed :committing :failed] (mapv :opsv/effect-state (forward/dispositions fixture))))
+    (is (and id (:grant/revoked-at (compensation/current-grant fixture id))))))
 
 (defn- ^{:stratum 0} launch-fault! [execute! stage refusal fixture pending fatal starts]
   (let [commit! effect/commit-current!
@@ -180,10 +191,12 @@
 (defn- ^{:stratum 1} check-refusal! [execute writes change {:keys [host/supervisor host/clock] :as fixture}]
   (let [reached? (atom false)]
     (with-redefs [http/prepare (partial prepare-and-change! http/prepare change fixture reached?)]
-      (let [record (attempt-record! writes 0 (execute fixture))]
+      (let [outcome (execute fixture)
+            record (attempt-record! writes 0 outcome)]
         (is @reached?)
         (is (= :failed (:effect/state record)))
-        (is (true? (:effects-settled? (phase/stop-supervised-runs! supervisor @clock))))))))
+        (is (true? (:effects-settled? (phase/stop-supervised-runs! supervisor @clock))))
+        outcome))))
 
 (defn- ^{:stratum 1} check-rejection! [execute writes reason fixture]
   (check-record! [:proposed :failed] reason fixture (attempt-record! writes 0 (execute fixture))))
@@ -265,6 +278,16 @@
   (doseq [[with-input operation] [[creation/with-creatable pod-launch] [compensation/with-input restoration-launch]]]
     (with-input (partial fatal-provider! operation #'authorization/prepare-launch! (peek operation)))))
 
+(deftest ^{:stratum 2} recovery-distinguishes-fatal-preflight-from-possible-submission
+  (doseq [[operation execute! refusal]
+          [[:stop-load phase/execute-kubernetes-load-stop! :load/stop-submission-refused]
+           [:cleanup-load phase/execute-kubernetes-load-cleanup! :load/cleanup-submission-refused]]]
+    (let [launch [execute! recovery/mutations [:request :effect/id]]
+          exercise (partial recovery/with-input operation)]
+      (exercise (partial fatal-provider! launch #'owned/reconstruct! :recovery/preflight-unavailable))
+      (exercise (partial fatal-provider! launch #'authorization/prepare-launch! refusal))
+      (exercise (partial fatal-provider! launch :after-start nil)))))
+
 (deftest ^{:stratum 2} test-returned-revocation-failure-survives-fatal-release-without-provider-data
   (doseq [mode [:return :retry-throw :retry-return :retry-success]
           audit (if (#{:return :retry-throw} mode) [nil :return :interrupt] [nil :return])]
@@ -285,12 +308,28 @@
     (creation/with-creatable (partial check-refusal! creation/execute creation/posts change))
     (start/with-startable (partial check-refusal! start/execute start/mutations change))))
 
+(deftest ^{:stratum 2} test-lost-attempt-after-preparation-prevents-load-compensation
+  (doseq [operation [:stop-load :cleanup-load]
+          change [:durable-stop :local-fence :transfer]]
+    (let [execute (partial recovery/execute operation)]
+      (recovery/with-input operation (partial check-refusal! execute recovery/mutations change)))))
+
+(deftest ^{:stratum 2} test-cancelled-recovery-still-requires-current-permission-and-grant-at-launch
+  (doseq [operation [:stop-load :cleanup-load]
+          change [:recovery-permission :revoke :expiry]]
+    (let [execute (partial recovery/execute operation)
+          refuse! (partial check-refusal! execute recovery/mutations change)]
+      (recovery/with-input operation (partial cancelled-refusal! refuse!)))))
+
 (deftest ^{:stratum 2} test-interrupt-restored-only-after-record-audit-and-revocation
   (doseq [fault (cons [:admission [:proposed :failed] 0] transport-interruptions)]
     (creation/with-creatable (partial interrupted! creation/execute creation/posts fault))))
 
 (deftest ^{:stratum 2} test-recovery-restores-interruption-after-audit-and-revocation
   (doseq [fault (cons [:reconstruction [:proposed :failed] 0] transport-interruptions)]
-    (compensation/with-input (partial interrupted! compensation/execute compensation/mutations fault))))
+    (compensation/with-input (partial interrupted! compensation/execute compensation/mutations fault))
+    (doseq [operation [:stop-load :cleanup-load]]
+      (let [execute (partial recovery/execute operation)]
+        (recovery/with-input operation (partial interrupted! execute recovery/mutations fault))))))
 
 (comment (clojure.test/run-tests 'ai.miniforge.phase-opsv.kubernetes-load-launch-integration-test))
