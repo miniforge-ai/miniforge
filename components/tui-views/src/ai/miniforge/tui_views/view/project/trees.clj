@@ -19,27 +19,32 @@
   "Tree node primitives and builders for readiness, risk, policy,
    CI, gates, evidence, and PR detail trees.
 
-   Layer 0: Pure tree-node constructors.
-   Layer 1: Composite tree builders that assemble node sequences.
-   Layer 2: Section builders (CI, packs, violations) and top-level projections.
-   Layer 3: policy-tree / project-readiness-tree (compose Layer 2 section builders).
-   Layer 4: project-gate-list (dispatches to policy-tree/gates-tree).
-   (Over the 3-layer budget; Wave 2 namespace-split candidate.)"
+   Shared CI and policy section constructors live in tree-sections."
   (:require
    [clojure.string :as str]
    [ai.miniforge.tui-views.messages :as msg]
    [ai.miniforge.tui-views.palette :as palette]
-   [ai.miniforge.tui-views.view.project.helpers :as helpers]))
+   [ai.miniforge.tui-views.view.project.evidence :as evidence]
+   [ai.miniforge.tui-views.view.project.helpers :as helpers]
+   [ai.miniforge.tui-views.view.project.tree-sections :as sections]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-;; Tree node primitives and semantic status colors
-(defn ^{:stratum 0} tree-node
-  "Build a tree node for the tree widget.
-   Optional :fg sets per-node color (theme-independent status color)."
-  ([label depth] {:label label :depth depth :expandable? false})
-  ([label depth expandable?] {:label label :depth depth :expandable? expandable?})
-  ([label depth expandable? fg] {:label label :depth depth :expandable? expandable? :fg fg}))
+(def ^{:stratum 0} tree-node sections/tree-node)
+
+(def ^{:stratum 0} severity-prefix sections/severity-prefix)
+
+(def ^{:stratum 0} ci-check-node sections/ci-check-node)
+
+(def ^{:stratum 0} severity-color sections/severity-color)
+
+(def ^{:stratum 0} severity-summary-nodes sections/severity-summary-nodes)
+
+(def ^{:stratum 0} ci-section-nodes sections/ci-section-nodes)
+
+(def ^{:stratum 0} packs-applied-nodes sections/packs-applied-nodes)
+
+(def ^{:stratum 0} violation-nodes sections/violation-nodes)
 
 ;; Re-export palette colors for backward compatibility (tests reference sut/status-pass etc.)
 (def ^{:stratum 0} status-pass    palette/status-pass)
@@ -69,52 +74,13 @@
          (msg/t :risk/factor-weight
                 {:weight (int (* 100 weight)) :score (int (* 100 (or score 0)))}))))
 
-(defn ^{:stratum 0} severity-prefix [severity]
-  (case severity
-    :critical (msg/t :violation/severity-critical) :high (msg/t :violation/severity-high)
-    :medium   (msg/t :violation/severity-medium)   :low  (msg/t :violation/severity-low)
-    :info     (msg/t :violation/severity-info) "\u26a0 "))
+(def ^{:stratum 0} intent-nodes evidence/intent-nodes)
 
-(defn ^{:stratum 0} intent-nodes
-  "Build intent section nodes for evidence tree."
-  [evidence]
-  [{:label (msg/t :evidence/intent) :depth 0 :expandable? true}
-   {:label (or (get-in evidence [:intent :description])
-               (msg/t :evidence/no-intent))
-    :depth 1 :expandable? false}])
+(def ^{:stratum 0} phase-nodes evidence/phase-nodes)
 
-(defn ^{:stratum 0} phase-nodes
-  "Build phase section nodes for evidence tree."
-  [phases]
-  (into [{:label (msg/t :evidence/phases) :depth 0 :expandable? true}]
-        (mapv (fn [{:keys [phase status]}]
-                {:label (str (name phase)
-                             (case status
-                               :running  (msg/t :phase/running)
-                               :success  (msg/t :phase/passed)
-                               :failed   (msg/t :phase/failed)
-                               ""))
-                 :depth 1 :expandable? false})
-              phases)))
+(def ^{:stratum 0} validation-nodes evidence/validation-nodes)
 
-(defn ^{:stratum 0} validation-nodes
-  "Build validation section nodes for evidence tree."
-  [evidence]
-  [{:label (msg/t :evidence/validation) :depth 0 :expandable? true}
-   {:label (if (get-in evidence [:validation :passed?])
-             (msg/t :evidence/all-gates-passed)
-             (msg/t :evidence/error-count
-                    {:count (count (get-in evidence [:validation :errors] []))}))
-    :depth 1 :expandable? false}])
-
-(defn ^{:stratum 0} policy-evidence-nodes
-  "Build policy section nodes for evidence tree."
-  [evidence]
-  [{:label (msg/t :evidence/policy) :depth 0 :expandable? true}
-   {:label (if (get-in evidence [:policy :compliant?])
-             (msg/t :evidence/policy-compliant)
-             (msg/t :evidence/policy-violations))
-    :depth 1 :expandable? false}])
+(def ^{:stratum 0} policy-evidence-nodes evidence/policy-evidence-nodes)
 
 ;; Composite tree projections (model -> tree nodes)
 (defn ^{:stratum 0} resolve-detail-enrichment
@@ -206,13 +172,6 @@
     :wait         status-warning
     nil))
 
-(defn ^{:stratum 1} ci-check-node
-  "Build a tree node for a single CI check result."
-  [{:keys [name conclusion]}]
-  (let [icon (case conclusion :success "\u2713" :failure "\u2718" :neutral "\u2500" "\u25cb")
-        fg   (case conclusion :success status-pass :failure status-fail nil)]
-    (tree-node (str icon " " name) 2 false fg)))
-
 (defn ^{:stratum 1} behind-main-node
   "Build the behind-main indicator node."
   [behind? merge-st]
@@ -289,55 +248,6 @@
 
     ;; Default: show explanation
     [(tree-node (str (name factor) ": " (or explanation "")) 1)]))
-
-(defn ^{:stratum 1} severity-color [severity]
-  (case severity
-    :critical status-fail :high status-fail
-    :medium   status-warning :low status-warning
-    :info status-info nil))
-
-(defn ^{:stratum 1} pack-detail-nodes
-  "Build detail child nodes for a pack at depth 3.
-   Packs may be strings (name only) or maps with :name, :version, :description."
-  [pack]
-  (if (map? pack)
-    (cond-> []
-      (:version pack)     (conj (tree-node (msg/t :policy/pack-version {:version (:version pack)}) 3))
-      (:description pack) (conj (tree-node (str "  " (:description pack)) 3)))
-    []))
-
-(defn ^{:stratum 1} severity-summary-nodes
-  "Build a summary node listing violation counts by severity."
-  [summary]
-  (when summary
-    (let [parts (cond-> []
-                  (pos? (:critical summary 0)) (conj (msg/t :violation/count-critical {:count (:critical summary)}))
-                  (pos? (:high summary 0))     (conj (msg/t :violation/count-high {:count (:high summary)}))
-                  (pos? (:medium summary 0))   (conj (msg/t :violation/count-medium {:count (:medium summary)}))
-                  (pos? (:low summary 0))      (conj (msg/t :violation/count-low {:count (:low summary)}))
-                  (pos? (:info summary 0))     (conj (msg/t :violation/count-info {:count (:info summary)})))]
-      (when (seq parts)
-        [(tree-node (msg/t :violation/summary {:parts (str/join ", " parts)}) 1)]))))
-
-(defn ^{:stratum 1} violation-detail-nodes
-  "Build detail child nodes for a single violation at depth 3."
-  [v]
-  (let [artifact  (:artifact-path v)
-        rule-id   (:rule-id v)
-        det-type  (:detection-type v)
-        matches   (:matches v [])]
-    (cond-> []
-      artifact (conj (tree-node (msg/t :violation/file {:path artifact}) 3))
-      rule-id  (conj (tree-node (msg/t :violation/rule {:rule (str rule-id)}) 3))
-      det-type (conj (tree-node (msg/t :violation/type {:type (name det-type)}) 3))
-      (seq matches)
-      (into (mapv (fn [m]
-                    (tree-node (msg/t :violation/match-location
-                                      {:line   (:line m "?")
-                                       :column (:column m "?")
-                                       :text   (or (:context m) (:text m) "")})
-                               3))
-                  matches)))))
 
 (defn ^{:stratum 1} gates-tree [gates]
   (let [passed (count (filter :gate/passed? gates))
@@ -432,51 +342,21 @@
           (conj nodes (tree-node label 0 false status-warning))
           nodes)))))
 
+(defn ^{:stratum 1} policy-tree [policy]
+  (let [summary    (:evaluation/summary policy)
+        violations (:evaluation/violations policy [])
+        packs      (:evaluation/packs-applied policy [])
+        passed?    (:evaluation/passed? policy)]
+    (into [(tree-node (msg/t :policy/tree-header
+                             {:status (if passed? (msg/t :policy/passed) (msg/t :policy/failed))
+                              :count  (:total summary 0)})
+                      0 true (if passed? status-pass status-fail))]
+          (concat
+           (packs-applied-nodes packs)
+           (severity-summary-nodes summary)
+           (violation-nodes violations)))))
+
 ;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} ci-section-nodes
-  "Build CI status header + individual check nodes."
-  [ci-status ci-checks]
-  (let [ci-fg (case ci-status :passed status-pass :failed status-fail status-warning)]
-    (into [(tree-node (msg/t :ci/status
-                             {:status (case ci-status
-                                        :passed  (msg/t :ci/passed)
-                                        :failed  (msg/t :ci/failed)
-                                        :running (msg/t :ci/running)
-                                        (msg/t :ci/pending))})
-                      1 true ci-fg)]
-          (mapv ci-check-node ci-checks))))
-
-(defn ^{:stratum 2} packs-applied-nodes
-  "Build tree nodes for policy packs applied.
-   Each pack is expandable if it has version or description detail."
-  [packs]
-  (when (seq packs)
-    (into [(tree-node (msg/t :policy/packs-applied {:count (count packs)}) 1 true)]
-          (mapcat (fn [pack]
-                    (let [pack-name (if (map? pack) (or (:name pack) (str pack)) (str pack))
-                          details   (pack-detail-nodes pack)
-                          expandable? (seq details)]
-                      (into [(tree-node (str "  " pack-name) 2 (boolean expandable?))]
-                            details)))
-                  packs))))
-
-(defn ^{:stratum 2} violation-nodes
-  "Build tree nodes for individual policy violations.
-   Each violation is expandable with detail children showing artifact path,
-   rule ID, detection type, and match locations."
-  [violations]
-  (when (seq violations)
-    (into [(tree-node (msg/t :violation/header {:count (count violations)}) 1 true)]
-          (mapcat (fn [v]
-                    (let [details (violation-detail-nodes v)
-                          expandable? (seq details)]
-                      (into [(tree-node (str (severity-prefix (:severity v))
-                                             (or (:message v) (name (get v :rule-id "")))
-                                             (when (:auto-fixable? v) (msg/t :violation/auto-fix)))
-                                        2 (boolean expandable?) (severity-color (:severity v)))]
-                            details)))
-                  violations))))
 
 (defn ^{:stratum 2} project-risk-tree
   "Build risk tree nodes for the tree widget.
@@ -559,34 +439,10 @@
   [model]
   (let [workflow-id (get-in model [:detail :workflow-id])]
     (if workflow-id
-      (let [detail   (:detail model)
-            evidence (:evidence detail)
-            phases   (:phases detail)]
-        (into []
-              (concat
-               (intent-nodes evidence)
-               (phase-nodes phases)
-               (validation-nodes evidence)
-               (policy-evidence-nodes evidence))))
+      (evidence/detail-nodes (:detail model))
       (aggregate-evidence-nodes (get model :workflows [])))))
 
-;------------------------------------------------------------------------------ Layer 3
-
-(defn ^{:stratum 3} policy-tree [policy]
-  (let [summary    (:evaluation/summary policy)
-        violations (:evaluation/violations policy [])
-        packs      (:evaluation/packs-applied policy [])
-        passed?    (:evaluation/passed? policy)]
-    (into [(tree-node (msg/t :policy/tree-header
-                             {:status (if passed? (msg/t :policy/passed) (msg/t :policy/failed))
-                              :count  (:total summary 0)})
-                      0 true (if passed? status-pass status-fail))]
-          (concat
-           (packs-applied-nodes packs)
-           (severity-summary-nodes summary)
-           (violation-nodes violations)))))
-
-(defn ^{:stratum 3} project-readiness-tree
+(defn ^{:stratum 2} project-readiness-tree
   "Build readiness tree nodes for the tree widget.
    Each factor is expandable with detail nodes at depth 1+."
   [model]
@@ -610,9 +466,7 @@
         [(tree-node (msg/t :readiness/dependent-prs {:count (count (get pr :pr/depends-on))}) 1 true)])
       (gates-section-nodes (get pr :pr/gate-results []))))))
 
-;------------------------------------------------------------------------------ Layer 4
-
-(defn ^{:stratum 4} project-gate-list
+(defn ^{:stratum 2} project-gate-list
   "Build gate/policy result list for the tree widget."
   [model]
   (let [{:keys [policy gates]} (resolve-detail-enrichment model)]
