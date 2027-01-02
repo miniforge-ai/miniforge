@@ -72,9 +72,8 @@
             submit (fn [] (partial submit! host stopped? owner task (read-task! owner task)))]
         (exclusion/invoke! (:root pin) owner stopped? (case action :acquire acquire :submit submit)))
       (refused))
-    (catch InterruptedException _
-      (.interrupt (Thread/currentThread))
-      (uncertain))
-    (catch failure/nonfatal? _ (uncertain))))
+    (catch Object _
+      (failure/restore-interrupt! (:throwable &throw-context))
+      (uncertain))))
 
 (comment ::no-host-fallback)

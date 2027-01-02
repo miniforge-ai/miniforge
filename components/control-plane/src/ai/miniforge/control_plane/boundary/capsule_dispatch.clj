@@ -28,10 +28,10 @@
         (nil? target) :unverified
         (= :submitted (dispatch! target)) :submitted
         :else :unconfirmed))
-    (catch InterruptedException _
-      (vreset! interrupted? true)
-      :interrupted)
-    (catch failure/nonfatal? _ :unconfirmed)))
+    (catch Object _
+      (if (failure/interrupted-or-throw! (:throwable &throw-context))
+        (do (vreset! interrupted? true) :interrupted)
+        :unconfirmed))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

@@ -72,6 +72,24 @@
                              :capsule/identity (dissoc record :record/binding)
                              :job-version "17" :pod-version "17"}] @calls)))))
 
+(defn- ^{:stratum 1} dispatch-through! [boundary cause calls]
+  (let [{:keys [host owner action]} (fixture/setup)
+        entry (target host owner)
+        id (get-in entry [:record :capsule/id])
+        attempt! (fn [stage & _]
+                   (swap! calls conj stage)
+                   (when (= stage boundary) (throw+ cause))
+                   :submitted)
+        control (assoc entry :quarantine-credentials! (partial attempt! :dispatch)
+                       :terminate! (partial attempt! :terminate))
+        binding {:fence-local! (partial attempt! :local) :capsules {id control}}
+        execute! (stop/capsule-controller host (partial attempt! :audit) {owner binding})
+        result (execute! action)]
+    (case boundary
+      :local (:fence/local result)
+      :audit (get-in result [:audit/request :audit/reason])
+      :dispatch (get-in result [:containment/dispatch id :quarantine-credentials!]))))
+
 (deftest ^{:stratum 1} test-submission-never-assumes-termination-or-suppresses-other-controls
   (let [{:keys [host owner action] :as context} (fixture/setup)
         entry (target host owner)
@@ -151,6 +169,34 @@
       (finally (Thread/interrupted)))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} wrapped-errors-stop-at-the-failing-control
+  (doseq [stage [:local :audit :dispatch]
+          wrap [#(java.io.IOException. ^Throwable %)
+                #(java.util.concurrent.ExecutionException. ^Throwable %)
+                #(ex-info "control" {:stage stage} %)]]
+    (let [fatal (Error.)
+          calls (atom [])
+          caught (try+ (dispatch-through! stage (wrap fatal) calls)
+                       (catch Error e e))]
+      (is (identical? fatal caught))
+      (is (= stage (last @calls))))))
+
+(deftest ^{:stratum 2} wrapped-interruption-and-io-keep-their-distinct-outcomes
+  (doseq [[stage interrupted ordinary] [[:local :fence/interrupted :fence/unconfirmed]
+                                        [:audit :audit/interrupted :audit/unavailable]
+                                        [:dispatch :interrupted :unconfirmed]]]
+    (let [calls (atom [])
+          wrapped (java.util.concurrent.ExecutionException. (InterruptedException.))]
+      (try+
+        (let [result (dispatch-through! stage wrapped calls)
+              restored? (Thread/interrupted)]
+          (is restored?)
+          (is (= interrupted result)))
+        (is (= :terminate (last @calls)))
+        (is (= ordinary (dispatch-through! stage (java.io.IOException.) (atom []))))
+        (is (not (Thread/interrupted)))
+        (finally (Thread/interrupted))))))
 
 (deftest ^{:stratum 2} test-precheck-failure-skips-only-the-affected-mutation
   (doseq [port [:current! :observe!]]

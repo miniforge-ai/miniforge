@@ -44,9 +44,8 @@
       (if (and before (identity/matches? host record before))
         (confirm! binding before retained-pod-uids)
         exit/unknown))
-    (catch InterruptedException _
-      (.interrupt (Thread/currentThread))
-      exit/unknown)
-    (catch failure/nonfatal? _ exit/unknown)))
+    (catch Object _
+      (failure/restore-interrupt! (:throwable &throw-context))
+      exit/unknown)))
 
 (comment ::inventory-is-protected-host-state)

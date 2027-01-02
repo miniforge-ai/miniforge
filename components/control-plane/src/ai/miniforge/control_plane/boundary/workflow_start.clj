@@ -108,9 +108,8 @@
                                (partial prepare! host signed @payload owner)))
           (refused)))
       (refused))
-    (catch InterruptedException _
-      (.interrupt (Thread/currentThread))
-      (uncertain))
-    (catch failure/nonfatal? _ (uncertain))))
+    (catch Object _
+      (failure/restore-interrupt! (:throwable &throw-context))
+      (uncertain))))
 
 (comment ::fresh-launch)

@@ -48,9 +48,9 @@
         (if-let [draft (retained-draft! retained stream evidence)]
           (publish! stream draft)
           (failure :audit/no-draft))))
-    (catch InterruptedException _
-      (.interrupt (Thread/currentThread))
-      (failure :audit/interrupted))
-    (catch failure/nonfatal? _ (failure :audit/unavailable))))
+    (catch Object _
+      (failure (if (failure/restore-interrupt! (:throwable &throw-context))
+                 :audit/interrupted
+                 :audit/unavailable)))))
 
 (comment ::no-provider-or-workload-ports)

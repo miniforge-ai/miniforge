@@ -59,9 +59,8 @@
       (if (and session (policy/current-session? action session ((:clock host))))
         (decide! host action session)
         (refused)))
-    (catch InterruptedException _
-      (.interrupt (Thread/currentThread))
-      (unavailable))
-    (catch failure/nonfatal? _ (unavailable))))
+    (catch Object _
+      (failure/restore-interrupt! (:throwable &throw-context))
+      (unavailable))))
 
 (comment (authorize! nil nil))

@@ -61,9 +61,8 @@
         (when (and result (not= (:reference selection) (:reference result))
                    (state/unchanged? host request result))
           result)))
-    (catch InterruptedException _
-      (.interrupt (Thread/currentThread))
-      nil)
-    (catch failure/nonfatal? _ nil)))
+    (catch Object _
+      (failure/restore-interrupt! (:throwable &throw-context))
+      nil)))
 
 (comment ::publication-before-transfer)

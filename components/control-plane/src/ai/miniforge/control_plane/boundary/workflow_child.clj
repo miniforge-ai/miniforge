@@ -54,9 +54,8 @@
       (if (and parent (authority/parent-claims host actor id parent))
         (start/launch! :delegated (bind-child host actor parent) request actor)
         (refused)))
-    (catch InterruptedException _
-      (.interrupt (Thread/currentThread))
-      (refused))
-    (catch failure/nonfatal? _ (refused))))
+    (catch Object _
+      (failure/restore-interrupt! (:throwable &throw-context))
+      (refused))))
 
 (comment ::controller)

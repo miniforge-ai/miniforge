@@ -63,9 +63,8 @@
         (not allowed?) (refused)
         (nil? successor) (uncertain)
         :else (exclusion/invoke! root successor stopped? (partial prepare! host prepared successor))))
-    (catch InterruptedException _
-      (.interrupt (Thread/currentThread))
-      (uncertain))
-    (catch failure/nonfatal? _ (uncertain))))
+    (catch Object _
+      (failure/restore-interrupt! (:throwable &throw-context))
+      (uncertain))))
 
 (comment ::controller)

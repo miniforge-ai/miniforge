@@ -80,10 +80,8 @@
           (anomaly/let-ok [owner (initial/begin! target pin id)]
             (exclusion/invoke! (:root pin) owner stopped? (partial start/prepare! target signed event owner))))
         (refused)))
-    (catch InterruptedException _
-      (.interrupt (Thread/currentThread))
-      (anomaly/anomaly :unavailable (messages/t :workflow-start/uncertain) {}))
-    (catch failure/nonfatal? _
+    (catch Object _
+      (failure/restore-interrupt! (:throwable &throw-context))
       (anomaly/anomaly :unavailable (messages/t :workflow-start/uncertain) {}))))
 
 (comment ::admitted-job)

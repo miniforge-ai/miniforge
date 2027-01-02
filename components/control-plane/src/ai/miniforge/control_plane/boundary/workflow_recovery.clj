@@ -78,9 +78,8 @@
         (anomaly/let-ok [owner (initial/acquire! root subject (clock))]
           (exclusion/invoke! :recovery root owner stopped? (partial start/prepare! target signed event owner)))
         (refused)))
-    (catch InterruptedException _
-      (.interrupt (Thread/currentThread))
-      (uncertain))
-    (catch failure/nonfatal? _ (uncertain))))
+    (catch Object _
+      (failure/restore-interrupt! (:throwable &throw-context))
+      (uncertain))))
 
 (comment ::new-attempt)

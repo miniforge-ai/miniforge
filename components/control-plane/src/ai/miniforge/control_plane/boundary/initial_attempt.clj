@@ -52,9 +52,8 @@
                (true? (consume-start! subject)))
         (acquire! (:root pin) subject (clock))
         (refused)))
-    (catch InterruptedException _
-      (.interrupt (Thread/currentThread))
-      (uncertain))
-    (catch failure/nonfatal? _ (uncertain))))
+    (catch Object _
+      (failure/restore-interrupt! (:throwable &throw-context))
+      (uncertain))))
 
 (comment ::first-ownership)

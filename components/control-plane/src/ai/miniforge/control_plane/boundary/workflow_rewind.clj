@@ -58,9 +58,8 @@
       (if prepared
         (replace! host prepared)
         (anomaly/anomaly :unauthorized (messages/t :workflow-continuation/refused) {})))
-    (catch InterruptedException _
-      (.interrupt (Thread/currentThread))
-      (uncertain))
-    (catch failure/nonfatal? _ (uncertain))))
+    (catch Object _
+      (failure/restore-interrupt! (:throwable &throw-context))
+      (uncertain))))
 
 (comment ::rewind-before-resuming)
