@@ -10,6 +10,7 @@
             [ai.miniforge.phase-opsv.boundary.native-report-publication :as native]
             [ai.miniforge.phase-opsv.kubernetes-load-quiescence-material :as quiescence]
             [ai.miniforge.phase-opsv.prometheus-test-support :as wire]
+            [ai.miniforge.resource-cleanup.interface :as cleanup]
             [babashka.fs :as fs]
             [clojure.test :refer [deftest is]]
             [slingshot.slingshot :refer [try+]]))
@@ -33,13 +34,15 @@
   (let [failure (cyclic-io)
         fail! (fn [& _] (throw failure))
         released (atom 0)
-        worker (future [(publication/safe-path-with-exception-handling fail! ::path)
+        worker (future [(false? (publication/safe-path-with-exception-handling fail! ::path))
                         (:anomaly/type (publication/store-with-cleanup (random-uuid) fail! #(swap! released inc)))
                         (:anomaly/type (durability/call-with-exception-handling :publish ::path fail!))
                         (with-redefs [artifact/publish! fail!]
-                          (:anomaly/type (confirmation/publish-native! {} {} {})))])]
+                          (:anomaly/type (confirmation/publish-native! {} {} {})))])
+        observe! #(deref worker 5000 ::timeout)]
     (try+
-      (is (= [false :unavailable :fault :unavailable] (deref worker 5000 ::timeout)))
+      (is (= [true :unavailable :fault :unavailable]
+             (cleanup/on-failure! observe! (constantly ::unexpected-failure))))
       (is (= 1 @released))
       (finally (future-cancel worker)))))
 
