@@ -15,6 +15,7 @@ A signed attempt alone cannot show that a deployment is safe or that an external
 - N14 and N15 keep incomplete evidence from changing experimental status.
 - Review clarified the evidence for isolated trials before the first assessment and the narrow
   audit-outage exception for fencing and demotion. Neither path authorizes live work.
+- Upgrade failure readers before enabling v2 writers. Replay retains v1 records without requiring stop metadata.
 
 ## Testing Plan
 

@@ -469,8 +469,20 @@ This contract does not require any particular stall threshold or remediation.
 
 #### agent/failed
 
+New writers MUST emit payload version `2.0.0` for all failures. Set `:agent/provider-stop?` from
+the trusted N1 §6.1 disposition. When true, require `:failure.class/policy` and include the §3.6
+request UUID and sanitized provider code in `:agent/error-details`. The code MUST match N6 §2.16.
+
+Upgrade replay and supervision readers before enabling v2 writers. Readers MUST select the profile
+by recorded type and version. Read retained v1 failures under their original schema without the
+new flag or required stop details. Preserve the original event and treat missing stop evidence as
+unknown. Do not infer a retry permission. Validate v2 using the following schema and handle other
+majors per §7.3. Preserve Workflow scope and durable retention. Advance sequence even on a recorded skip.
+
 ```clojure
 {:event/type :agent/failed
+ :event/version "2.0.0"
+ :agent/provider-stop? boolean        ; REQUIRED
  :agent/id :implementer
  :agent/instance-id uuid
  :workflow/id uuid
@@ -2962,7 +2974,8 @@ exactly one scope, named by its `:scope/type` field.
 |---|--------|-------|-----------|-------------|
 | 3.1 | Workflow lifecycle | Workflow | durable | `workflow/started`, `workflow/phase-started`, `workflow/phase-completed`, `workflow/completed`, `workflow/failed` |
 | 3.1.1 | Phase heartbeat (payload 2.x) | Workflow | ephemeral | `workflow/phase-heartbeat` |
-| 3.2 | Agent lifecycle | Workflow | durable | `agent/started`, `agent/completed`, `agent/failed` |
+| 3.2 | Agent lifecycle | Workflow | durable | `agent/started`, `agent/completed` |
+| 3.2 | Agent failure (v2 writes, v1 retained) | Workflow | durable | `agent/failed` |
 | 3.3 | Agent status | Workflow | ephemeral | `agent/status` |
 | 3.4 | Subagent | Workflow | operational | `subagent/spawned` |
 | 3.5 | Tool use | Workflow | operational | `tool/invoked`, `tool/completed` |
@@ -3775,7 +3788,8 @@ N3 amendment per §6.1, not silent acceptance.
 
 **Version History:**
 
-- 0.16.0-draft (2027-01-02): Register deployment safe-mode audits and preserve provider policy failures.
+- 0.16.0-draft (2027-01-02): Register deployment safe-mode audits. Bump `:agent/failed` to `2.0.0`
+  for the required provider-stop flag and conditional request and reason fields. Retain v1 reads (§3.2).
 - 0.15.0-draft (2026-12-12): Add attested run/attempt binding to the event envelope (§2.1.2).
   Reserve `:workflow/no-phase` in `workflow/resumed` payload 1.1.0 (§3.21). Scopes remain unchanged.
 
