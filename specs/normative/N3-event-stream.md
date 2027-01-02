@@ -6,8 +6,8 @@
 
 # N3 — Event Stream & Observability Contract
 
-**Version:** 0.15.0-draft
-**Date:** 2026-12-12
+**Version:** 0.16.0-draft
+**Date:** 2027-01-02
 **Status:** Draft
 **Conformance:** MUST
 
@@ -192,7 +192,7 @@ several families originate outside any workflow.
 | Pack | `:pack/id` | Pack install/update/remove (§3.12) |
 | Repository | `:repo/id` | Repository intelligence (§3.18) |
 | Supervisory entity | `:supervisory/entity-key` | Supervisory snapshots (§3.19) and intervention facts (§3.22) |
-| Deployment | `:deployment/id` | Reliability metrics (§3.17) |
+| Deployment | `:deployment/id` | Reliability metrics and safe-mode audits (§3.17) |
 | Chain run | `:chain/run-id` | Chain, step, and binding-edge lifecycle (§3.12.1) |
 
 The chain scope type is `:chain`. Its key identifies one invocation, never a
@@ -477,7 +477,7 @@ This contract does not require any particular stall threshold or remediation.
 
  :agent/failure-reason string         ; REQUIRED: human-readable description
  :failure/class keyword               ; REQUIRED: canonical class (see N1 §5.3.3)
- :agent/error-details {...}
+ :agent/error-details {...}           ; For provider stops include :llm/request-id and sanitized :stop/reason
  :agent/retry-count long
 
  :message "Implementer agent failed: {reason}"}
@@ -582,6 +582,9 @@ All subagent events MUST include `parent-agent/id` and `parent-agent/instance-id
 ```
 
 #### llm/response
+
+A provider policy stop MUST retain the request link and available usage. Apply N1 §6.1 and emit
+`:agent/failed` with `:failure.class/policy`. Do not record rejected output in the failure message.
 
 ```clojure
 {:event/type :llm/response
@@ -1950,6 +1953,16 @@ Emitted when the system transitions between degradation modes (see N1 §5.5.5).
  :message "Degradation mode: {from} → {to} ({trigger})"}
 ```
 
+#### Safe-mode audit events
+
+In addition to the mode change, emit the following deployment-scoped audit records for N8 §3.4.
+Both require the §2 envelope, `:deployment/id`, version `"1.0.0"` and the following payloads.
+
+| Event | Required fields |
+|-------|-----------------|
+| `:safe-mode/entered` | `:safe-mode/trigger` (N8 §3.4.4 keyword), `:safe-mode/trigger-details` (sanitized string) |
+| `:safe-mode/exited` | `:safe-mode/exited-by` (authenticated principal string), `:safe-mode/justification` (nonblank string), `:safe-mode/duration-ms` and `:safe-mode/workflows-queued` (nonnegative longs) |
+
 ### 3.18 Repository Intelligence Events
 
 Implementations MUST emit events for index quality tracking and canary validation
@@ -2570,6 +2583,7 @@ Implementations MUST emit events at these points:
 19. **Data Foundry pipelines** - pipeline and stage boundaries, quality, lineage, freshness, schema drift (§3.20)
 20. **Workflow control** - cancellation, checkpoint writes, resume (§3.21)
 21. **Intervention lifecycle** - request admission and each acknowledged state transition (§3.22)
+22. **Safe mode** - each committed entry and authorized exit (§3.17)
 
 Every event type defined in §3 has an emission point in this list. A family added
 to §3 without a corresponding entry here is an incomplete amendment.
@@ -2973,6 +2987,7 @@ exactly one scope, named by its `:scope/type` field.
 | 3.15 | Control actions (N8) | target's scope | audit | `control-action/requested`, `control-action/executed`, `control-action/approval-required` |
 | 3.16 | External PR (N9) | PR Work Item | durable | `provider/event-received`, `pr.readiness/changed`, `pr.risk/changed`, `pr.policy/changed`, `pr.state/changed`, `train/changed` |
 | 3.17 | Reliability metrics | Deployment | operational | `reliability/sli-computed`, `reliability/slo-breach`, `reliability/error-budget-update`, `reliability/degradation-mode-changed` |
+| 3.17 | Safe-mode audit | Deployment | audit | `safe-mode/entered`, `safe-mode/exited` |
 | 3.18 | Repository intelligence | Repository | operational | `repo-index/quality-computed`, `repo-index/canary-failed` |
 | 3.19 | Supervisory snapshots | Supervisory entity | durable | `supervisory/workflow-upserted`, `supervisory/agent-upserted`, `supervisory/pr-upserted`, `supervisory/policy-evaluated`, `supervisory/attention-derived`, `supervisory/intervention-upserted`, `supervisory/spec-upserted`, `supervisory/evidence-upserted`, `supervisory/artifact-upserted`, `supervisory/task-node-upserted`, `supervisory/decision-upserted`, `supervisory/pack-manifest-upserted`, `supervisory/automation-edge-upserted` |
 | 3.20 | Data Foundry | Workflow | durable | `data-foundry/pipeline-started`, `data-foundry/stage-completed`, `data-foundry/pipeline-completed`, `data-foundry/pipeline-failed`, `data-foundry/quality-evaluated`, `data-foundry/lineage-edge-created`, `data-foundry/freshness-sla-breach`, `data-foundry/schema-drift-detected` |
@@ -3749,6 +3764,7 @@ N3 amendment per §6.1, not silent acceptance.
 
 **Version History:**
 
+- 0.16.0-draft (2027-01-02): Register deployment safe-mode audits and preserve provider policy failures.
 - 0.15.0-draft (2026-12-12): Add attested run/attempt binding to the event envelope (§2.1.2).
   Reserve `:workflow/no-phase` in `workflow/resumed` payload 1.1.0 (§3.21). Scopes remain unchanged.
 

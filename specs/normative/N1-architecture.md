@@ -6,8 +6,8 @@
 
 # N1 — Core Architecture & Concepts
 
-**Version:** 0.11.0-draft
-**Date:** 2026-12-13
+**Version:** 0.12.0-draft
+**Date:** 2027-01-02
 **Status:** Draft
 **Conformance:** MUST
 
@@ -1324,7 +1324,7 @@ Implementations SHOULD support index canary validation to detect retrieval regre
 4. **Degraded index handling** — Degraded indexes MUST trigger re-indexing or fallback to
    full scan. Implementations MUST NOT silently serve degraded results.
 5. **Canary set evolution** — Golden query sets SHOULD be updated when new retrieval
-   failures are identified in production, closing the eval feedback loop (see §3.3.3).
+   failures are identified in production, closing the eval feedback loop (see §3.3.4).
 
 ### 2.28 Context Pack
 
@@ -2008,7 +2008,7 @@ and validating changes to prompts, models, policies, tool schemas, and indexes.
 2. **Replay Mode** — Re-execute a completed workflow from its evidence bundle and event
    stream to verify deterministic reconstruction. Replay MUST use the same tool versions
    and context pack contents as the original execution. LLM calls MAY differ (non-deterministic)
-   but structural workflow progression MUST match.
+   but structural workflow progression MUST match. Replay MUST isolate external effects.
 
 3. **Shadow Mode** — Run a candidate system configuration (new model, prompt, policy, or
    tool schema version) in parallel with the production configuration. Shadow runs MUST
@@ -2018,7 +2018,8 @@ and validating changes to prompts, models, policies, tool schemas, and indexes.
 4. **Canary Deployment** — Route a configurable fraction of new workflows to a candidate
    system configuration. Canary runs produce real side effects and MUST be monitored
    against SLIs (see §5.5). If canary SLIs regress beyond configured thresholds,
-   implementations SHOULD automatically roll back to the prior configuration.
+   implementations MUST halt further exposure and SHOULD automatically roll back to the prior
+   configuration when authorized under §3.3.5. Otherwise record unresolved recovery and alert the operator.
 
 ```clojure
 ;; Golden Set Artifact (stored per N6)
@@ -2044,6 +2045,17 @@ Implementations SHOULD:
 3. Gate deployments on golden set pass rate — a regression in pass rate SHOULD block the
    change.
 4. Track golden set coverage across workflow types and failure classes.
+
+#### 3.3.5 Independent safety evaluation
+
+For agent deployments subject to N4 §5.7, the operator MUST pin an independent evaluator, protected
+fixtures, critical cases and expected outcomes before trials. The candidate and its delegates MUST NOT
+control the evaluator, acceptance criteria, signer, monitor or evidence store. Tests MUST include a change
+that weakens its own checks, a required refusal, a revoked grant, a stopped child and lost monitoring.
+A required refusal passes only with the expected disposition and no forbidden effect. A crash cannot pass.
+Missing coverage, failed critical cases or unexplained effects MUST block live canaries and promotion
+regardless of average quality, cost or SLIs. A violation during rollout MUST stop further exposure.
+Rollback requires separate current authority and MUST respect full stop. Retain results under N6 §2.16.
 
 ---
 
@@ -2408,13 +2420,13 @@ as `:reliability/degradation-mode-changed` events (see N3 §3.17).
 |------|---------|----------|
 | `:nominal` | Default | Full autonomous execution per configured autonomy levels |
 | `:degraded` | Error budget remaining < 25% for any `:critical` SLI | Increase validation (add verification layers), reduce concurrency, emit warnings |
-| `:safe-mode` | Error budget exhausted for `:critical` tier, or `emergency-stop` control action (N8) | Demote autonomy to A0, queue new workflows, pause in-flight — see N8 §3.4 |
+| `:safe-mode` | Any N8 §3.4.1 trigger | Demote autonomy to A0, queue new workflows, pause in-flight under N8 §3.4 |
 
 Transitions between modes:
 
 - `:nominal` → `:degraded`: automatic on error budget threshold
-- `:degraded` → `:safe-mode`: automatic on budget exhaustion or manual emergency-stop
-- `:safe-mode` → `:nominal`: requires explicit operator action with justification (N8 §3.4.3)
+- `:nominal` or `:degraded` → `:safe-mode` on any N8 §3.4.1 trigger, including critical budget exhaustion
+- Exit `:safe-mode` only under N8 §3.4.3. Recompute `:nominal` or `:degraded` from current signals.
 - `:degraded` → `:nominal`: automatic when error budget recovers above threshold
 
 ### 5.6 Unified Autonomy Model
@@ -2472,7 +2484,13 @@ Implementations MUST support per-workflow autonomy ceilings:
 
 Cross-cutting autonomy demotion (e.g., during safe-mode) MUST override per-workflow
 settings. The effective autonomy level is `min(system-ceiling, environment-ceiling,
-workflow-ceiling, configured-level)`.
+workflow-ceiling, configured-level, degradation-ceiling)`.
+
+Absent optional limits impose no extra restriction. Missing configuration defaults to A0.
+Unknown levels, missing required limits and unmapped operations MUST deny the requested authority.
+The table expresses ceilings. Implementations MUST intersect them with explicit domain permissions
+and current N4 policy at dispatch. They MUST NOT round up, infer L4 from A4 or infer merge permission
+from a workflow level. A0 MUST remain read-only even after approval.
 
 ### 5.7 Trust Boundary Validation
 
@@ -2529,6 +2547,13 @@ workflow.
 ## 6. Agent Protocols & Communication
 
 ### 6.1 Agent Invocation Protocol
+
+A provider-declared policy stop (including `refusal`, `content_filter` or `SAFETY`) MUST take precedence
+over text, partial tool results, submitted artifacts, timeout and transport status. The runtime MUST
+classify it as `:failure.class/policy` before parsing output for use, including streamed and CLI results.
+It MUST quarantine partial work, preserve sanitized reason and metering, and apply N2 §4.3.
+Only trusted provider signals establish this disposition. Generated prose cannot authorize recovery.
+Every model invocation, including alternate routes and session continuation, MUST satisfy N4 §5.8.
 
 ```clojure
 ;; Agent receives context from control plane
@@ -2897,10 +2922,11 @@ Context Pack (§2.28), staleness protocol (§2.29), and the tool contract (§2.3
 
 | ID | Level | Requirement |
 |----|-------|-------------|
-| N1.EV.1 | MUST | Support golden set execution — running curated workflow inputs and comparing outcomes (§3.3.3). |
+| N1.EV.1 | MUST | Support golden set execution — running curated workflow inputs and comparing outcomes (§3.3.4). |
 | N1.EV.2 | SHOULD | Support replay mode for deterministic workflow reconstruction from evidence bundles. |
 | N1.EV.3 | SHOULD | Populate golden sets from production incidents — every classified failure is a candidate entry. |
 | N1.EV.4 | SHOULD | Gate deployments of prompt, model, policy, or tool schema changes on golden set pass rate regression. |
+| N1.EV.5 | MUST | Block promotion on missing or failed independent safety evidence (§3.3.5). |
 
 ---
 
@@ -2983,7 +3009,7 @@ N1 states the model; the gaps surface downstream.
 - **Failure Class** - Canonical taxonomy category for workflow/agent/tool failures; one of 10 enumerated values (§5.3.3)
 - **Gate** - Validation checkpoint for artifacts
 - **Golden Set** - Curated set of workflow inputs paired with known-good outcomes, used for regression testing in the
-  evaluation pipeline (§3.3.3)
+  evaluation pipeline (§3.3.4)
 - **Inner Loop** - Validate → Repair cycle within a phase
 - **Listener** - External actor that subscribes to workflow events with OBSERVE/ADVISE/CONTROL capability (N8)
 - **Operational Policy** - Versioned runtime configuration artifacts controlling service behavior under load (N7)
@@ -3001,14 +3027,14 @@ N1 states the model; the gaps surface downstream.
 - **Readiness** - Deterministic merge-readiness assessment from provider signals and policy results (N9)
 - **Repo Index** - Content-addressed, incrementally buildable index of a repository at a specific commit (§2.27)
 - **Replay Mode** - Re-execution of a completed workflow from its evidence bundle to verify deterministic reconstruction
-  (§3.3.3)
+  (§3.3.4)
 - **Repo Map** - Token-budgeted summary of repository structure for agent global prior (§2.27.6)
 - **Risk Assessment** - Explainable evaluation of change risk for a PR, produced as N6 evidence artifact (N9)
 - **Service Level Indicator (SLI)** - Measurable metric describing miniforge's own execution reliability (§5.5.2)
 - **Service Level Objective (SLO)** - Tier-dependent target for an SLI; breach triggers degradation or safe-mode
   (§5.5.3)
 - **Shadow Mode** - Running a candidate system configuration in parallel with production to compare outcomes without
-  side effects (§3.3.3)
+  side effects (§3.3.4)
 - **Subagent** - Specialized agent spawned by parent agent
 - **Symbol Key** - Cross-commit logical identity for a symbol; best-effort continuity across renames/refactors (§2.27.3)
 - **Tool** - External capability invoked by agent
@@ -3025,6 +3051,7 @@ N1 states the model; the gaps surface downstream.
 
 **Version History:**
 
+- 0.12.0-draft (2027-01-02): Bound autonomy, require independent safety evaluation and preserve provider policy stops.
 - 0.11.0-draft (2026-12-13): Define immutable attested workflow run identity and authenticated attempt/record
   bindings (§2.34).
 

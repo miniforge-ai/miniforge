@@ -6,8 +6,8 @@
 
 # N4 — Policy Packs & Gates Standard
 
-**Version:** 0.10.0-draft
-**Date:** 2026-12-23
+**Version:** 0.11.0-draft
+**Date:** 2027-01-02
 **Status:** Draft
 **Conformance:** MUST
 
@@ -1535,6 +1535,45 @@ relax a signed claim, silently change execution mode, or treat retained past app
 If current policy cannot be reconciled with admitted constraints, refuse. A material claim change requires new
 admission, not a waiver of identity. Full-stop and independent recovery approval remain governed by N8 and N10.
 
+### 5.7 Deployment risk decisions
+
+Before unattended publication, live canaries, production use, sensitive work or increased agent authority,
+the controller MUST require a current N6 §2.16 assessment. Sensitive work includes access to credentials,
+protected data, signing, CI, policy, evaluation, monitoring or recovery controls, including changes to
+Miniforge itself that affect those controls. The operator MUST declare permitted purposes and excluded
+uses. Assess the aggregate reach of the run, including delegated work and retries.
+
+Before unattended publication, live canaries or production use, require independent observations of
+containment, egress, credential separation and external effects on the target configuration. Synthetic
+tests alone MUST NOT qualify it. Qualification trials MAY precede assessment only in isolation with
+independently authorized disposable resources, no production credentials and no protected data.
+All other policy, grant and containment checks still apply.
+
+An accountable human owner and a distinct authorized reviewer independent of the proposal MUST approve
+the exact assessed configuration and evidence. Affected workloads MUST NOT select their reviewers,
+weaken the applicable checks or approve themselves. Changes to protected controls MUST also receive
+independent human approval bound to the exact change before publication or activation. Apply the
+existing trusted controls throughout review. Guidance, learned policy, consensus and waivers MUST NOT
+replace these decisions.
+
+Pin the assessment digest in the retained policy baseline (§5.6). At admission and before dispatch,
+`:proceed` permits normal authorization checks, `:restrict` additionally enforces the recorded limits and
+`:stop` denies workload execution. Missing, unverifiable, expired, withdrawn or out-of-scope decisions MUST
+block affected work. Reassess before material changes, after safety incidents and at least every 90 days.
+A decision MUST NOT issue a grant, suppress containment or revive a stopped run. Operators MUST maintain
+a confidential escalation route independent of the decision owner and SHOULD publish redacted findings.
+
+### 5.8 Model routing
+
+Before sending any agent context, the runtime MUST independently verify the exact provider and model
+revision against the tenant, purpose, data labels, residency, retention, training-use restrictions,
+tool access, egress policy, isolation, budgets and applicable §5.7 assessment. Recheck on retry, resume,
+delegation and fallback. Filter for eligibility before ranking by availability, quality or cost.
+An allowlist alone grants no access. Missing eligibility evidence MUST prevent transmission.
+Only a confirmed transient failure MAY trigger automatic failover within the admitted alternatives.
+Reconcile uncertain effects first. Never forward credentials or provider-bound session identifiers
+to an alternate destination. Record the actual route and policy decision under N6 §2.16.
+
 ## 6. Remediation UX Contract
 
 ### 6.1 Remediation Message Format
@@ -2257,6 +2296,7 @@ the meantime.
 
 **Version History:**
 
+- 0.11.0-draft (2027-01-02): Require scoped deployment decisions and fresh model routing authorization.
 - 0.10.0-draft (2026-12-23): A capability check-fn may run a tool the repository
   declares, read-only, over the task's checkout. The declaration, and the
   repository-local code and configuration the tool runs, come from the task's
