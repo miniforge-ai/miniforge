@@ -10,6 +10,7 @@
             [ai.miniforge.artifact.publication-codec :as codec]
             [ai.miniforge.artifact.publication-fixtures :refer [with-directory]]
             [ai.miniforge.artifact.publication-record :as record-codec]
+            [ai.miniforge.resource-cleanup.interface :as cleanup]
             [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -118,6 +119,20 @@
       (let [value (record {})]
         (is (= value (artifact/publish! (artifact/directory-publication-storage directory) value)))
         (is (= [value] (artifact/list-published directory)))))))
+
+(deftest ^{:stratum 1} critical-storage-failures-are-opt-in-test
+  (doseq [cause [(Error.) (InterruptedException.)]]
+    (let [fail! #(throw (java.io.IOException. ^Throwable cause))
+          target (answering {:create fail! :read fail!})
+          value (record {})]
+      (doseq [[expected call] [[:fault #(artifact/read-published target (:artifact/id value))]
+                               [:unavailable #(artifact/publish! target value)]]]
+        (is (= expected (:anomaly/type (call))))
+        (let [result (cleanup/on-failure! #(cleanup/preserving-critical call) identity)
+              interrupted? (Thread/interrupted)]
+          (is (identical? cause result))
+          (is (= (instance? InterruptedException cause) interrupted?)))
+        (is (= expected (:anomaly/type (call))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
