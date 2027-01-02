@@ -48,10 +48,10 @@
           bundle (random-uuid)
           file (complete! dir id bundle)
           typed (reader/read-event file)
-          locate raw/workflow-events-dir]
+          paths raw/workflow-event-paths]
       (is (= (parse-uuid id) (:workflow/id typed)))
       ;; Model exact case on hosts where the filesystem accepts either spelling.
-      (with-redefs [raw/workflow-events-dir (fn [root key] (when (= id (str key)) (locate root key)))]
+      (with-redefs [raw/workflow-event-paths (fn [root key] (paths root (if (= id (str key)) key :missing)))]
         (is (= [typed] (events/read-layout-events dir id)))
         (archive! dir id)
         (is (= [typed] (events/read-layout-events dir id)))))))
@@ -74,6 +74,15 @@
         (is (= :workflow/completed (:event/type event)))
         (is (= bundle (:workflow/evidence-bundle-id event)))
         (is (= (some? bundle) (contains? event :workflow/evidence-bundle-id)))))))
+
+(deftest ^{:stratum 2} an-unusable-archive-never-selects-an-older-store
+  (fs/with-temp-dir [dir {}]
+    (let [id (random-uuid)
+          archive (fs/create-dirs (fs/path dir "archived"))]
+      (fs/create-file (fs/path archive (str id)))
+      (is (= [] (events/read-layout-events dir id)))
+      (complete! dir id (random-uuid))
+      (is (= [] (events/read-layout-events dir id))))))
 
 (deftest ^{:stratum 2} only-an-absent-layout-allows-fallback
   (fs/with-temp-dir [dir {}]
