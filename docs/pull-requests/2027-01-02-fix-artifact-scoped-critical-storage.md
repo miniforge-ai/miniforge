@@ -32,7 +32,9 @@ fixtures. No suite, deadline or storage qualification check changes.
 Exercise the storage protocol through publication and read. Test both
 the ordinary and opted-in caller, including interruption, fatal causes,
 scope exit, captured bindings and an interrupted file channel. Run
-the existing directory and publication regressions.
+the existing directory and publication regressions. Check that a fatal
+release outranks an interrupted write. Pass structured errors through
+the confirmation port with and without the opt-in.
 
 ## Deployment Plan
 
@@ -41,7 +43,7 @@ policy until they explicitly opt in.
 
 ## Related Issues/PRs
 
-Stacked on [cycle-safe cleanup](https://github.com/miniforge-ai/miniforge/pull/3858).
+Stacked on [fatal-first cleanup](https://github.com/miniforge-ai/miniforge/pull/3857).
 Supports [N7 native settlement](https://github.com/miniforge-ai/miniforge/pull/3856).
 
 ## Checklist

@@ -58,6 +58,20 @@
     (is (= :created (storage/create-record! target id (record-codec/encode {:artifact/id id}))))
     (is (= :fault (:anomaly/type (artifact/read-published target id))))))
 
+(deftest ^{:stratum 0} fatal-release-outranks-an-interrupted-write
+  (let [fatal (Error.)
+        interrupted (InterruptedException.)
+        released (atom [])
+        store #(throw interrupted)
+        release! (fn [] (swap! released conj (.isInterrupted (Thread/currentThread))) (throw fatal))
+        publish! #(boundary/store-with-cleanup (random-uuid) store release!)
+        caught (cleanup/on-failure! #(cleanup/preserving-critical publish!) identity)
+        restored? (Thread/interrupted)]
+    (is (identical? fatal caught))
+    (is (= [interrupted] (vec (.getSuppressed fatal))))
+    (is (= [false] @released))
+    (is restored?)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} check-publication
