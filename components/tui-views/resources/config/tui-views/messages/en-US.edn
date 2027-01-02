@@ -196,6 +196,7 @@
  :artifact/title     "Artifacts"
  :artifact/box-title "Artifacts ({count})"
  :artifact/unnamed   "unnamed"
+ :artifact/typed-name "{type} artifact"
  :workflow/default-name "Workflow"
  :workflow/detail-title " MINIFORGE │ {name}{phase}"
 
