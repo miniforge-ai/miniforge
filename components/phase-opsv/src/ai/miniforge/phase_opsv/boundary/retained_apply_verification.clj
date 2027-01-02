@@ -11,8 +11,7 @@
             [ai.miniforge.phase-opsv.retained-preparation-schema :as schema]
             [ai.miniforge.phase-opsv.verification-artifact-reference :as artifacts]
             [ai.miniforge.phase-opsv.verification-lineage :as lineage]
-            [malli.core :as m]
-            [slingshot.slingshot :refer [try+]]))
+            [malli.core :as m]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -60,14 +59,13 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} read! [ctx intent]
-  (try+
-    (reference/check-interruption!)
-    (anomaly/let-ok [_bounded (reporting/admit intent)
-                     scope (admit-scope ctx intent)
-                     assembly (current-assembly ctx scope)]
-      (load-lineage! ctx assembly scope))
-    (catch Object _
-      (exception-policy/propagate-critical! (:throwable &throw-context))
-      (reference/refused :unavailable))))
+  (exception-policy/attempt!
+   (fn []
+     (reference/check-interruption!)
+     (anomaly/let-ok [_bounded (reporting/admit intent)
+                      scope (admit-scope ctx intent)
+                      assembly (current-assembly ctx scope)]
+       (load-lineage! ctx assembly scope)))
+   #(reference/refused :unavailable)))
 
 (comment (read! {} {}))

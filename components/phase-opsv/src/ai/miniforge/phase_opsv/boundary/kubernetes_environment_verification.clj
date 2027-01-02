@@ -11,8 +11,7 @@
             [ai.miniforge.phase-opsv.exception-policy :as exceptions]
             [ai.miniforge.phase-opsv.kubernetes-environment-verification :as model]
             [ai.miniforge.phase-opsv.kubernetes-replica-proposal :as target]
-            [ai.miniforge.phase-opsv.messages :as msg]
-            [slingshot.slingshot :refer [try+]]))
+            [ai.miniforge.phase-opsv.messages :as msg]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -43,14 +42,13 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} verify! [definition ctx input]
-  (try+
-    (when (.isInterrupted (Thread/currentThread)) (throw (InterruptedException.)))
-    (anomaly/let-ok [_admitted (admit-input definition ctx input)
-                     admitted (recovery/read! ctx (:recovery/input input) (:recovery/artifact-ref input))
-                     baseline (original/read! ctx (get-in input [:recovery/input :load :request])
-                                              (get-in input [:recovery/input :load :comparison/artifact-ref]))
-                     _target (admit-target definition input (:recovery/plan admitted))]
-      (publish! definition ctx input admitted baseline))
-    (catch Object _
-      (exceptions/propagate-critical! (:throwable &throw-context))
-      (refused definition :unavailable))))
+  (exceptions/attempt!
+   (fn []
+     (when (.isInterrupted (Thread/currentThread)) (throw (InterruptedException.)))
+     (anomaly/let-ok [_admitted (admit-input definition ctx input)
+                      admitted (recovery/read! ctx (:recovery/input input) (:recovery/artifact-ref input))
+                      baseline (original/read! ctx (get-in input [:recovery/input :load :request])
+                                               (get-in input [:recovery/input :load :comparison/artifact-ref]))
+                      _target (admit-target definition input (:recovery/plan admitted))]
+       (publish! definition ctx input admitted baseline)))
+   #(refused definition :unavailable)))

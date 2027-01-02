@@ -14,7 +14,7 @@
             [ai.miniforge.phase-opsv.kubernetes-load-quiescence-material :as material]
             [ai.miniforge.phase-opsv.messages :as msg]
             [malli.core :as m]
-            [slingshot.slingshot :refer [try+]]))
+            [ai.miniforge.resource-cleanup.interface :as cleanup]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -24,8 +24,7 @@
   (anomaly/anomaly category (msg/ts :load/quiescence-retention-refused) {}))
 
 (defn- ^{:stratum 0} observe! [ctx input plan]
-  (try+ (observation/observe! ctx input plan)
-        (catch Object _ (acquisition/failed! (:throwable &throw-context)))))
+  (cleanup/on-failure! #(observation/observe! ctx input plan) acquisition/failed!))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -37,14 +36,12 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} retain! [ctx input]
-  (try+
-    (anomaly/let-ok [_bounded (reporting/admit input)]
+  (exceptions/attempt!
+   #(anomaly/let-ok [_bounded (reporting/admit input)]
       (if-not (valid-arguments? [ctx input])
         (refused :invalid-input)
         (anomaly/let-ok [admitted (retained/read! ctx (:recovery/input input) (:recovery/artifact-ref input))]
           (observe-and-publish! ctx input admitted))))
-    (catch Object _
-      (exceptions/propagate-critical! (:throwable &throw-context))
-      (refused :unavailable))))
+   #(refused :unavailable)))
 
 (comment ::retain-read-failures-as-unresolved-observations-without-inventing-a-termination-claim)

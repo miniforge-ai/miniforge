@@ -13,8 +13,7 @@
             [ai.miniforge.phase-opsv.exception-policy :as exceptions]
             [ai.miniforge.phase-opsv.kubernetes-load-absence-schema :as schema]
             [ai.miniforge.phase-opsv.messages :as msg]
-            [malli.core :as m]
-            [slingshot.slingshot :refer [try+]]))
+            [malli.core :as m]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -31,15 +30,14 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} observe! [ctx input]
-  (try+
-    (when (.isInterrupted (Thread/currentThread)) (throw (InterruptedException.)))
-    (anomaly/let-ok [_bounded (reporting/admit input)]
-      (if (valid-arguments? [ctx input])
-        (from-retained! ctx input)
-        (anomaly/anomaly :invalid-input (msg/ts :load/invalid-absence-request) {})))
-    (catch Object _
-      (exceptions/propagate-critical! (:throwable &throw-context))
-      (observation/unresolved (anomaly/anomaly :unavailable (msg/ts :load/absence-unconfirmed) {})))))
+  (exceptions/attempt!
+   (fn []
+     (when (.isInterrupted (Thread/currentThread)) (throw (InterruptedException.)))
+     (anomaly/let-ok [_bounded (reporting/admit input)]
+       (if (valid-arguments? [ctx input])
+         (from-retained! ctx input)
+         (anomaly/anomaly :invalid-input (msg/ts :load/invalid-absence-request) {}))))
+   #(observation/unresolved (anomaly/anomaly :unavailable (msg/ts :load/absence-unconfirmed) {}))))
 
 (comment
   (observe! {} {}))

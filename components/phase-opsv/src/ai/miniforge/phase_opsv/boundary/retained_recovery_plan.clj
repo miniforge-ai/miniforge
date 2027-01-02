@@ -13,8 +13,7 @@
             [ai.miniforge.phase-opsv.recovery-plan-material :as material]
             [ai.miniforge.phase-opsv.recovery-plan-material-schema :as schema]
             [ai.miniforge.phase-opsv.retained-preparation :as original]
-            [malli.core :as m]
-            [slingshot.slingshot :refer [try+]]))
+            [malli.core :as m]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -45,15 +44,14 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} read! [ctx input id]
-  (try+
-    (check-interruption!)
-    (anomaly/let-ok [_bounded (reporting/admit [input id])]
-      (if-not (valid-arguments? [ctx id])
-        (refused :invalid-input)
-        (anomaly/let-ok [admitted (admission/admit! ctx input)]
-          (if (material/allowed? admitted) (read-admitted! ctx admitted id) (refused :unauthorized)))))
-    (catch Object _
-      (exception-policy/propagate-critical! (:throwable &throw-context))
-      (refused :unavailable))))
+  (exception-policy/attempt!
+   (fn []
+     (check-interruption!)
+     (anomaly/let-ok [_bounded (reporting/admit [input id])]
+       (if-not (valid-arguments? [ctx id])
+         (refused :invalid-input)
+         (anomaly/let-ok [admitted (admission/admit! ctx input)]
+           (if (material/allowed? admitted) (read-admitted! ctx admitted id) (refused :unauthorized))))))
+   #(refused :unavailable)))
 
 (comment ::no-old-envelope-returned-as-effect-authority-no-stale-approval-cache)

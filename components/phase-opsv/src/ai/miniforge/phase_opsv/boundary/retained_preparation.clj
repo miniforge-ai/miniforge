@@ -10,8 +10,7 @@
             [ai.miniforge.phase-opsv.messages :as msg]
             [ai.miniforge.phase-opsv.retained-preparation :as retained]
             [ai.miniforge.phase-opsv.retained-preparation-schema :as schema]
-            [malli.core :as m]
-            [slingshot.slingshot :refer [try+]]))
+            [malli.core :as m]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -44,14 +43,13 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} read! [ctx request id]
-  (try+
-    (check-interruption!)
-    (anomaly/let-ok [_bounded (reporting/admit request)]
-      (if (valid-arguments? [ctx request id])
-        (read-admitted! ctx request id)
-        (refused :invalid-input)))
-    (catch Object _
-      (exception-policy/propagate-critical! (:throwable &throw-context))
-      (refused :unavailable))))
+  (exception-policy/attempt!
+   (fn []
+     (check-interruption!)
+     (anomaly/let-ok [_bounded (reporting/admit request)]
+       (if (valid-arguments? [ctx request id])
+         (read-admitted! ctx request id)
+         (refused :invalid-input))))
+   #(refused :unavailable)))
 
 (comment ::uncached-immutable-read-with-current-acknowledgement-no-permission-granted)

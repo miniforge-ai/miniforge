@@ -14,8 +14,7 @@
             [ai.miniforge.phase-opsv.kubernetes-load-ownership :as ownership]
             [ai.miniforge.phase-opsv.kubernetes-load-ownership-schema :as schema]
             [ai.miniforge.phase-opsv.messages :as msg]
-            [malli.core :as m]
-            [slingshot.slingshot :refer [try+]]))
+            [malli.core :as m]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -61,12 +60,10 @@
 (defn ^{:stratum 2} read!
   ([runtime plan] (read! runtime plan io/deadline))
   ([runtime plan deadline]
-   (try+
-     (anomaly/let-ok [admitted (admit! runtime plan)]
+   (exceptions/attempt!
+    #(anomaly/let-ok [admitted (admit! runtime plan)]
        (read-owned! (:settings admitted) (:load/creation-record admitted) deadline))
-     (catch Object _
-       (exceptions/propagate-critical! (:throwable &throw-context))
-       (refused :unavailable)))))
+    #(refused :unavailable))))
 
 (comment
   (read! {} {}))

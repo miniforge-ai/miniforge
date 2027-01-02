@@ -9,8 +9,7 @@
             [ai.miniforge.phase-opsv.event-delivery :as delivery]
             [ai.miniforge.phase-opsv.exception-policy :as exception-policy]
             [ai.miniforge.phase-opsv.messages :as msg]
-            [ai.miniforge.phase-opsv.runtime-context :as context]
-            [slingshot.slingshot :refer [try+]]))
+            [ai.miniforge.phase-opsv.runtime-context :as context]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -43,11 +42,9 @@
 
 (defn- ^{:stratum 1} publish-with-exception-handling! [ctx drift]
   ;; Preserve cancellation and fatal JVM outcomes at the adapter boundary.
-  (try+
-    (when-let [stream (context/stream ctx)] (publish! ctx stream drift))
-    (catch Object _
-      (exception-policy/propagate-critical! (:throwable &throw-context))
-      (anomaly/anomaly :unavailable (msg/ts :event/publication-failed) {}))))
+  (exception-policy/attempt!
+   #(when-let [stream (context/stream ctx)] (publish! ctx stream drift))
+   #(anomaly/anomaly :unavailable (msg/ts :event/publication-failed) {})))
 
 ;------------------------------------------------------------------------------ Layer 2
 
