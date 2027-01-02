@@ -82,6 +82,7 @@
   (let [workspace (fs/cwd)
         product (peer/classpath! workspace)
         tests (map #(fs/path workspace %) ["tasks" "components/file-durability/test"
+                                           "components/effect-transaction/test"
                                            "components/execution-grant/test" "components/phase-opsv/test"
                                            "components/phase-opsv/test-resources" "projects/miniforge/test"])
         classpath (str/join File/pathSeparator (cons product tests))]
