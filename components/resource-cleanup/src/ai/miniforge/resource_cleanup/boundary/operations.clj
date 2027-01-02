@@ -5,14 +5,9 @@
   "Run owned cleanup without masking primary, fatal or structured failures,
    and run a call with a pending interrupt held off (`holding-interrupt`)."
   (:require [ai.miniforge.resource-cleanup.boundary.critical :as critical]
-            [ai.miniforge.resource-cleanup.boundary.throwable-graph :as graph]
-            [slingshot.slingshot :refer [try+]]))
+            [ai.miniforge.resource-cleanup.boundary.throwable-graph :as graph]))
 
 ;------------------------------------------------------------------------------ Layer 0
-
-(defn- ^{:stratum 0} capture [operation]
-  (try+ (operation) nil
-        (catch Object _ (:throwable &throw-context))))
 
 (defn- ^{:stratum 0} preferred [primary cleanup]
   (or (critical/cause primary) (critical/cause cleanup) primary cleanup))
@@ -23,20 +18,23 @@
 
 (defn ^{:stratum 0} holding-interrupt [f]
   (let [interrupted? (Thread/interrupted)]
-    (try+ (f)
-          (finally
-            (when interrupted? (.interrupt (Thread/currentThread)))))))
+    (try (f)
+         (finally
+           (when interrupted? (.interrupt (Thread/currentThread)))))))
+
+(defn- ^{:stratum 0} capture [operation]
+  (critical/on-failure! (fn [] (operation) nil) identity))
 
 ;------------------------------------------------------------------------------ Layer 1
-
-(defn- ^{:stratum 1} capture-cleanup [cleanup]
-  (holding-interrupt (partial capture cleanup)))
 
 (defn- ^{:stratum 1} propagate! [primary cleanup]
   (when-let [failure (preferred primary cleanup)]
     (suppress! failure primary)
     (suppress! failure cleanup)
     (critical/propagate! failure)))
+
+(defn- ^{:stratum 1} capture-cleanup [cleanup]
+  (holding-interrupt (partial capture cleanup)))
 
 ;------------------------------------------------------------------------------ Layer 2
 

@@ -4,8 +4,7 @@
 (ns ai.miniforge.resource-cleanup.graph-test
   (:require [ai.miniforge.resource-cleanup.interface :as cleanup]
             [ai.miniforge.resource-cleanup.boundary.throwable-graph :as graph]
-            [clojure.test :refer [deftest is]]
-            [slingshot.slingshot :refer [try+]]))
+            [clojure.test :refer [deftest is]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -16,8 +15,8 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} retained-failure [primary secondary]
-  (try+ (cleanup/after-failure! primary (partial propagate secondary))
-        (catch Object _ (:throwable &throw-context))))
+  (try (cleanup/after-failure! primary (partial propagate secondary))
+       (catch Throwable failure failure)))
 
 (deftest ^{:stratum 1} preexisting-cycles-terminate
   (let [primary (failure) secondary (failure) intermediate (failure)]
