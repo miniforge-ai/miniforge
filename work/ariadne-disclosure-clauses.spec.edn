@@ -1,0 +1,34 @@
+{:spec/title "Define and normalize disclosure clauses by authority"
+
+ :spec/description
+ "Extend policy-clause with the data contracts in Ariadne §13.1. Keep
+  severity and enforcement for phase gates intact. Preserve the authority,
+  operations, purposes, destination limits, validity and relaxation terms of
+  each clause so combining customer policies cannot erase an obligation.
+  Define the PolicyTransform contract now. Default to union until a trusted
+  implementation proves an authority-approved transformation."
+
+ :spec/intent {:type :feature
+               :scope ["components/policy-clause/**"]}
+
+ :spec/constraints
+ ["Use the existing canonical content hash. Only subsume clauses when authority and effective obligations are preserved."
+  "Reject ambiguous expiry, unknown terms and missing policy. Public release requires an explicit policy."]
+
+ :spec/acceptance-criteria
+ ["Identical terms from two authorities survive normalization as two restrictions."
+  "Reordering or duplicating inputs leaves the policy digest unchanged."
+  "An expired license with deny polarity blocks release at the expiry instant."
+  "An expired embargo releases only its own restriction."
+  "A model-authored transform claim removes no clause."
+  "Existing gate severity and enforcement tests remain green."]
+
+ :spec/priority
+ {:tier :high :theme :ariadne-disclosure
+  :axes #{:correctness :governance-credibility}
+  :rationale "Source classification and disclosure decisions need a lossless representation of independent customer terms."
+  :blocks ["ariadne-source-policies.spec.edn"
+           "ariadne-disclosure-decision.spec.edn"]
+  :blocked-by []}
+
+ :spec/workflow-type :canonical-sdlc}

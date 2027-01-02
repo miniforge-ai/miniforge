@@ -106,7 +106,8 @@
   :axes #{:correctness :governance-credibility :scale}
   :theme :ariadne-tenancy
   :rationale "This is what step 3 is for; engagements and attested contracts both assume records already know who owns them."
-  :blocks ["ariadne-engagement.spec.edn"]
+  :blocks ["ariadne-engagement.spec.edn"
+           "ariadne-source-policies.spec.edn"]
   :blocked-by ["ariadne-identity-boundary.spec.edn"
                "ariadne-run-identity-threading.spec.edn"]}
 

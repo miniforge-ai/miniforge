@@ -1,0 +1,34 @@
+{:spec/title "Bind processing purpose and delegation to the acting context"
+
+ :spec/description
+ "Complete the fields deferred by the run identity spec under Ariadne §§5
+  and 11.2. Extend the established acting context with subject scope,
+  purpose, trusted basis and relation and policy revisions. Resolve current
+  authority from a workflow version, engagement or grant. Bind each agent
+  delegation to its own principal, parent, scope, expiry and run. Carry
+  those references through task launch, session restore and resume."
+
+ :spec/intent {:type :feature
+               :scope ["components/tenancy/**" "components/workflow/**" "components/agent/**"
+                       "components/execution-grant/**" "bases/cli/**"]}
+
+ :spec/constraints
+ ["Consume step 3 identity, ownership and engagement records. Never infer disclosure rights from ownership alone."
+  "Reuse grant lineage checks where applicable. Keep irreversible effect authority separate."]
+
+ :spec/acceptance-criteria
+ ["A purpose supplied only by a prompt fails resolution."
+  "A delegated task cannot widen its parent’s purpose, subjects, operations or lifetime."
+  "A child with narrower scope retains the original authority basis."
+  "A suspended engagement blocks further reads that rely solely on it without changing ownership."
+  "Resume after parent revocation refuses the saved delegation."
+  "The default local engagement confers no implicit third-party processing permission."]
+
+ :spec/priority
+ {:tier :high :theme :ariadne-disclosure
+  :axes #{:correctness :governance-credibility}
+  :rationale "An authenticated principal alone cannot establish why customer data may be processed."
+  :blocks ["ariadne-disclosure-decision.spec.edn"]
+  :blocked-by ["ariadne-engagement.spec.edn"]}
+
+ :spec/workflow-type :canonical-sdlc}

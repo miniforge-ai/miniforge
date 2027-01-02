@@ -255,6 +255,33 @@
   :theme/owner :christopher
   :theme/started #inst "2026-08-01"}
 
+ :ariadne-disclosure
+ {:theme/id :ariadne-disclosure
+  :theme/title "Ariadne disclosure controls for agents and model providers"
+  :theme/description
+  "Decide which inputs a principal may use for a given purpose and which
+   recipients may receive the result. Carry each authority’s restrictions
+   through derived work and recheck them before every outbound attempt.
+   Build on the existing grants, effect transactions and step 3 identities."
+  :theme/informative-spec "docs/architecture/rfc-ariadne-adoption.md"
+  :theme/normative-refs
+  [{:doc "docs/architecture/ariadne/tenancy-ownership-access.md"
+    :section "ariadne/v1.6.1 §§4–6, 11–13" :relation :primary}
+   {:doc "specs/normative/N10-governed-tool-execution.md"
+    :section "§1.1" :relation :primary}
+   {:doc "specs/normative/N11-delta-2-egress-control.md"
+    :section "§§0.1, 5.8" :relation :supporting}
+   {:doc "specs/normative/N14-shared-deliberation-workspace.md"
+    :section "§§0.5, 3–4, 10" :relation :supporting}
+   {:doc "specs/normative/N3-event-stream.md" :section "§§7–8" :relation :supporting}
+   {:doc "specs/normative/N6-evidence-provenance.md" :section "§7" :relation :supporting}]
+  :theme/completion-criteria
+  ["A derived result retains every applicable source restriction unless a verified transform authorizes removal."
+   "No denied request reaches a recording provider or publication target, including after fallback or resume."
+   "Every authorized send is traceable to its exact decision and observed outcome without storing payloads in receipts."]
+  :theme/status :planned
+  :theme/owner :christopher}
+
  :ariadne-grants
  {:theme/id :ariadne-grants
   :theme/title "Ariadne adoption - step 2: grants on the irreversible effects"

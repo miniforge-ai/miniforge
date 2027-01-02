@@ -1,0 +1,32 @@
+{:spec/title "Resolve model destinations from trusted tenant bindings"
+
+ :spec/description
+ "Implement the DestinationDescriptor and model binding contracts in
+  Ariadne §§13.2 and 13.6. Resolve the actual endpoint, account, recipients,
+  tenant boundary, region, trust zone, retention and training terms from a
+  versioned tenant binding and verified provider configuration. Separate
+  capability version from credentials and from authority to invoke it.
+  Include endpoint overrides, proxies and onward processing destinations."
+
+ :spec/intent {:type :feature
+               :scope ["components/llm/**" "components/config/**" "components/tool-registry/**"]}
+
+ :spec/constraints
+ ["Keep credentials out of descriptors and digests. Reference a verified account binding."
+  "Treat unknown or stale required facts as ineligible. Model names and loopback addresses alone establish no trust."]
+
+ :spec/acceptance-criteria
+ ["Two accounts serving the same model under different terms resolve to distinct binding digests."
+  "Changing the effective base URL invalidates the prior resolution."
+  "An unverified region cannot satisfy an EU-only requirement."
+  "An intermediary with an unknown downstream recipient cannot satisfy a named-provider restriction."
+  "A model-supplied endpoint or retention claim cannot override the trusted descriptor."]
+
+ :spec/priority
+ {:tier :high :theme :ariadne-disclosure
+  :axes #{:correctness :governance-credibility}
+  :rationale "The same model can run under materially different contracts and in different regions."
+  :blocks ["ariadne-disclosure-decision.spec.edn"]
+  :blocked-by []}
+
+ :spec/workflow-type :canonical-sdlc}

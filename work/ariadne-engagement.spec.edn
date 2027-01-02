@@ -92,7 +92,7 @@
   :axes #{:scale :governance-credibility :correctness}
   :theme :ariadne-tenancy
   :rationale "Multi-operator and the Fleet data story both need the commissioning relation; nothing earlier in step 3 depends on it."
-  :blocks []
+  :blocks ["ariadne-disclosure-purpose.spec.edn"]
   :blocked-by ["ariadne-owned-records.spec.edn"]}
 
  :spec/workflow-type :canonical-sdlc}
