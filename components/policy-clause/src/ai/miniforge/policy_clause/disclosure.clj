@@ -20,7 +20,8 @@
   (:require
    [clojure.set :as set]
    [ai.miniforge.anomaly.interface :as anomaly]
-   [ai.miniforge.content-hash.interface :as hash])
+   [ai.miniforge.content-hash.interface :as hash]
+   [ai.miniforge.policy-clause.messages :as msg])
   (:import [java.time Instant]
            [java.util Date]))
 
@@ -28,6 +29,9 @@
 
 (defn ^{:stratum 0} instant [value]
   (if (instance? Date value) (.toInstant ^Date value) value))
+
+(defn ^{:stratum 0} refusal [category subtype]
+  (anomaly/sub-anomaly category subtype (msg/t subtype) {}))
 
 (defn- ^{:stratum 0} obligations [term]
   (dissoc term :allowed-operations :allowed-purposes))
@@ -55,7 +59,7 @@
   (let [expired (group-by (partial expired? now) clauses)
         ended (get expired true)]
     (if (some #(= :deny (get-in % [:validity :on-expiry])) ended)
-      (anomaly/sub-anomaly :unauthorized :anomalies.policy-clause/expired "Policy expired" {})
+      (refusal :unauthorized :anomalies.policy-clause/expired)
       (get expired false []))))
 
 ;------------------------------------------------------------------------------ Layer 2

@@ -81,7 +81,7 @@
   (let [policy (source (restriction [:tenant "acme"]))
         claim (assoc policy :transform (transformation))]
     (doseq [sources [nil [] [{}] [(source)] [policy nil] [policy claim]]]
-      (is (anomaly/anomaly? (clause/normalize-policy sources))))))
+      (is (= :anomalies.policy-clause/invalid-policy (anomaly/subtype (clause/normalize-policy sources)))))))
 
 (deftest ^{:stratum 1} test-closed-terms
   (let [term (restriction [:tenant "acme"])]
@@ -121,7 +121,7 @@
     (is (= :anomalies.policy-clause/expired (anomaly/subtype (clause/active-clauses mixed cutoff))))
     (is (= [tenant] (clause/active-clauses (source tenant embargo) boundary)))
     (is (= [] (clause/active-clauses (source embargo) boundary)))
-    (is (anomaly/anomaly? (clause/active-clauses mixed nil)))
+    (is (= :anomalies.policy-clause/invalid-time (anomaly/subtype (clause/active-clauses mixed nil))))
     (is (= (clause/normalize-policy [(source license)])
            (clause/normalize-policy [(source (assoc-in license [:validity :valid-until] boundary))])))))
 

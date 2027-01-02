@@ -1,0 +1,8 @@
+;; Title: Miniforge.ai
+;; Author: Christopher Lester (christopher@miniforge.ai)
+;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+
+{:policy-clause/messages
+ {:anomalies.policy-clause/invalid-policy "A source policy is missing, malformed or inconsistent with its digest."
+  :anomalies.policy-clause/invalid-time "Policy evaluation requires an instant."
+  :anomalies.policy-clause/expired "A source restriction prohibits use after expiry."}}

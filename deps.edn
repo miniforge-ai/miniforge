@@ -185,6 +185,7 @@
                        "components/webhook-intake/src"
                        "components/webhook-intake/resources"
                        "components/policy-clause/src"
+                       "components/policy-clause/resources"
                        "components/policy-pack/src"
                        "components/policy-pack/resources"
                        "components/pr-train/src"

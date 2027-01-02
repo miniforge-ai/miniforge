@@ -130,7 +130,7 @@
   [sources]
   (if (and (m/validate [:vector {:min 1} Source] sources) (every? digest-matches? sources))
     (disclosure/normalize sources)
-    (anomaly/sub-anomaly :invalid-input :anomalies.policy-clause/invalid-policy "Invalid policy" {})))
+    (disclosure/refusal :invalid-input :anomalies.policy-clause/invalid-policy)))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -142,7 +142,7 @@
   (anomaly/let-ok [normalized (normalize-policy [policy])]
     (if (m/validate spec/Moment now)
       (disclosure/active-clauses (:policy-clauses normalized) (disclosure/instant now))
-      (anomaly/anomaly :invalid-input "Invalid policy evaluation time" {}))))
+      (disclosure/refusal :invalid-input :anomalies.policy-clause/invalid-time))))
 
 (comment
   PolicyClause)

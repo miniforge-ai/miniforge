@@ -79,7 +79,7 @@ The DAG executor fires for LLM-generated plans: planner output
 |---|---|---|---|---|
 | high | ● | dag-orchestration | `plan-from-agent-dag-wiring.spec.edn` — Validate LLM plans and reject cycles at plan time; test DAG activation end to end | correctness+observation+tokenconservation |
 
-## Theme — Ariadne disclosure controls for agents and model providers (`ariadne-disclosure`, status: planned)
+## Theme — Ariadne disclosure controls for agents and model providers (`ariadne-disclosure`, status: in-flight)
 
 Decide which inputs a principal may use for a given purpose and which
    recipients may receive the result. Carry each authority’s restrictions
@@ -90,9 +90,8 @@ Decide which inputs a principal may use for a given purpose and which
 
 | tier | r | theme | spec | axes |
 |---|---|---|---|---|
-| high | ● | ariadne-disclosure | `ariadne-destination-bindings.spec.edn` — Resolve model destinations from trusted tenant bindings | correctness+governancecredibility |
-| high | ● | ariadne-disclosure | `ariadne-disclosure-clauses.spec.edn` — Define and normalize disclosure clauses by authority | correctness+governancecredibility |
 | high | ○ | ariadne-disclosure | `ariadne-disclosure-purpose.spec.edn` — Bind processing purpose and delegation to the acting context | correctness+governancecredibility |
+| high | ○ | ariadne-disclosure | `ariadne-source-policies.spec.edn` — Attach authoritative policy references at data intake | correctness+governancecredibility |
 | high | ○ | ariadne-disclosure | `ariadne-cli-disclosure.spec.edn` — Mediate agent CLI model traffic at the final outbound request | correctness+governancecredibility |
 | high | ○ | ariadne-disclosure | `ariadne-context-lineage.spec.edn` — Propagate restrictions from delivered context to derived outputs | correctness+governancecredibility |
 | high | ○ | ariadne-disclosure | `ariadne-deliberation-disclosure.spec.edn` — Authorize blackboard projections and derived contributions | correctness+governancecredibility |
@@ -103,7 +102,6 @@ Decide which inputs a principal may use for a given purpose and which
 | high | ○ | ariadne-disclosure | `ariadne-http-disclosure.spec.edn` — Require disclosure authorization before direct model HTTP calls | correctness+governancecredibility |
 | high | ○ | ariadne-disclosure | `ariadne-model-admission.spec.edn` — Issue and recheck authority for an exact model request | correctness+governancecredibility |
 | high | ○ | ariadne-disclosure | `ariadne-model-routing.spec.edn` — Filter model candidates by disclosure policy before ranking | correctness+governancecredibility |
-| high | ○ | ariadne-disclosure | `ariadne-source-policies.spec.edn` — Attach authoritative policy references at data intake | correctness+governancecredibility |
 | high | ○ | ariadne-disclosure | `ariadne-tool-disclosure.spec.edn` — Enforce disclosure policy on outbound tool and publication payloads | correctness+governancecredibility |
 | medium | ○ | ariadne-disclosure | `ariadne-disclosure-transforms.spec.edn` — Require authority proof for persistent restriction changes | correctness+governancecredibility |
 

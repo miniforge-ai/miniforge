@@ -21,6 +21,7 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.content-hash.interface :as hash]
    [ai.miniforge.llm.destination-spec :as spec]
+   [ai.miniforge.llm.messages :as msg]
    [ai.miniforge.llm.protocols.impl.llm-client.backend-registry :as registry]
    [ai.miniforge.llm.protocols.impl.llm-client.http-backend :as http]
    [malli.core :as m])
@@ -45,7 +46,7 @@
 
 (defn- ^{:stratum 0} ineligible [reason]
   (anomaly/sub-anomaly :unauthorized :anomalies.llm/ineligible-destination
-                       "Model destination unavailable" {:reason reason}))
+                       (msg/system :anomaly/ineligible-destination {:reason reason}) {:reason reason}))
 
 ;------------------------------------------------------------------------------ Layer 1
 

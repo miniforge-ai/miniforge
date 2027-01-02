@@ -116,7 +116,8 @@
         stale (catalog record (update profile :revision inc))]
     (doseq [when-at [nil (.minusNanos start 1) end]]
       (is (rejected? (llm/resolve-model-destination records selection runtime when-at))))
-    (is (rejected? (llm/resolve-model-destination stale selection runtime start)))
+    (is (= :provider-revision
+           (get-in (llm/resolve-model-destination stale selection runtime start) [:anomaly/data :reason])))
     (doseq [attempt [(assoc selection :retention :zero)
                      (assoc selection :endpoint endpoint)
                      (assoc selection :tenant-id (random-uuid))
