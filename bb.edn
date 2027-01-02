@@ -378,6 +378,13 @@
    :requires ([sandbox-package])
    :task (sandbox-package/build!)}
 
+  test:sandbox-inspection
+  {:doc "Check Sandbox inspection, delegation and withdrawal on disposable fixtures"
+   :task (let [deps {:aliases {:inspection {:extra-paths ["projects/sandbox/test"]}}}
+               exit (run-clojure-stream! "-Sdeps" (pr-str deps) "-M:dev:test:inspection"
+                                         "-m" "ai.miniforge.sandbox.inspection-checks")]
+           (when-not (zero? exit) (System/exit exit)))}
+
   test:sandbox-client
   {:doc  "Build the standalone client and exercise doctor on a disposable Unix socket"
    :requires ([sandbox-package])
