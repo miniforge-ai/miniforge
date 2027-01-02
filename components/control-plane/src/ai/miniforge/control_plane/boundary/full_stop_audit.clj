@@ -5,8 +5,7 @@
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.control-plane.full-stop-failure :as failure]
             [ai.miniforge.control-plane.messages :as messages]
-            [ai.miniforge.event-stream.interface :as events]
-            [slingshot.slingshot :refer [try+]]))
+            [ai.miniforge.event-stream.interface :as events]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -41,16 +40,14 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} record! [current-stream! retained evidence]
-  (try+
-    (let [stream (current-stream!)]
+  (failure/attempt!
+   #(let [stream (current-stream!)]
       (if-not (events/current-event-stream? stream)
         (failure :audit/no-current-stream)
         (if-let [draft (retained-draft! retained stream evidence)]
           (publish! stream draft)
           (failure :audit/no-draft))))
-    (catch Object _
-      (failure (if (failure/restore-interrupt! (:throwable &throw-context))
-                 :audit/interrupted
-                 :audit/unavailable)))))
+   #(failure :audit/unavailable)
+   #(failure :audit/interrupted)))
 
 (comment ::no-provider-or-workload-ports)

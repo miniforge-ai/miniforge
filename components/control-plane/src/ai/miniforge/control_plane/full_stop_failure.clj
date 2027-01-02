@@ -1,7 +1,7 @@
 ;; Title: Miniforge.ai
 ;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 (ns ai.miniforge.control-plane.full-stop-failure
-  "Classify the original throwable, even when Slingshot matched structured data."
+  "Classify the original throwable before reading structured data."
   (:require [ai.miniforge.resource-cleanup.interface :as cleanup]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -19,5 +19,15 @@
   (when (interrupted-or-throw! throwable)
     (.interrupt (Thread/currentThread))
     true))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} attempt!
+  "Keep a failed call uncertain. Only an interruption selects the alternate outcome."
+  ([operation fallback] (attempt! operation fallback fallback))
+  ([operation fallback interrupted]
+   (cleanup/on-failure! operation
+                        (fn [cause]
+                          (if (restore-interrupt! cause) (interrupted) (fallback))))))
 
 (comment (restore-interrupt! nil))

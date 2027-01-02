@@ -6,10 +6,16 @@
             [ai.miniforge.control-plane.full-stop-host-fixtures :as fixture]
             [ai.miniforge.control-plane.interface.capsule-identity :as identity]
             [ai.miniforge.control-plane.interface.full-stop :as stop]
+            [ai.miniforge.resource-cleanup.interface :as cleanup]
             [clojure.test :refer [deftest is]]
             [slingshot.slingshot :refer [try+ throw+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0 :private true} control-outcomes
+  [[:local :fence/interrupted :fence/unconfirmed]
+   [:audit :audit/interrupted :audit/unavailable]
+   [:dispatch :interrupted :unconfirmed]])
 
 (defn- ^{:stratum 0} target [authority owner]
   (let [run ((:read-run! authority) (:workflow/id owner))
@@ -36,6 +42,14 @@
     (assoc entry :quarantine-credentials! (partial submit :quarantine)
            :isolate-egress! (partial submit :isolate)
            :terminate! (partial submit :terminate))))
+
+(defn- ^{:stratum 0} observe-cycle [execute! cause]
+  (let [calls (atom [])
+        outer (java.io.IOException. ^Throwable cause)
+        operation (partial execute! outer calls)]
+    (.initCause ^Throwable cause outer)
+    (let [classify #(if (identical? cause %) :original ::wrong-cause)]
+      [(cleanup/on-failure! operation classify) (Thread/interrupted) (last @calls)])))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -78,7 +92,8 @@
         id (get-in entry [:record :capsule/id])
         attempt! (fn [stage & _]
                    (swap! calls conj stage)
-                   (when (= stage boundary) (throw+ cause))
+                   ;; throw+ formats its payload before throwing. A Java cause can cycle.
+                   (when (= stage boundary) (cleanup/propagate! cause))
                    :submitted)
         control (assoc entry :quarantine-credentials! (partial attempt! :dispatch)
                        :terminate! (partial attempt! :terminate))
@@ -185,9 +200,7 @@
       (is (= stage (last @calls))))))
 
 (deftest ^{:stratum 2} wrapped-interruption-and-io-keep-their-distinct-outcomes
-  (doseq [[stage interrupted ordinary] [[:local :fence/interrupted :fence/unconfirmed]
-                                        [:audit :audit/interrupted :audit/unavailable]
-                                        [:dispatch :interrupted :unconfirmed]]]
+  (doseq [[stage interrupted ordinary] control-outcomes]
     (let [calls (atom [])
           wrapped (java.util.concurrent.ExecutionException. (InterruptedException.))]
       (try+
@@ -241,5 +254,14 @@
       (let [result ((controller request {key entry} calls) (:action request))]
         (is (= [:local :audit] @calls))
         (is (= :unconfirmed (get-in result [:containment/exits key :termination/status])))))))
+
+(deftest ^{:stratum 2} cyclic-control-failures-cannot-strand-the-dispatcher
+  (doseq [[stage cancelled ordinary] control-outcomes
+          [cause expected] [[(Error.) [:original false stage]]
+                            [(InterruptedException.) [cancelled true :terminate]]
+                            [(java.io.IOException.) [ordinary false :terminate]]]]
+    (let [worker (future (observe-cycle (partial dispatch-through! stage) cause))]
+      (try+ (is (= expected (deref worker 5000 ::timeout)))
+            (finally (future-cancel worker))))))
 
 (comment (clojure.test/run-tests 'ai.miniforge.control-plane.capsule-dispatch-test))
