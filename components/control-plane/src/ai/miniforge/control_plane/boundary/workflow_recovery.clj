@@ -9,8 +9,7 @@
             [ai.miniforge.control-plane.full-stop-failure :as failure]
             [ai.miniforge.control-plane.launch-exclusion :as exclusion]
             [ai.miniforge.control-plane.messages :as messages]
-            [ai.miniforge.control-plane.recovery-source :as source]
-            [slingshot.slingshot :refer [try+]]))
+            [ai.miniforge.control-plane.recovery-source :as source]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -66,8 +65,8 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} launch! [{:keys [pin clock stop-flag consume-recovery-start!] :as host} subject actor]
-  (try+
-    (let [{:keys [signed event] :as launch} (when (ready? host subject actor) (preflight host subject actor))
+  (failure/attempt!
+   #(let [{:keys [signed event] :as launch} (when (ready? host subject actor) (preflight host subject actor))
           id (:workflow/id subject)
           stopped? (when launch (stop-flag id))
           approved? (partial live? host launch)
@@ -78,9 +77,6 @@
         (anomaly/let-ok [owner (initial/acquire! root subject (clock))]
           (exclusion/invoke! :recovery root owner stopped? (partial start/prepare! target signed event owner)))
         (refused)))
-    (catch InterruptedException _
-      (.interrupt (Thread/currentThread))
-      (uncertain))
-    (catch failure/nonfatal? _ (uncertain))))
+   uncertain))
 
 (comment ::new-attempt)

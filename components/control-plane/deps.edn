@@ -3,6 +3,7 @@
         ai.miniforge/kubernetes-target {:local/root "../kubernetes-target"}
         ai.miniforge/logging {:local/root "../logging"}
         ai.miniforge/messages {:local/root "../messages"}
+        ai.miniforge/resource-cleanup {:local/root "../resource-cleanup"}
         ai.miniforge/response {:local/root "../response"}
         ai.miniforge/decision {:local/root "../decision"}
         ai.miniforge/execution-grant {:local/root "../execution-grant"}

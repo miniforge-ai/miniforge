@@ -6,7 +6,7 @@
             [ai.miniforge.control-plane.boundary.capsule-target :as target]
             [ai.miniforge.control-plane.boundary.full-stop-fence :as fence]
             [ai.miniforge.control-plane.full-stop-failure :as failure]
-            [slingshot.slingshot :refer [try+]]))
+            [ai.miniforge.resource-cleanup.interface :as cleanup]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -20,28 +20,30 @@
 
 (defn- ^{:stratum 0} submit! [interrupted? verified capsule-id binding operation]
   (when (Thread/interrupted) (vreset! interrupted? true))
-  (try+
-    (let [dispatch! (get binding operation)
-          target (when dispatch! (target/command! verified capsule-id binding))]
-      (cond
-        (nil? dispatch!) :unsupported
-        (nil? target) :unverified
-        (= :submitted (dispatch! target)) :submitted
-        :else :unconfirmed))
-    (catch InterruptedException _
-      (vreset! interrupted? true)
-      :interrupted)
-    (catch failure/nonfatal? _ :unconfirmed)))
+  (cleanup/on-failure!
+   (fn []
+     (let [dispatch! (get binding operation)
+           target (when dispatch! (target/command! verified capsule-id binding))]
+       (cond
+         (nil? dispatch!) :unsupported
+         (nil? target) :unverified
+         (= :submitted (dispatch! target)) :submitted
+         :else :unconfirmed)))
+   (fn [cause]
+     (if (failure/interrupted-or-throw! cause)
+       (do (vreset! interrupted? true) :interrupted)
+       :unconfirmed))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} submit-all! [verified capsules]
   (let [interrupted? (volatile! false)
+        submitted (volatile! nil)
         submit (partial submit! interrupted? verified)
         dispatch (fn [id binding] (zipmap operations (map #(submit id binding %) operations)))]
-    (try+
-      (inventory dispatch capsules)
-      (finally (when @interrupted? (.interrupt (Thread/currentThread)))))))
+    (cleanup/finish! #(vreset! submitted (inventory dispatch capsules))
+                     #(when @interrupted? (.interrupt (Thread/currentThread))))
+    @submitted))
 
 ;------------------------------------------------------------------------------ Layer 2
 

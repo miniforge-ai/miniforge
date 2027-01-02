@@ -6,8 +6,7 @@
             [ai.miniforge.control-plane.boundary.full-stop :as authority]
             [ai.miniforge.control-plane.boundary.full-stop-request :as request]
             [ai.miniforge.control-plane.full-stop-failure :as failure]
-            [ai.miniforge.execution-grant.interface :as grant]
-            [slingshot.slingshot :refer [try+]]))
+            [ai.miniforge.execution-grant.interface :as grant]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -19,11 +18,7 @@
    :authority/reason (get-in evidence [:action :action/justification])})
 
 (defn- ^{:stratum 0} attempt! [operation]
-  (try+ (operation)
-        (catch InterruptedException _
-          (.interrupt (Thread/currentThread))
-          :fence/interrupted)
-        (catch failure/nonfatal? _ :fence/unconfirmed)))
+  (failure/attempt! operation (constantly :fence/unconfirmed) (constantly :fence/interrupted)))
 
 ;------------------------------------------------------------------------------ Layer 1
 

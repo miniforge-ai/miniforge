@@ -4,8 +4,7 @@
   "Read-only controller ports. Never accept selectors or targets from a workload."
   (:require [ai.miniforge.control-plane.capsule-exit :as exit]
             [ai.miniforge.control-plane.capsule-identity :as identity]
-            [ai.miniforge.control-plane.full-stop-failure :as failure]
-            [slingshot.slingshot :refer [try+]]))
+            [ai.miniforge.control-plane.full-stop-failure :as failure]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -38,15 +37,12 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} read-exit! [{:keys [current! observe! record] :as binding}]
-  (try+
-    (let [{:keys [retained-pod-uids] :as host} (read! current!)
+  (failure/attempt!
+   #(let [{:keys [retained-pod-uids] :as host} (read! current!)
           before (when (retained? record retained-pod-uids) (read! observe!))]
       (if (and before (identity/matches? host record before))
         (confirm! binding before retained-pod-uids)
         exit/unknown))
-    (catch InterruptedException _
-      (.interrupt (Thread/currentThread))
-      exit/unknown)
-    (catch failure/nonfatal? _ exit/unknown)))
+   (constantly exit/unknown)))
 
 (comment ::inventory-is-protected-host-state)
